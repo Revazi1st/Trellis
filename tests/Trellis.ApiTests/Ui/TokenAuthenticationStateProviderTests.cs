@@ -10,8 +10,8 @@ namespace Trellis.ApiTests.Ui;
 /// <summary>
 /// Session lifetime in the UI (ADR-0021 rule 3): only a 401 from the refresh endpoint ends a session.
 /// A 429, a 5xx or an unreachable API keeps the stored pair, holds off the next attempt for 5 s and hands
-/// back the stored token, so a protected page does not bounce to sign-in. Rotation stays single-flight
-/// and starts 30 s before expiry.
+/// back the stored token, so a protected page does not bounce to sign-in. Rotation stays single-flight,
+/// across every circuit that shares the pair (the store's lock), and starts 30 s before expiry.
 /// </summary>
 public sealed class TokenAuthenticationStateProviderTests
 {
@@ -135,6 +135,40 @@ public sealed class TokenAuthenticationStateProviderTests
 
         (await Task.WhenAll(first, second)).ShouldAllBe(token => token == rotated);
         ui.Api.CountTo(RefreshPath).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// Two circuits of one session share its pair and its lock (the web host's tabs of one browser): while the
+    /// first rotates, the second waits, then re-reads the rotated pair and calls nothing. Presented twice, the
+    /// refresh token would be a replay, and the API would revoke every token of the user.
+    /// </summary>
+    [Fact]
+    public async Task Two_circuits_that_share_a_store_refresh_once()
+    {
+        var session = new InMemoryTokenStore();
+        await using var first = new UiHarness(tokens: session);
+        await using var second = new UiHarness(tokens: session);
+        await session.SetTokensAsync(TestJwt.ExpiringAt(first.Clock.GetUtcNow().AddMinutes(-1)), RefreshToken);
+        string rotated = TestJwt.ExpiringAt(first.Clock.GetUtcNow().AddMinutes(15));
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.Api.Respond = async (_, cancellationToken) =>
+        {
+            arrived.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            return Responses.Json(new TokenResponse(rotated, "refresh-2", 900));
+        };
+        second.Api.Always(_ => Responses.Json(new TokenResponse(rotated, "refresh-2", 900)));
+
+        Task<string?> held = first.AuthState.GetValidAccessTokenAsync(TestContext.Current.CancellationToken).AsTask();
+        // Bounded, as WebSessionTests' waits are: a lock that never frees fails the fact instead of hanging the run.
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Task<string?> asking = second.AuthState.GetValidAccessTokenAsync(TestContext.Current.CancellationToken).AsTask();
+        release.SetResult();
+
+        (await Task.WhenAll(held, asking).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)).ShouldAllBe(token => token == rotated);
+        (first.Api.CountTo(RefreshPath) + second.Api.CountTo(RefreshPath)).ShouldBe(1, "the session's refresh token is presented once");
+        (await session.GetRefreshTokenAsync()).ShouldBe("refresh-2");
     }
 
     [Theory]

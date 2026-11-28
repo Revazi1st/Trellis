@@ -89,6 +89,15 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   into that project's restore, uses the `Newtonsoft.Json` (MIT) Aspire already brings there, and adds
   nothing to what you ship. `LicenseCeilingTests` holds the reference to that one project, Dependabot
   moves the package in a group of its own, and ADR-0011, ADR-0029 and ADR-0032 carry dated amendments.
+- **A sign-in that survives a reload** (with the UI). The web host now keeps a signed-in user's session
+  on its own side and gives the browser a cookie that names it, so a reload, a new tab, a typed
+  address and a reconnect the server refused keep the user signed in; before, each of them led back to
+  the sign-in page. Signing out in one tab signs out every tab. A session ends after 7 days without use or 30 days in
+  all (`Session__IdleTimeoutHours`, `Session__AbsoluteLifetimeDays`), and when the web host restarts:
+  sessions are kept in its memory, on one instance (`docs/deployment.md`, *The web session*). The API is
+  unchanged. Behind a reverse proxy, the web host needs HTTPS at the edge, `X-Forwarded-Proto`, and the
+  browser's `Host` header passed on (or `Session__PublicOrigins__0`). ADR-0007 and ADR-0015 carry dated
+  amendments; `LoginFlowTests` has the two browser cases.
 
 ### Changed
 
@@ -188,8 +197,8 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   the server drops, the web host now shows a dialog of the design system instead of Blazor's built-in
   overlay: "Reconnecting…", "Seconds to the next attempt: N." between attempts, and after the last
   attempt a sentence with a Retry button, which reads "Retrying…" while its attempt runs; when the
-  server no longer has the session's circuit the page reloads, and it starts signed out, as a reload
-  always did. The dialog is `Components/Layout/ReconnectModal.razor` in UI.Web with a script beside it;
+  server no longer has the page's circuit the page reloads, and the user stays signed in unless the web
+  host restarted meanwhile (see *Added*). The dialog is `Components/Layout/ReconnectModal.razor` in UI.Web with a script beside it;
   its rules are in `app.css` (*Reconnect dialog* in `docs/design-system.md`).
   `scripts/check-docs-drift.sh` now also asks for `docs/design-system.md` when a file under UI.Web's
   `Components/Layout/` changes (the reconnect dialog and `ErrorLayout.razor`), in CI's Docs drift job
@@ -198,6 +207,21 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 - **An invoice without lines says so** (with the UI). The invoice page reads "No lines yet." on a
   draft and "No lines." otherwise, where it showed a table with headers and no rows
   (`Pages/InvoiceDetail.razor`).
+- **Pages start and end a session through `ISessionHost`, and `ITokenStore` has a lock** (with the UI).
+  UI.Common gains the seam `ISessionHost` (`StartSessionAsync`, `EndSessionAsync`), which `Login.razor`
+  and the layout's "Sign out" now call, and `ITokenStore` gains `LockAsync`, through which
+  `TokenAuthenticationStateProvider` rotates and forgets a pair; `CloseSessionAsync` is gone, and a page
+  asked for by a signed-in browser is rendered by its circuit, not prerendered. `UiConventionTests`
+  refuses a page or a layout that holds the token pair itself and session state in persisted component
+  state, and `scripts/check-docs-drift.sh` now asks for `docs/threat-model.md` and
+  `docs/features/auth.md` when UI.Common's `Auth/` or UI.Web's `Authentication/` changes, and for the
+  threat model also when UI.Common's `Services/TokenGate.cs`, `ITokenStore.cs` or `ISessionHost.cs`
+  changes. **In a project
+  generated earlier**, when you take this change over: an `ITokenStore` of your own implements
+  `LockAsync` (return `TokenGate.EnterAsync` from one `TokenGate` per place the pair lives); a page of
+  your own that called `SignInAsync` or `SignOutAsync` on the provider and then navigated calls
+  `ISessionHost` instead; a page that relied on being prerendered for a signed-in user (its HTML in the
+  first response) no longer is.
 
 ### Fixed
 
@@ -313,6 +337,25 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   logout, sign-out everywhere and sweep now reads or writes the new column. Then replace every instance
   of the API at once, or accept that for as long as two versions run side by side an instance of the
   previous one still rotates a token the new one revoked, and marks what it revokes as consumed.
+- **The web UI's session moved out of the circuit: a cookie that names a server-side session, a
+  same-origin rule, and no revoke when a tab closes** (with the UI). Since 0.1.0 the web host held a
+  user's tokens in the page's circuit and revoked the refresh token when the circuit closed. It now
+  keeps them in a session on its own side and gives the browser a cookie holding that session's id,
+  protected with Data Protection and nothing else: `HttpOnly`, `SameSite=Lax`, host-only, and `Secure`
+  everywhere but on a Development host reached over plain HTTP. The tokens never reach the browser.
+  What comes with a cookie is closed in the same change: a session id is minted only when a sign-in
+  completes, by a form post that requires an antiforgery token and a ticket that works once; the web
+  host answers 403 to every request that names another origin, the circuit's WebSocket included; every
+  circuit of a session rotates its token pair through one lock, because the API answers a refresh token
+  presented twice by revoking every token of the user; and a page asked for by a signed-in browser is
+  never written into an HTTP response. `WebHostTests` and `WebSessionTests` hold each of these without a
+  browser, and `docs/threat-model.md` has the rows and what stays open (sessions in one instance's
+  memory, with no cap per account; no `__Host-` prefix by default). ADR-0021 carries a dated amendment.
+  **In a project generated earlier**, this is not a fix to take over line by line: its circuit-held
+  tokens have no cookie to steal and no cross-site request to forge, and what it lacks is the
+  convenience. If you add a cookie to such a project yourself, take all of it: the lock per session and
+  the removal of `RevokeSessionOnCircuitClose` together (one without the other signs a user out on every
+  device), the antiforgery requirement and the same-origin rule.
 
 ## [0.2.0] - 2026-11-15
 

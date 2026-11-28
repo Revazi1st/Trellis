@@ -122,6 +122,17 @@ environment/secret store (see [deployment.md](deployment.md)).
 ## Running the app
 
 Seeded admin for every option below: `admin@example.com` / `Admin123!`.
+<!--#if (IncludeUI) -->
+
+The web host keeps each browser's session in its memory, so restarting it (a rebuild, a restart of the
+AppHost) signs you out. On a Development host reached over plain HTTP the session cookie is set without
+`Secure`, so every browser keeps it. A cookie ignores the port: every application on `localhost` is sent
+this one, and two of them that use the same cookie name share it, so to stay signed in to two of your
+projects at once, give one of them another `Session__CookieName`. Behind a tunnel or a forwarded port
+that rewrites the host name (a cloud development environment), the web host refuses the browser's posts
+and its circuit with a 403 until `Session__PublicOrigins__0` names the origin in the browser's bar
+(`docs/deployment.md`, *The web session*).
+<!--#endif -->
 
 ### From the IDE, in the dev container (no local SDK)
 
@@ -329,10 +340,12 @@ RUN_UI_TESTS=1 UI_TESTS_FIRST_RUN=1 dotnet test tests/Trellis.UiTests --filter-c
 With `UI_TESTS_BASE_URL` (the dev container), the application you name must be on a freshly migrated
 database: the test fails on a list that holds anything but the seed.
 
-A test signs in through `Session.SignInAsAdminAsync`, on its own page: the circuit holds the tokens, so a
-full page load starts signed out and a signed-in test moves on through the app's links. The API allows ten
-sign-ins a minute from one address and every browser test signs in from the web host's, so a test that
-visits many protected pages signs in once (the proof's cases share one signed-in page).
+A test signs in through `Session.SignInAsAdminAsync`. The web host keeps the session and the browser
+holds a cookie that names it, so a signed-in test may open any address, reload, or open a second page in
+the same browser context; a new context is a new browser, signed out. The API allows ten sign-ins a
+minute from one address and every browser test signs in from the web host's, so a test signs in once and
+a class that visits many protected pages shares what it signed in with (the proof's cases share one
+signed-in page).
 <!--#endif -->
 
 ## Tests
@@ -345,7 +358,7 @@ project) and the `add-feature` skill point here rather than repeat it.
 |---|---|---|---|
 | `Domain.UnitTests` | the Domain and the SharedKernel in memory: every invariant and transition of an aggregate, the events it raises, value objects, specifications as predicates, the `Result` kernel | nothing | you add or change a rule of an aggregate or a value object |
 | `Application.UnitTests` | each handler's orchestration over faked ports (NSubstitute, `FakeTimeProvider`), the validators, event handlers, and the decorator pipeline itself (order, span, outcome line, validation) | nothing | you write a handler, a validator or an event handler, or touch a decorator: one folder per use case under `Features/<Feature>/<UseCase>/`, the validators' bounds in `Features/<Feature>/<Feature>CommandValidatorTests.cs` |
-| `ArchitectureTests` | the rules files hold: layer boundaries and every project under `src/` anchored to one, conventions by reflection and source scan (aggregates created through `Result`, no `throw` in the Domain, the use cases or the endpoints, time from `TimeProvider` and ids from their type, no sleep in a test, nothing silencing RSLT001, nothing outside the dialect, the host wiring and the listed test files naming the database engine or writing its SQL), the error-code vocabulary, options validated at boot, telemetry names and the telemetry reference, every package and container image within the license ceilings, a test-only package held to its one test project; with the UI, the design system (one token file writing every colour as a light/dark pair, contrast on every ground, every class documented, and the JSON export `scripts/export-design-tokens.sh` writes for a design tool true to the token file and the doc) and the UI rules a scan can see (no endpoint `[Authorize]`, no raw `HttpClient`, no inline script, no style outside a stylesheet) | nothing | you introduce a convention: it gets a rule and a positive control, not just prose |
+| `ArchitectureTests` | the rules files hold: layer boundaries and every project under `src/` anchored to one, conventions by reflection and source scan (aggregates created through `Result`, no `throw` in the Domain, the use cases or the endpoints, time from `TimeProvider` and ids from their type, no sleep in a test, nothing silencing RSLT001, nothing outside the dialect, the host wiring and the listed test files naming the database engine or writing its SQL), the error-code vocabulary, options validated at boot, telemetry names and the telemetry reference, every package and container image within the license ceilings, a test-only package held to its one test project; with the UI, the design system (one token file writing every colour as a light/dark pair, contrast on every ground, every class documented, and the JSON export `scripts/export-design-tokens.sh` writes for a design tool true to the token file and the doc) and the UI rules a scan can see (no endpoint `[Authorize]`, no raw `HttpClient`, no inline script, no style outside a stylesheet, no session state persisted to the browser, no page that holds the token pair itself) | nothing | you introduce a convention: it gets a rule and a positive control, not just prose |
 | `IntegrationTests` | Persistence against a real PostgreSQL: mappings and round trips, specifications translated to SQL, interceptors, concurrency, the outbox and the idempotency store, retention, the migration matching the model | Docker (Testcontainers starts PostgreSQL) | a query, a mapping, an interceptor or anything transactional changes |
 | `ApiTests` | the HTTP contract through the real pipeline: authentication and each endpoint's permission, problem details, idempotency, caching and conditional requests, the served OpenAPI document equal to the committed one, the reference integration over a scripted socket, the e-mail adapters (the SMTP one against a fake relay on a loopback socket) and, from the AppHost's app model without starting it, where `aspire run` sends the API's e-mail | Docker for the in-process tests (contract and serialization tests run without it). The Aspire E2E also needs `RUN_ASPIRE_E2E=1` and a local SDK or CI, otherwise it skips; CI runs it as its own step after the other suites, because its processes and Testcontainers would otherwise race for the same host ports; it drops the AppHost's postgres data volume and persistent lifetime (`appHost.UseThrowawayDatabase()`, which an Aspire test of your own calls too), and refuses to go on when any other resource of the AppHost keeps a volume, a writable bind mount or a persistent lifetime, so it runs its own container and database and never touches your `aspire run` ones | an endpoint answers something the fitness suites do not already pin: its own 404, a business 409, the field codes of its 400, a notable flow end to end |
 

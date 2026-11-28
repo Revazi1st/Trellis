@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Fails if code changed without the doc that describes it changing too (ADR-0014):
 #   - a feature's code                                         -> docs/features/<feature>.md
-#   - authentication, authorization (the role grants), hardening, identity or the Auth feature, or the
-#     web host's security headers (UI.Web's Program.cs)        -> docs/threat-model.md
+#   - authentication, authorization (the role grants), hardening, identity or the Auth feature, the
+#     web host's security headers (UI.Web's Program.cs) or the UI's session code (UI.Common's Auth/,
+#     and the lock and the seams in its Services/: TokenGate, ITokenStore, ISessionHost)
+#                                                              -> docs/threat-model.md
 #   - the UI's stylesheets and layout, and the web host's
 #     layout components (its reconnect dialog)                 -> docs/design-system.md
 #
@@ -16,6 +18,8 @@
 #                                                      the feature whose Domain folder holds <Entity>.cs
 #   src/Presentation/UI/*.UI.Common/Pages/<Page>.razor the feature whose singular name the page
 #                                                      name contains (InvoiceDetail -> Invoices)
+#   src/Presentation/UI/*.UI.Common/Auth/** and src/Presentation/UI/*.UI.Web/Authentication/**
+#                                                      the Auth feature (the web session)
 # Shared code the feature docs cover but no single feature owns (Domain/Common, Contracts/Common,
 # a page or entity no feature claims) needs some docs/features/*.md change.
 # A feature doc this change touches or owes, for a feature with an aggregate (a src/Core/*.Domain/<Feature>/
@@ -123,6 +127,8 @@ feature_of() {
       else
         printf '*\n'
       fi ;;
+    src/Presentation/UI/*.UI.Common/Auth/* | src/Presentation/UI/*.UI.Web/Authentication/*)
+      printf 'Auth\n' ;;
     src/Presentation/UI/*.UI.Common/Pages/*)
       name="$(basename "$path")"; name="${name%%.*}"
       for feature in $known_features; do
@@ -193,9 +199,9 @@ if [ -n "$design_changed" ] && ! grep -qxF 'docs/design-system.md' <<< "$changed
   fail=1
 fi
 
-security_changed="$(printf '%s\n' "$changed" | grep -E '^src/.*/(Authentication|Authorization|Hardening|Identity|Features/Auth)/|^src/Presentation/UI/[^/]+\.UI\.Web/Program\.cs$' || true)"
+security_changed="$(printf '%s\n' "$changed" | grep -E '^src/.*/(Authentication|Authorization|Hardening|Identity|Features/Auth)/|^src/Presentation/UI/[^/]+\.UI\.Web/Program\.cs$|^src/Presentation/UI/[^/]+\.UI\.Common/Auth/|^src/Presentation/UI/[^/]+\.UI\.Common/Services/(TokenGate|ITokenStore|ISessionHost)\.cs$' || true)"
 if [ -n "$security_changed" ] && ! grep -qxF 'docs/threat-model.md' <<< "$changed"; then
-  report "Authentication, authorization, hardening or identity code, or the web host's security headers, changed without a docs/threat-model.md update:"
+  report "Authentication, authorization, hardening, identity or session code, or the web host's security headers, changed without a docs/threat-model.md update:"
   printf '%s\n' "$security_changed" | sed 's/^/  /'
   fail=1
 fi

@@ -1,12 +1,11 @@
-extern alias apihost;
-
 using Microsoft.AspNetCore.Mvc.Testing;
 using Shouldly;
 
 namespace Trellis.ApiTests.InProcess;
 
 /// <summary>
-/// Boots a host that is expected to refuse to start and returns the exception that stopped it.
+/// Boots a host that is expected to refuse to start and returns the exception that stopped it: the API, or any
+/// other host a test project boots from its top-level <c>Program</c> (the web host's session options, with the UI).
 /// <para>
 /// The API runs from a top-level <c>Program</c>, so <see cref="WebApplicationFactory{TEntryPoint}"/> starts it on
 /// a second thread (<c>DeferredHostBuilder</c>) and reads the started host's services from the calling one. When
@@ -23,7 +22,8 @@ internal static class BootFailure
     private const int Attempts = 3;
 
     /// <summary>The exception that stops the host <paramref name="boot"/> builds; each host is disposed.</summary>
-    public static Task<Exception> OfAsync(Func<WebApplicationFactory<apihost::Program>> boot)
+    public static Task<Exception> OfAsync<TEntryPoint>(Func<WebApplicationFactory<TEntryPoint>> boot)
+        where TEntryPoint : class
         => OfAsync(boot, static _ => Task.CompletedTask);
 
     /// <summary>
@@ -31,15 +31,16 @@ internal static class BootFailure
     /// raises against it, for an assertion that must hold even if a future framework defers the failing step
     /// from the start to the first request. Each host is disposed.
     /// </summary>
-    public static async Task<Exception> OfAsync(
-        Func<WebApplicationFactory<apihost::Program>> boot, Func<HttpClient, Task> thenRequest)
+    public static async Task<Exception> OfAsync<TEntryPoint>(
+        Func<WebApplicationFactory<TEntryPoint>> boot, Func<HttpClient, Task> thenRequest)
+        where TEntryPoint : class
     {
         int attempt = 0;
         Exception thrown;
         do
         {
             attempt++;
-            using WebApplicationFactory<apihost::Program> host = boot();
+            using WebApplicationFactory<TEntryPoint> host = boot();
             thrown = await Should.ThrowAsync<Exception>(async () => await thenRequest(host.CreateClient()));
         }
         while (attempt < Attempts && LostTheTestHostRace(thrown));

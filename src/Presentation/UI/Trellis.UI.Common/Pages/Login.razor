@@ -2,8 +2,7 @@
 @using Microsoft.Extensions.Options
 @inject IAuthApiClient AuthApi
 @inject IOptions<UiOptions> UiOptions
-@inject TokenAuthenticationStateProvider AuthState
-@inject NavigationManager Navigation
+@inject ISessionHost Session
 
 <PageTitle>Sign in — Trellis</PageTitle>
 
@@ -50,15 +49,21 @@
 
     private async Task SubmitAsync()
     {
+        if (_busy)
+        {
+            return;
+        }
+
         _busy = true;
         _error = null;
 
         ApiResult<TokenResponse> result = await AuthApi.LoginAsync(new LoginRequest(_model.Email, _model.Password));
 
-        if (result.IsSuccess)
+        if (result is { IsSuccess: true, Value: { } tokens })
         {
-            await AuthState.SignInAsync(result.Value!.AccessToken, result.Value.RefreshToken);
-            Navigation.NavigateTo(LoginRedirect.LocalReturnUrl(ReturnUrl) ?? "invoices");
+            // The host keeps the pair and takes the user on. On the web that ends in a page load, so the
+            // button stays busy until the browser leaves.
+            await Session.StartSessionAsync(tokens.AccessToken, tokens.RefreshToken, LoginRedirect.LocalReturnUrl(ReturnUrl));
         }
         else
         {
