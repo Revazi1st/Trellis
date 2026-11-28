@@ -93,7 +93,10 @@ internal static class SessionEndpoints
         }
     }
 
-    /// <summary>The posted form; null for a body that is not a form, or one the framework will not read (a missing boundary, over the form limits).</summary>
+    /// <summary>
+    /// The posted form; null for a body that is not a form, one the framework will not read (a missing boundary,
+    /// over the form limits), or one the server will not read (over its body size limit, or cut off).
+    /// </summary>
     private static async Task<IFormCollection?> ReadFormAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (!request.HasFormContentType)
@@ -106,6 +109,10 @@ internal static class SessionEndpoints
             return await request.ReadFormAsync(cancellationToken);
         }
         catch (InvalidDataException)
+        {
+            return null;
+        }
+        catch (IOException)
         {
             return null;
         }

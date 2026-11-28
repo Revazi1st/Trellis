@@ -10,6 +10,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
@@ -158,6 +159,49 @@ public sealed partial class WebSessionTests
         started.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
         LocationOf(started).ShouldBe("/invoices/42");
         host.Sessions.Live.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("the token in a header")]
+    [InlineData("the token in the form")]
+    public async Task A_session_start_whose_body_the_server_will_not_read_starts_nothing(string post)
+    {
+        await using var host = new SessionWebHost();
+        // Every POST body throws at its first read what Kestrel throws for a body over its size limit.
+        await using WebApplicationFactory<webhost::Program> refusing = host.WithWebHostBuilder(static builder =>
+            builder.ConfigureTestServices(static services => services.AddTransient<IStartupFilter, UnreadableBodyFilter>()));
+        using HttpClient browser = refusing.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = true });
+        string token = await AntiforgeryTokenAsync(browser);
+        WebSessionStore sessions = refusing.Services.GetRequiredService<WebSessionStore>();
+        string ticket = sessions.Park(Valid(host), "refresh-1");
+        bool inAHeader = post == "the token in a header";
+        List<KeyValuePair<string, string>> fields = [new(SessionEndpoints.TicketField, ticket)];
+        if (!inAHeader)
+        {
+            fields.Add(new("__RequestVerificationToken", token));
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(SessionEndpoints.StartPath, UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(fields),
+        };
+        request.Headers.Add("Origin", browser.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        if (inAHeader)
+        {
+            // The framework reads a header token first, so the endpoint is the first to read the body.
+            request.Headers.Add("RequestVerificationToken", token);
+        }
+
+        using HttpResponseMessage refused = await browser.SendAsync(request, Ct);
+
+        refused.StatusCode.ShouldBe(HttpStatusCode.SeeOther, $"{post}: refused as 'start over', never a 500");
+        LocationOf(refused).ShouldBe("/login", $"{post}: back to sign-in, the address not kept (nothing of the post is read)");
+        SetCookiesFor(refused, SessionCookieName).Count.ShouldBe(0, $"{post}: no session cookie");
+        string body = await refused.Content.ReadAsStringAsync(Ct);
+        body.Contains(UnreadableBody.Refusal, StringComparison.OrdinalIgnoreCase).ShouldBeFalse($"{post}: the read's failure is not in the answer");
+        body.Contains("Exception", StringComparison.Ordinal).ShouldBeFalse($"{post}: no exception text in the answer");
+        sessions.Live.ShouldBeEmpty($"{post}: no session");
+        sessions.Start(ticket).ShouldNotBeNull($"{post}: the refusal spent nothing, so the ticket still starts a session");
     }
 
     [Theory]
@@ -1228,6 +1272,60 @@ internal sealed class Announcements
     public Announcements(AuthenticationStateProvider provider) => provider.AuthenticationStateChanged += _ => Interlocked.Increment(ref _count);
 
     public int Count => Volatile.Read(ref _count);
+}
+
+/// <summary>Hands every POST a body the server will not read (<see cref="UnreadableBody"/>), ahead of the host's own pipeline.</summary>
+internal sealed class UnreadableBodyFilter : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.Use(static (HttpContext context, RequestDelegate following) =>
+        {
+            if (HttpMethods.IsPost(context.Request.Method))
+            {
+                context.Request.Body = new UnreadableBody();
+            }
+
+            return following(context);
+        });
+        next(app);
+    };
+}
+
+/// <summary>A request body that throws at its first read what Kestrel throws for a body over its size limit (an IOException).</summary>
+internal sealed class UnreadableBody : Stream
+{
+    /// <summary>The failure's message, which the answer must not carry.</summary>
+    public const string Refusal = "Request body too large.";
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override void Flush()
+    {
+        // Nothing is ever written.
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => throw Refused();
+
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => throw Refused();
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => throw Refused();
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    private static BadHttpRequestException Refused() => new(Refusal, StatusCodes.Status413PayloadTooLarge);
 }
 
 /// <summary>A refresh the API holds until the fact releases it.</summary>
