@@ -107,7 +107,7 @@ public sealed partial class DesignSystemProofTests
                 .ToBeHiddenAsync();
 
             await page.Keyboard.PressAsync("Escape");
-            await Assertions.Expect(open, "Escape does not close the dialog (closedby=\"none\")").ToHaveCountAsync(1);
+            await Assertions.Expect(open, "the dialog is open after Escape: kept by closedby, or reopened by the component's script").ToHaveCountAsync(1);
             await page.EvaluateAsync(CloseTheDialog);
             await Assertions.Expect(open,
                     "the component's script opens a dialog closed while the connection is down: the path a browser without closedby takes")
