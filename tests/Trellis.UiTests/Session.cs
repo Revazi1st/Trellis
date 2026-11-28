@@ -3,14 +3,19 @@ using Microsoft.Playwright;
 namespace Trellis.UiTests;
 
 /// <summary>
-/// Signing in as an arrange step, through the sign-in page as a user does. The UI keeps its tokens in the
-/// circuit (ADR-0007), so a session lasts as long as the page: a full page load (GotoAsync) starts signed out,
-/// and a signed-in test moves on through the app's own links. The API allows ten sign-ins a minute from one
-/// address, and every browser test signs in from the web host's, so a test that visits many protected pages
-/// signs in once (<see cref="DesignSystemProofTests"/> shares one signed-in page).
+/// Signing in as an arrange step, through the sign-in page as a user does. The web host keeps the session
+/// on its side and gives the browser one cookie (ADR-0007's amendment on the web session), so a session lasts
+/// across page loads and is shared by every page of one browser context: a signed-in test may open any
+/// address with GotoAsync, reload, or open a second page in the same context. A new context is a new
+/// browser: signed out. The API still allows ten sign-ins a minute from one address, and every browser
+/// test signs in from the web host's, so a test signs in once and a class that needs many signed-in
+/// pages shares one context (<see cref="DesignSystemProofTests"/> shares one page).
 /// </summary>
 internal static class Session
 {
+    /// <summary>The session cookie's name (UI.Web's <c>Session:CookieName</c> default).</summary>
+    public const string CookieName = "web-session";
+
     /// <summary>
     /// Signs in as the seeded admin at <paramref name="webBaseUrl"/> (<see cref="AppHostFixture.WebBaseUrlAsync"/>)
     /// and waits for the invoice list the sign-in lands on.
@@ -23,6 +28,7 @@ internal static class Session
         await page.FillAsync("input[autocomplete='username']", UiTestEnvironment.SeededAdminEmail);
         await page.FillAsync("input[autocomplete='current-password']", UiTestEnvironment.SeededAdminPassword);
         await page.ClickAsync("button[type='submit']");
+        // Where the session form's post redirects to: a new page load, signed in by the cookie.
         await page.WaitForURLAsync("**/invoices", new() { Timeout = 15_000 });
     }
 }
