@@ -431,7 +431,8 @@ each page (sign-in, create account, the invoice list and its Overdue filter, a n
 at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
 the [theme switch](#theme-switch) over a light system, and eight show the
 [reconnect dialog](#reconnect-dialog), brought up by closing the circuit's connection: while it counts
-down between attempts, and with Retry after the last one. Every kept page goes through one step,
+down between attempts, and in the failed state with Retry, which the case sets itself on the open
+dialog (the framework reaches it after its last attempt, about six minutes in). Every kept page goes through one step,
 which fails it when it shows an error instead of its content, is wider than the window, made the
 browser refuse anything under the host's Content-Security-Policy, or breaks an accessibility rule.
 The rules are axe-core's for WCAG 2.0, 2.1 and 2.2 at levels A and AA, the ones a machine can decide:
@@ -439,7 +440,9 @@ names, roles and labels, the contrast of rendered text and target sizes among th
 is kept beside the picture as `<name>.axe.json`. What the scan does not decide stays with the
 reviewer: axe lists under `incomplete` what it could not settle, which never fails the step; these
 rule sets leave out landmarks, a single `h1` and heading order; and no rule measures the contrast of a
-hairline or an icon. One more test tabs from the top of the page to the first top-bar link and checks
+hairline or an icon; and nothing in it uses a keyboard or hears an announcement: the order of focus,
+where it lands and returns, what a live region says and whether a name is the right one stay with the
+reviewer too. One more test tabs from the top of the page to the first top-bar link and checks
 that it shows the system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the
 screenshots and the result files for 14 days as the run's `ui-screenshots` artifact, passed or failed
 ([UI tests](development.md#ui-tests-optional) says where they land on your machine). Nothing compares
