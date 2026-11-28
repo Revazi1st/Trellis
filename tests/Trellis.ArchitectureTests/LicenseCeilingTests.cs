@@ -9,12 +9,27 @@ namespace Trellis.ArchitectureTests;
 /// the build enforces (<c>LicenseCeilingPackageIds</c> in <c>Directory.Build.props</c>), the LICENSE CEILINGS
 /// comment in <c>Directory.Packages.props</c> that gives each id its reason, and Dependabot's ignore list. An id
 /// in the list and nowhere else is a ban nobody can read the reason for; one in the comment and not the list is
-/// a ban the build never enforces; one missing from Dependabot is an update the bot proposes anyway.
+/// a ban the build never enforces; one missing from Dependabot is an update the bot proposes anyway. A package
+/// the policy admits for tests only is held to the one test project that may reference it (<see cref="TestOnlyPackages"/>).
 /// </summary>
 public sealed partial class LicenseCeilingTests
 {
     /// <summary>The comment's line that ends the ceilings the build enforces: what follows is a version ceiling it cannot.</summary>
     private const string VersionOnlyMarker = "A version ceiling the build cannot enforce";
+
+    /// <summary>The kinds of file that can carry a package reference.</summary>
+    private static readonly string[] ReferenceCarryingExtensions = [".props", ".targets", ".csproj"];
+
+    /// <summary>
+    /// Packages ADR-0011's amendment of 2026-11-28 admits for tests only, by id prefix: the one project that
+    /// may reference each, and why. A rule, not a list of exceptions: a solution generated without that
+    /// project holds no reference at all, and passes.
+    /// </summary>
+    private static readonly Dictionary<string, (string Project, string Reason)> TestOnlyPackages = new(StringComparer.Ordinal)
+    {
+        ["Deque.AxeCore."] = ("tests/Trellis.UiTests/Trellis.UiTests.csproj",
+            "axe-core (MPL-2.0, inside Deque.AxeCore.Commons) scans the pages of the browser proof; unmodified, and in no product's output"),
+    };
 
     [Fact]
     public void The_license_ceilings_name_the_same_ids_in_the_build_the_comment_and_Dependabot()
@@ -62,6 +77,36 @@ public sealed partial class LicenseCeilingTests
 
         (Mismatches(new CeilingSources(buildProps, comment, dependabot)).Count > 0).ShouldBe(flagged);
     }
+
+    [Fact]
+    public void A_test_only_package_is_referenced_by_its_test_project_alone()
+    {
+        SourceFile[] files = [.. ReferenceCarryingFiles()];
+
+        files.ShouldNotBeEmpty("no *.props, *.targets or *.csproj at the root or under src/, tools/ and tests/; is the repository root right?");
+        files.ShouldContain(static file => file.RelativePath == "Directory.Packages.props",
+            "Directory.Packages.props, where every package version is declared, is not among the files read");
+        files.SelectMany(static file => TestOnlyReferencesIn(file.RelativePath, file.Code)).ShouldBeEmpty(
+            "a package admitted for tests only is referenced by the one test project its row names, never from src/, tools/ "
+            + "or another test project, and never as a GlobalPackageReference (ADR-0011, amendment of 2026-11-28)");
+    }
+
+    /// <summary>
+    /// Positive control for the test-only check, which expects no reference: the one project a row names passes, a
+    /// reference from any other project or a <c>Directory.Build.props</c> is flagged, a global reference is flagged
+    /// wherever it is written, and a <c>PackageVersion</c> is no reference.
+    /// </summary>
+    [Theory]
+    [InlineData("tests/Trellis.UiTests/Trellis.UiTests.csproj", """<PackageReference Include="Deque.AxeCore.Playwright" />""", false)]
+    [InlineData("src/Presentation/UI/Trellis.UI.Web/Trellis.UI.Web.csproj", """<PackageReference Include="Deque.AxeCore.Playwright" />""", true)]
+    [InlineData("tests/Trellis.ApiTests/Trellis.ApiTests.csproj", """<PackageReference Include="Deque.AxeCore.Commons" />""", true)]
+    [InlineData("tests/Trellis.ApiTests/Trellis.ApiTests.csproj", """<PackageReference Include="deque.axecore.commons" />""", true)]
+    [InlineData("tests/Directory.Build.props", """<PackageReference Include="Deque.AxeCore.Playwright" />""", true)]
+    [InlineData("Directory.Packages.props", """<GlobalPackageReference Include="Deque.AxeCore.Playwright" Version="4.14.0" />""", true)]
+    [InlineData("Directory.Packages.props", """<PackageVersion Include="Deque.AxeCore.Playwright" Version="4.14.0" />""", false)]
+    [InlineData("tests/Trellis.UiTests/Trellis.UiTests.csproj", """<PackageReference Include="Microsoft.Playwright" />""", false)]
+    public void The_test_only_check_flags_a_reference_from_any_other_project(string path, string xml, bool flagged)
+        => TestOnlyReferencesIn(path, xml).Any().ShouldBe(flagged);
 
     private sealed record CeilingSources(string BuildProps, string PackagesProps, string Dependabot);
 
@@ -120,6 +165,47 @@ public sealed partial class LicenseCeilingTests
     private static IEnumerable<string> IgnoredIds(string dependabot)
         => WholeIgnore().Matches(dependabot.ReplaceLineEndings("\n")).Select(static match => match.Groups["id"].Value);
 
+    /// <summary>
+    /// Every file that can carry a package reference: the <c>*.props</c> and <c>*.targets</c> at the root and
+    /// under <c>src/</c>, <c>tools/</c> and <c>tests/</c>, and every <c>*.csproj</c> under them, XML comments stripped.
+    /// </summary>
+    private static IEnumerable<SourceFile> ReferenceCarryingFiles()
+        => RepositorySource.Root.EnumerateFiles().Select(static file => (RelativePath: file.Name, FullPath: file.FullName))
+            .Concat(RepositorySource.FilesUnder("src", "tools", "tests"))
+            .Where(static file => ReferenceCarryingExtensions.Contains(Path.GetExtension(file.RelativePath), StringComparer.Ordinal))
+            .Select(static file => new SourceFile(file.RelativePath, RepositorySource.StripXmlComments(File.ReadAllText(file.FullPath))));
+
+    /// <summary>
+    /// Where <paramref name="xml"/> references a package <see cref="TestOnlyPackages"/> admits for tests only: a
+    /// <c>PackageReference</c> in any file but its row's project (a <c>Directory.Build.props</c> included), and a
+    /// <c>GlobalPackageReference</c> in any file. A <c>PackageVersion</c> is no reference. NuGet ids ignore case,
+    /// so the prefix does too.
+    /// </summary>
+    private static IEnumerable<string> TestOnlyReferencesIn(string relativePath, string xml)
+    {
+        foreach (Match reference in PackageReference().Matches(xml))
+        {
+            string id = reference.Groups["id"].Value;
+            bool global = reference.Groups["global"].Success;
+            foreach (KeyValuePair<string, (string Project, string Reason)> row in TestOnlyPackages)
+            {
+                if (!id.StartsWith(row.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (global)
+                {
+                    yield return $"{relativePath}: {id} is a GlobalPackageReference, which puts it into every project; only {row.Value.Project} may reference it ({row.Value.Reason})";
+                }
+                else if (!string.Equals(relativePath, row.Value.Project, StringComparison.Ordinal))
+                {
+                    yield return $"{relativePath}: references {id}; only {row.Value.Project} may ({row.Value.Reason})";
+                }
+            }
+        }
+    }
+
     private static bool NamesId(string comment, string id)
         => Regex.IsMatch(comment, $@"(?<![\w.]){Regex.Escape(id)}(?![\w.])", RegexOptions.None, TimeSpan.FromSeconds(1));
 
@@ -131,6 +217,10 @@ public sealed partial class LicenseCeilingTests
 
     [GeneratedRegex(@"^[A-Z][A-Za-z0-9]*(?:\.[A-Z][A-Za-z0-9]*)*$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex PackageId();
+
+    /// <summary>A package reference, global or not, by its <c>Include</c>, whatever attributes come before it.</summary>
+    [GeneratedRegex(@"<(?<global>Global)?PackageReference\s(?:[^>]*\s)?Include\s*=\s*""(?<id>[^""]+)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PackageReference();
 
     [GeneratedRegex(@"^[ \t]*-[ \t]*dependency-name:[ \t]*""(?<id>[^""*]+)""[ \t]*\n(?![ \t]*update-types:)", RegexOptions.Multiline, matchTimeoutMilliseconds: 1000)]
     private static partial Regex WholeIgnore();
