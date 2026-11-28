@@ -168,6 +168,14 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   has another id, describes the same tables, and nothing is applied to your database
   (`docs/upgrading.md`, step 5). Turning the option on in an existing solution is unchanged: it is a
   schema change of yours (the same step). ADR-0019, ADR-0022 and ADR-0033 carry dated amendments.
+- **A lost connection shows the application's own dialog** (with the UI). When a page's connection to
+  the server drops, the web host now shows a dialog of the design system instead of Blazor's built-in
+  overlay: "Reconnecting…", a countdown between attempts, and after the last attempt a sentence with a
+  Retry button; when the server no longer has the session's circuit the page reloads, and it starts
+  signed out, as a reload always did. The dialog is `Components/Layout/ReconnectModal.razor` in UI.Web
+  with a script beside it; its rules are in `app.css` (*Reconnect dialog* in `docs/design-system.md`).
+  Two targets grew to the 24 px WCAG 2.2 asks for: a notification's dismiss button and a table row's
+  link.
 
 ### Fixed
 
@@ -233,6 +241,22 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   can call with a string unless it names the reason no caller typed it. If you log anything else a caller
   typed, pass it through `ReplaceLineEndings(" ")` as a template argument, and replace every other control
   character in free text too, as `SecurityEventLog` does.
+- **The web UI's Content-Security-Policy no longer lets an inline style through** (with the UI). The
+  header gains `style-src 'self'`: a `<style>` element or a `style` attribute that reaches a page is
+  refused by the browser, where the policy restricted scripts only since 0.1.0. No way to inject one
+  is known (Blazor encodes what it renders); this closes the second line behind that. It stayed open
+  for one reason: Blazor's own reconnect overlay writes an inline `<style>`. Blazor builds that overlay
+  only when the page has no element with the id it looks for, and UI.Web now carries one (see
+  *Changed*). Take the two together: the header without the dialog leaves the overlay unstyled.
+  `WebHostTests` pins the header on a page, the error page and static files; `UiConventionTests`
+  refuses a style written outside a stylesheet in the UI's markup, C# and scripts, and `<Virtualize>`,
+  which writes `style` attributes until .NET 11. **If your own pages or a component library you added
+  write a `style` attribute or a `<style>` block, the browser now ignores it**: move the rule into
+  `app.css`, or set a computed value through the element's `style` property from script, which the
+  policy allows. In Development the developer exception page and `dotnet watch`'s overlays lose their
+  inline styles; nothing else changes. ADR-0021 carries a dated amendment, and
+  `scripts/check-docs-drift.sh` now asks for `docs/threat-model.md` when the web host's `Program.cs`
+  changes.
 
 ## [0.2.0] - 2026-11-15
 
