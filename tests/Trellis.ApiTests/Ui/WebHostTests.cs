@@ -2,12 +2,14 @@
 extern alias webhost;
 
 using System.Net;
-using Microsoft.AspNetCore.Components.Server.Circuits;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Net.Http.Headers;
 using Shouldly;
+using webhost::Trellis.UI.Web.Authentication;
 using Xunit;
 
 namespace Trellis.ApiTests.Ui;
@@ -15,7 +17,8 @@ namespace Trellis.ApiTests.Ui;
 /// <summary>
 /// UI.Web as it runs outside Development, where <c>UseExceptionHandler("/Error")</c> sends every unhandled
 /// failure: the error page exists and renders statically (no circuit to fail again), pages carry the
-/// circuit-failure bar and the theme switch with its script, and a closing circuit revokes its session.
+/// circuit-failure bar and the theme switch with its script, and the session form with its script, and the
+/// session cookie carries its flags.
 /// Every response carries the host's security headers, its Content-Security-Policy taking styles from the
 /// host's own stylesheets alone (ADR-0021's amendment), and they are the same in every environment: a
 /// Development host, the one the browser proof drives, sends the same four on a page and on the dialog's
@@ -23,10 +26,12 @@ namespace Trellis.ApiTests.Ui;
 /// dialog Blazor looks for when a circuit's connection drops, outside the interactive root, and loads the
 /// dialog's script, which the host serves. No API behind it: these pages make no call.
 /// </summary>
-public sealed class WebHostTests(WebHostTests.ProductionWebHost host, WebHostTests.DevelopmentWebHost development)
+public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, WebHostTests.DevelopmentWebHost development)
     : IClassFixture<WebHostTests.ProductionWebHost>, IClassFixture<WebHostTests.DevelopmentWebHost>
 {
     private const string ThemeScript = "<script src=\"_content/Trellis.UI.Common/theme.js\"></script>";
+    private const string SessionFormScriptPath = "Authentication/SessionForm.razor.js";
+    private const string SessionFormTag = "<form id=\"session-start\" method=\"post\" action=\"session/start\" hidden>";
 
     private const string Policy =
         "script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
@@ -222,18 +227,156 @@ public sealed class WebHostTests(WebHostTests.ProductionWebHost host, WebHostTes
         script.ShouldContain("components-reconnect-state-changed");
     }
 
-    [Fact]
-    public async Task A_closing_circuit_revokes_its_session()
+    /// <summary>
+    /// The one cookie a sign-in sets, as the browser receives it from <c>POST /session/start</c>: Secure on a
+    /// Production host whatever the request's scheme (a proxy that forwards no scheme costs nothing), and on a
+    /// Development host only over HTTPS, so that any browser keeps a session from a plain-HTTP development
+    /// host; HttpOnly, SameSite=Lax, on the path <c>/</c>, host-only and without a lifetime everywhere.
+    /// </summary>
+    [Theory]
+    [InlineData("Production", "http", true)]
+    [InlineData("Production", "https", true)]
+    [InlineData("Development", "http", false)]
+    [InlineData("Development", "https", true)]
+    public async Task The_session_cookie_is_Secure_HttpOnly_SameSite_Lax_and_host_only(string environment, string scheme, bool secure)
     {
-        await using AsyncServiceScope circuit = host.Services.CreateAsyncScope();
+        WebApplicationFactory<webhost::Program> fixture = environment == Environments.Production ? host : development;
+        using HttpClient browser = fixture.CreateClient(new() { BaseAddress = new Uri($"{scheme}://localhost"), AllowAutoRedirect = false, HandleCookies = true });
+        string token = await WebSessionTests.AntiforgeryTokenAsync(browser);
+        string ticket = fixture.Services.GetRequiredService<WebSessionStore>().Park("opaque-access-token", "refresh-1");
 
-        CircuitHandler revoke = circuit.ServiceProvider.GetServices<CircuitHandler>()
-            .Where(static handler => handler.GetType().Name == "RevokeSessionOnCircuitClose")
-            .ShouldHaveSingleItem();
+        using HttpResponseMessage started = await WebSessionTests.PostStartAsync(browser, token, ticket, returnUrl: null);
 
-        // No session in this circuit: closing it completes without calling anything.
-        await revoke.OnCircuitClosedAsync(circuit: null!, TestContext.Current.CancellationToken);
+        started.StatusCode.ShouldBe(HttpStatusCode.SeeOther, $"a session started on a {environment} host over {scheme}");
+        List<string> cookies = WebSessionTests.SetCookiesFor(started, WebSessionTests.SessionCookieName);
+        cookies.Count.ShouldBe(1, $"one Set-Cookie for {WebSessionTests.SessionCookieName}");
+        SessionCookieProblemsIn(cookies[0], secure).ShouldBeEmpty(
+            $"the session cookie a {environment} host sets over {scheme} (Authentication/SessionCookie.cs)");
+        (started.Headers.CacheControl?.NoStore ?? false).ShouldBeTrue("the answer that sets the cookie is never stored");
     }
+
+    /// <summary>
+    /// Positive control for the cookie check: the shipped flags pass; a missing <c>Secure</c>, <c>HttpOnly</c> or
+    /// <c>SameSite</c>, another <c>SameSite</c>, a <c>Domain</c>, a lifetime and another path are flagged; where no
+    /// <c>Secure</c> is expected (a Development host over plain HTTP), the flags without it pass and with it are flagged.
+    /// </summary>
+    [Theory]
+    [InlineData("web-session=x; path=/; secure; samesite=lax; httponly", true, false)]
+    [InlineData("web-session=x; path=/; samesite=lax; httponly", true, true)]
+    [InlineData("web-session=x; path=/; secure; samesite=lax", true, true)]
+    [InlineData("web-session=x; path=/; secure; samesite=none; httponly", true, true)]
+    [InlineData("web-session=x; path=/; secure; samesite=strict; httponly", true, true)]
+    [InlineData("web-session=x; path=/; secure; httponly", true, true)]
+    [InlineData("web-session=x; path=/; secure; samesite=lax; httponly; domain=example.com", true, true)]
+    [InlineData("web-session=x; path=/; secure; samesite=lax; httponly; expires=Thu, 01 Jan 2099 00:00:00 GMT", true, true)]
+    [InlineData("web-session=x; path=/; secure; samesite=lax; httponly; max-age=3600", true, true)]
+    [InlineData("web-session=x; path=/app; secure; samesite=lax; httponly", true, true)]
+    [InlineData("web-session=x; path=/; samesite=lax; httponly", false, false)]
+    [InlineData("web-session=x; path=/; secure; samesite=lax; httponly", false, true)]
+    public void The_cookie_check_flags_a_missing_flag_a_domain_and_a_lifetime(string setCookie, bool secure, bool flagged)
+    {
+        List<string> problems = SessionCookieProblemsIn(setCookie, secure);
+
+        (problems.Count > 0).ShouldBe(flagged, $"{setCookie} (Secure expected: {secure}) -> [{string.Join("; ", problems)}]");
+    }
+
+    [Fact]
+    public async Task The_session_form_s_script_is_served_by_the_host()
+    {
+        using HttpClient client = host.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync(
+            new Uri("/" + SessionFormScriptPath, UriKind.Relative), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, $"GET /{SessionFormScriptPath}: the script beside the session form's component");
+        response.ShouldHaveMediaType("text/javascript");
+        string script = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        script.ShouldContain("session-start");
+    }
+
+    /// <summary>
+    /// Every page that gets a circuit carries the static form a sign-in ends in, outside the interactive root
+    /// and before <c>blazor.web.js</c>, with the antiforgery token the page's request generated and the two
+    /// empty fields the session host fills; the error page, which signs nobody in, carries none. No assertion
+    /// prints the page: it holds an antiforgery token.
+    /// </summary>
+    [Fact]
+    public async Task Pages_carry_the_session_form_with_its_antiforgery_token_and_the_error_page_does_not()
+    {
+        using HttpClient client = host.CreateClient();
+
+        using HttpResponseMessage login = await client.GetAsync(new Uri("/login", UriKind.Relative), TestContext.Current.CancellationToken);
+        using HttpResponseMessage error = await client.GetAsync(new Uri("/Error", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        login.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string html = await login.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        CountOf(html, "id=\"session-start\"").ShouldBe(1, "one session form on the page");
+        int form = html.IndexOf(SessionFormTag, StringComparison.Ordinal);
+        form.ShouldBeGreaterThanOrEqualTo(0, $"the form is {SessionFormTag}: posted to the one endpoint, hidden by its attribute");
+        form.ShouldBeLessThan(html.IndexOf("_framework/blazor.web.js", StringComparison.Ordinal), "the form comes before blazor.web.js");
+        form.ShouldBeGreaterThan(html.LastIndexOf("<!--Blazor:", StringComparison.Ordinal), "the form sits outside the interactive root");
+        string body = html[form..html.IndexOf("</form>", form, StringComparison.Ordinal)];
+        CountOf(body, "name=\"__RequestVerificationToken\"").ShouldBe(1, "the form carries one antiforgery token");
+        FilledAntiforgeryField().IsMatch(body).ShouldBeTrue("the antiforgery token has a value, written with the page");
+        body.Contains(EmptyField("ticket"), StringComparison.Ordinal).ShouldBeTrue($"the form carries {EmptyField("ticket")}");
+        body.Contains(EmptyField("returnUrl"), StringComparison.Ordinal).ShouldBeTrue($"the form carries {EmptyField("returnUrl")}");
+
+        error.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string errorPage = await error.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        errorPage.Contains("id=\"session-start\"", StringComparison.Ordinal).ShouldBeFalse("the error page signs nobody in and carries no session form");
+    }
+
+    /// <summary>
+    /// What makes a session cookie's <c>Set-Cookie</c> wrong: <c>Secure</c> missing where it is expected or
+    /// present where it is not (a Development host over plain HTTP), no <c>HttpOnly</c>, a <c>SameSite</c> other
+    /// than <c>Lax</c> or none, a <c>Domain</c> (a cookie a sibling host name would receive), an <c>Expires</c> or
+    /// a <c>Max-Age</c> (a lifetime of its own), a path other than <c>/</c>. No problem names the cookie's value.
+    /// </summary>
+    internal static List<string> SessionCookieProblemsIn(string setCookie, bool secure = true)
+    {
+        if (!SetCookieHeaderValue.TryParse(setCookie, out SetCookieHeaderValue? cookie))
+        {
+            return ["not a Set-Cookie header"];
+        }
+
+        List<string> problems = [];
+        if (cookie.Secure != secure)
+        {
+            problems.Add(secure ? "no Secure: the browser would send it over plain HTTP" : "Secure: a browser may refuse it from a plain-HTTP development host");
+        }
+
+        if (!cookie.HttpOnly)
+        {
+            problems.Add("no HttpOnly: a script in the page could read it");
+        }
+
+        if (cookie.SameSite != SameSiteMode.Lax)
+        {
+            problems.Add($"SameSite {cookie.SameSite}, not Lax");
+        }
+
+        if (cookie.Domain.HasValue)
+        {
+            problems.Add("a Domain: every host under it would receive the cookie");
+        }
+
+        if (cookie.Expires is not null || cookie.MaxAge is not null)
+        {
+            problems.Add("a lifetime of its own: the server decides how long a session lasts");
+        }
+
+        if (!cookie.Path.Equals("/", StringComparison.Ordinal))
+        {
+            problems.Add($"the path {cookie.Path}, not /");
+        }
+
+        return problems;
+    }
+
+    private static string EmptyField(string name) => $"<input type=\"hidden\" name=\"{name}\">";
+
+    [GeneratedRegex("""name="__RequestVerificationToken" value="[^"]+""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex FilledAntiforgeryField();
 
     /// <summary>
     /// What lets a style through that is not one of the host's own stylesheet files: no <c>style-src</c> at

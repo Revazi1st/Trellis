@@ -340,6 +340,13 @@ Every signal's resource carries `service.version` and `deployment.environment.na
 | 12xx | e-mail (`Infrastructure/Email`) | 1201 not sent, the `Logging` stand-in (Information); 1202 discarded, `None` (Debug); 1203 the stand-in runs outside Development (Warning); 1204 e-mail switched off (Information); 1205 sent through the relay (Information, masked recipient); 1206 SMTP in clear outside Development (Warning) |
 | 13xx | the outbox processor (`OutboxLog`); a message's lines inside the `OutboxMessage {MessageId} {EventType}` scope | 1301–1309, listed under [Outbox operations](#outbox-operations) |
 
+<!--#if (IncludeUI) -->
+
+| Range | Written by | Events |
+|---|---|---|
+| 14xx | the web host's session (`SessionLog`, UI.Web; no line carries a session id, a token or anything a caller typed) | 1401 session started (Information); 1402 session ended (Information), with `Reason`: `Closed` (signed out, or the API refused its refresh token), `Replaced` (the browser started another), `Idle` or `Expired`; 1403 session start refused (Information), with `Reason`: `Antiforgery` or `Ticket`; 1404 a request that names another origin refused (Information) |
+<!--#endif -->
+
 **Log scopes** — every line written inside the API's pipeline carries `CorrelationId` (the response's
 `X-Correlation-ID`), and every line written past authentication in a signed-in caller's request carries
 `CallerUserId` (their user id, the request span's `enduser.id`). The exception handler's line is written

@@ -104,16 +104,6 @@ public sealed class TokenAuthenticationStateProvider(
     }
 
     /// <summary>
-    /// Revokes and forgets the session without announcing a change: for a host whose UI goes away
-    /// together with its tokens (UI.Web: the circuit closed). Best-effort, like <see cref="SignOutAsync"/>.
-    /// </summary>
-    public async Task CloseSessionAsync(CancellationToken cancellationToken = default)
-    {
-        string? refreshToken = await ForgetTokensAsync(cancellationToken);
-        await RevokeAsync(refreshToken, cancellationToken);
-    }
-
-    /// <summary>
     /// Clears the stored pair and returns the refresh token it held. Under the store's lock: a rotation in
     /// flight finishes first, so the token revoked is the current one (the consumed one is already dead)
     /// and the rotation cannot store a fresh pair after the sign-out.

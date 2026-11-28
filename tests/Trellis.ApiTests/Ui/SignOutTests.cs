@@ -9,9 +9,8 @@ namespace Trellis.ApiTests.Ui;
 
 /// <summary>
 /// Ending a session in the UI: sign-out forgets the tokens and announces it at once, then revokes the
-/// refresh token at the API (<c>POST /auth/logout</c>, best-effort); a closing circuit revokes without
-/// announcing; a rotation in flight finishes first, so the token revoked is the current one and no
-/// rotated pair is stored after the sign-out.
+/// refresh token at the API (<c>POST /auth/logout</c>, best-effort); a rotation in flight finishes first,
+/// so the token revoked is the current one and no rotated pair is stored after the sign-out.
 /// </summary>
 public sealed class SignOutTests
 {
@@ -68,22 +67,6 @@ public sealed class SignOutTests
         await ui.AuthState.SignOutAsync(TestContext.Current.CancellationToken);
 
         ui.Api.Requests.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task Closing_the_session_revokes_without_announcing()
-    {
-        await using var ui = new UiHarness();
-        await ui.Tokens.SetTokensAsync(TestJwt.ExpiringAt(ui.Clock.GetUtcNow().AddMinutes(10)), "refresh-1");
-        ui.Api.Always(static _ => Responses.Status(HttpStatusCode.NoContent));
-        int announcements = 0;
-        ui.AuthState.AuthenticationStateChanged += _ => announcements++;
-
-        await ui.AuthState.CloseSessionAsync(TestContext.Current.CancellationToken);
-
-        (await ui.Tokens.GetRefreshTokenAsync()).ShouldBeNull();
-        announcements.ShouldBe(0);
-        ui.Api.Requests.ShouldHaveSingleItem().Body.ShouldBe("""{"refreshToken":"refresh-1"}""");
     }
 
     [Fact]
