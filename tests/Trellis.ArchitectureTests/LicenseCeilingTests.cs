@@ -86,6 +86,8 @@ public sealed partial class LicenseCeilingTests
         files.ShouldNotBeEmpty("no *.props, *.targets or *.csproj at the root or under src/, tools/ and tests/; is the repository root right?");
         files.ShouldContain(static file => file.RelativePath == "Directory.Packages.props",
             "Directory.Packages.props, where every package version is declared, is not among the files read");
+        files.ShouldContain(static file => file.RelativePath.StartsWith("tests/", StringComparison.Ordinal) && file.RelativePath.EndsWith(".csproj", StringComparison.Ordinal),
+            "no *.csproj under tests/ among the files read, though the project that holds this fact is one: the listing of src/, tools/ and tests/ is broken");
         files.SelectMany(static file => TestOnlyReferencesIn(file.RelativePath, file.Code)).ShouldBeEmpty(
             "a package admitted for tests only is referenced by the one test project its row names, never from src/, tools/ "
             + "or another test project, and never as a GlobalPackageReference (ADR-0011, amendment of 2026-11-28)");
