@@ -62,6 +62,25 @@ internal static partial class SecurityEventLog
     public static partial void FailedSignInCountNotReset(ILogger logger, Guid userId, string identityErrorCodes);
 
     /// <summary>
+    /// A refresh token that had already been rotated was presented again: either it was stolen, or a client lost the
+    /// answer to its refresh and retried. Every outstanding token of the user was revoked; the count is how many. A
+    /// count of 0 is no all-clear: a refresh whose new token was not saved yet escapes the revocation, and the next
+    /// presentation of the same rotated token is this event again.
+    /// </summary>
+    [LoggerMessage(EventId = 1107, EventName = "RefreshTokenReplayDetected", Level = LogLevel.Warning,
+        Message = "Refresh-token replay detected for user {UserId}; revoked {RevokedCount} outstanding sessions")]
+    public static partial void RefreshTokenReplayDetected(ILogger logger, Guid userId, int revokedCount);
+
+    /// <summary>
+    /// A revoked refresh token was presented: one its owner gave up (a logout, a sign-out everywhere), or one a replay
+    /// revoked. A rotated token is never revoked, so this is what a browser that was signed out elsewhere presents in
+    /// normal use; repeated for one user, it is someone holding a token they should not.
+    /// </summary>
+    [LoggerMessage(EventId = 1108, EventName = "RevokedRefreshTokenPresented", Level = LogLevel.Information,
+        Message = "A revoked refresh token was presented for user {UserId}")]
+    public static partial void RevokedRefreshTokenPresented(ILogger logger, Guid userId);
+
+    /// <summary>
     /// Every control character left after <see cref="string.ReplaceLineEndings(string)"/> (the sanitiser the analysers
     /// recognise, which also turns CR LF into one space and covers U+2028 and U+2029, no control characters) as a
     /// space: the rest of the C0 range, DEL and the C1 range.

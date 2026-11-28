@@ -198,6 +198,127 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
     }
 
     [Fact]
+    public async Task RevokeAll_ThenAnOldTokenIsPresented_TheSessionStartedAfterwardsSurvives()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient laptop = factory.CreateClient();
+        HttpClient phone = factory.CreateClient();
+        string email = await RegisterAsync(laptop, ct);
+
+        TokenResponse laptopSession = await LoginAsync(laptop, email, ct);
+        TokenResponse phoneSession = await LoginAsync(phone, email, ct);
+        await RevokeAllAsync(laptop, laptopSession.AccessToken, ct);
+        TokenResponse fresh = await LoginAsync(laptop, email, ct);
+
+        // The phone's next refresh meets its revoked token: refused, and not taken for a replay…
+        HttpResponseMessage phoneRefresh = await phone.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(phoneSession.RefreshToken), ct);
+        phoneRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(phoneRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        // …so the session the laptop started after the sign-out everywhere goes on.
+        (await RefreshAsync(laptop, fresh.RefreshToken, ct)).RefreshToken.ShouldNotBe(fresh.RefreshToken, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Pins the gap <c>docs/threat-model.md</c> names (<i>A rotated token stays a replay trigger after a sign-out
+    /// everywhere</i>) over HTTP: whoever closes it changes this fact and that bullet together.
+    /// </summary>
+    [Fact]
+    public async Task RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewSession()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient laptop = factory.CreateClient();
+        HttpClient phone = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(laptop, ct);
+
+        // The phone rotates its first token; a copy of it is what turns up later.
+        TokenResponse phoneFirst = await LoginAsync(phone, email, ct);
+        await RefreshAsync(phone, phoneFirst.RefreshToken, ct);   // only the rotation matters here
+        TokenResponse laptopSession = await LoginAsync(laptop, email, ct);
+        await RevokeAllAsync(laptop, laptopSession.AccessToken, ct);
+        TokenResponse fresh = await LoginAsync(laptop, email, ct);
+
+        HttpResponseMessage old = await phone.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(phoneFirst.RefreshToken), ct);
+        old.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(old, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        // The sign-out everywhere left the rotated token a replay: it revoked the pair the laptop signed in with since.
+        HttpResponseMessage laptopRefresh = await laptop.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(fresh.RefreshToken), ct);
+        laptopRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(laptopRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        // One replay (the phone's old copy), then the laptop's token, which the replay revoked.
+        IReadOnlyList<CapturedLog> events = factory.Logs.ForUser(userId);
+        CapturedLog replay = events.Where(static e => e.EventName == "RefreshTokenReplayDetected").ShouldHaveSingleItem();
+        replay.Level.ShouldBe(LogLevel.Warning);
+        replay.Message.ShouldContain("revoked 1 outstanding", Case.Sensitive);
+        events.Where(static e => e.EventName == "RevokedRefreshTokenPresented").ShouldHaveSingleItem()
+            .Level.ShouldBe(LogLevel.Information);
+    }
+
+    [Fact]
+    public async Task Logout_ThenTheLoggedOutTokenIsPresented_TheOtherSessionSurvives()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient laptop = factory.CreateClient();
+        HttpClient phone = factory.CreateClient();
+        string email = await RegisterAsync(laptop, ct);
+
+        TokenResponse laptopSession = await LoginAsync(laptop, email, ct);
+        TokenResponse phoneSession = await LoginAsync(phone, email, ct);
+        (await phone.PostAsJsonAsync("/api/v1/auth/logout", new LogoutRequest(phoneSession.RefreshToken), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        HttpResponseMessage loggedOut = await phone.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(phoneSession.RefreshToken), ct);
+        loggedOut.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(loggedOut, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        (await RefreshAsync(laptop, laptopSession.RefreshToken, ct)).RefreshToken.ShouldNotBe(laptopSession.RefreshToken, StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task SecurityEvents_AReplayIs1107AndARevokedTokenPresentedIs1108()
+    {
+        // Fragments, not whole lines: under --use-serilog a captured message is Serilog's rendering.
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(client, ct);
+
+        // A rotated token presented again: the replay, which revokes the one live token, its successor.
+        TokenResponse first = await LoginAsync(client, email, ct);
+        TokenResponse second = await RefreshAsync(client, first.RefreshToken, ct);
+        (await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(first.RefreshToken), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        // A logged-out token presented again.
+        TokenResponse third = await LoginAsync(client, email, ct);
+        (await client.PostAsJsonAsync("/api/v1/auth/logout", new LogoutRequest(third.RefreshToken), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(third.RefreshToken), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        IReadOnlyList<CapturedLog> events = factory.Logs.ForUser(userId);
+        CapturedLog replay = events.Where(static e => e.EventName == "RefreshTokenReplayDetected").ShouldHaveSingleItem();
+        replay.Level.ShouldBe(LogLevel.Warning);
+        replay.Message.ShouldContain("revoked 1 outstanding", Case.Sensitive);
+        events.Where(static e => e.EventName == "RevokedRefreshTokenPresented").ShouldHaveSingleItem()
+            .Level.ShouldBe(LogLevel.Information);
+
+        // A token nobody issued writes neither event.
+        string unknown = $"unknown-{Guid.NewGuid():N}";
+        int before = factory.Logs.All.Count;
+        (await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(unknown), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        factory.Logs.All.Skip(before)
+            .Count(static e => e.EventName is "RefreshTokenReplayDetected" or "RevokedRefreshTokenPresented")
+            .ShouldBe(0);
+
+        // No line carries a refresh token (counted, so a failure prints no token either).
+        string[] tokens = [first.RefreshToken, second.RefreshToken, third.RefreshToken, unknown];
+        factory.Logs.All.Count(e => tokens.Any(token => e.Message.Contains(token, StringComparison.Ordinal))).ShouldBe(0);
+    }
+
+    [Fact]
     public async Task Login_FiveWrongPasswords_LockTheAccountAndTheRightPasswordStays403()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -431,6 +552,14 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         return email;
     }
 
+    private static async Task<(string Email, Guid UserId)> RegisterWithIdAsync(HttpClient client, CancellationToken ct)
+    {
+        string email = NewEmail();
+        HttpResponseMessage registered = await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest(email, Password), ct);
+        registered.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return (email, (await registered.Content.ReadFromJsonAsync<RegisterResponse>(ct))!.UserId);
+    }
+
     private static async Task<TokenResponse> LoginAsync(HttpClient client, string email, CancellationToken ct)
     {
         HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, Password), ct);
@@ -443,6 +572,13 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(refreshToken), ct);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return (await response.Content.ReadFromJsonAsync<TokenResponse>(ct))!;
+    }
+
+    private static async Task RevokeAllAsync(HttpClient client, string accessToken, CancellationToken ct)
+    {
+        using var revokeAll = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/revoke-all");
+        revokeAll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        (await client.SendAsync(revokeAll, ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }
 
     /// <summary>The problem's error code: the <c>code</c> member when present, else the title that carries it today.</summary>

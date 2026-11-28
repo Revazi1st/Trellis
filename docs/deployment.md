@@ -336,7 +336,7 @@ Every signal's resource carries `service.version` and `deployment.environment.na
 | Range | Written by | Events |
 |---|---|---|
 | 10xx | the use-case logging stage (`LoggingDecorators`, category: the use case's command or query type): one outcome line per invocation inside the `UseCase {UseCase}` scope, with `ElapsedMilliseconds` | 1001 succeeded (Information); 1002 failed, with `ErrorType` and `ErrorCode`; 1003 failed validation, adding the `ValidationFailures` field:code pairs; 1004 failed with `ErrorDescription`, only while `Telemetry__IncludeErrorDetail` is on; 1005 cancelled by the caller (Information); 1006 threw (Error, with the exception). 1002–1004 are Information for a classified 4xx outcome and Warning otherwise. 1007 slow (Warning, after the outcome line, only while `Telemetry__SlowUseCaseThreshold` is set): the use case took at least that long |
-| 11xx | the security events (`SecurityEventLog`) | 1101–1106, listed in [features/auth.md](features/auth.md) under *Security events* |
+| 11xx | the security events (`SecurityEventLog`) | 1101–1108, listed in [features/auth.md](features/auth.md) under *Security events* |
 | 12xx | e-mail (`Infrastructure/Email`) | 1201 not sent, the `Logging` stand-in (Information); 1202 discarded, `None` (Debug); 1203 the stand-in runs outside Development (Warning); 1204 e-mail switched off (Information); 1205 sent through the relay (Information, masked recipient); 1206 SMTP in clear outside Development (Warning) |
 | 13xx | the outbox processor (`OutboxLog`); a message's lines inside the `OutboxMessage {MessageId} {EventType}` scope | 1301–1309, listed under [Outbox operations](#outbox-operations) |
 

@@ -6,6 +6,7 @@
 - **Amended**: 2026-10-11 — adding or swapping the token issuer is not a contained change (see *Amendment (2026-10-11)* below)
 - **Amended**: 2026-10-18 — a missing user id never broke auditing; what it does to the audit columns now (see *Amendment (2026-10-18)* below)
 - **Amended**: 2026-11-09 — the role-to-permission map is `Roles.Permissions`, not this record (see *Amendment (2026-11-09)* below)
+- **Amended**: 2026-11-29 — a revoked refresh token has a marker of its own and is no longer taken for a replay (see *Amendment (2026-11-29): a revoked refresh token is not a consumed one* below)
 
 ## Context
 
@@ -108,3 +109,47 @@ is right and leaves the record wrong.
 ### Consequences
 
 - A feature that adds a read permission for Member leaves this record true.
+
+## Amendment (2026-11-29): a revoked refresh token is not a consumed one
+
+Rotation, logout and sign-out everywhere all stamped one column, `ConsumedAtUtc`, and the replay rule
+reads that column: a token found with it set, presented again, revokes every token of its user. So a
+logged-out token that turned up later, or any old token of a user who had signed out everywhere, counted
+as a replay and revoked the sessions the user had started since. The threat model listed it as a gap.
+
+A revoked token now has its own marker, `RefreshTokens.RevokedAtUtc`. Rotation writes `ConsumedAtUtc`;
+logout, sign-out everywhere and the revocation a replay causes write `RevokedAtUtc`; each in one
+conditional `UPDATE`, only where both are still null, so a row carries one at most and nothing marks a
+rotated token revoked. Only a consumed token presented again is a replay (security event 1107), every
+time it is presented, and it revokes whatever is live then. A revoked one is refused with the same 401,
+noted (event 1108), and revokes nothing. The answer to the caller does not say which it was.
+
+- **Why a column, and not deleting the row or expiring it.** A deleted or expired-looking row cannot be
+  told from a token that never existed or ran out: "someone still holds a token its owner gave up" would
+  leave no trace, and nothing could later show a user their sessions.
+- **Why no revocation marks a rotated token.** The owner's copy of a token someone else rotated is what
+  exposes a stolen chain, so no path may turn it into a plain refusal. Logout is anonymous: marking a
+  rotated token there would let whoever holds one copy log it out. A sign-out everywhere or a replay's
+  revocation that marked it would hand the same power to whoever holds a stolen live token: sent twice
+  at once, it is rotated by one request and a replay in the other, whose revocation misses the successor
+  not saved yet; the owner's copy, presented later, would be refused as revoked, and the stolen chain
+  would go on unseen.
+- **What it does not close.** A refresh in flight while a revocation runs keeps its new token: the
+  revocation marks the rows that exist, and the new one is saved when its request commits. Whoever
+  rotates a stolen token without pause sits in that window for much of every request, so a sign-out
+  everywhere is not proof that such a chain ended. And a copy of a token rotated before a sign-out
+  everywhere is still a replay when it turns up, until its row is swept (`Retention:DeadRefreshTokenAge`),
+  so it revokes the sessions started since. Both are named in `docs/threat-model.md` (*Known gaps*) and
+  close together, by a per-user cut-off on the instant a chain signed in; the second must not be closed
+  by marking rotated tokens revoked, for the reason above.
+- **A database deployed before this change** adds the column with a migration of its own
+  (`docs/upgrading.md`, step 5). Tokens revoked before it stay marked as consumed, so each is a replay
+  when it turns up, until its row is swept.
+
+Fitness: `AuthSecurityTests` (a revoked token is refused and revokes nothing; a pair stored after a
+revocation survives the old tokens; one marker per row; a logout leaves a rotated token a replay; a
+stolen token sent twice at once is still exposed by its owner's copy; the two gaps pinned: a token
+rotated before a sign-out everywhere is still a replay, a rotation in flight keeps its new token),
+`AuthFlowTests` (over HTTP: a logged-out token and one revoked by a sign-out everywhere refused without
+a replay, a token rotated before the sign-out everywhere still one, and the two events),
+`DataRetentionJanitorTests` (ADR-0027's amendment on revoked tokens).

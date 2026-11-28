@@ -32,27 +32,14 @@ internal sealed class RefreshTokenStore(
 
         // Single conditional UPDATE, not read-check-write: of two concurrent presentations of the same
         // token, exactly one can flip ConsumedAtUtc from NULL — the other sees zero rows and is rejected.
+        // A revoked token is never consumed, and a consumed one is never revoked: a row carries one marker at most.
         int consumed = await context.Set<RefreshToken>()
-            .Where(t => t.TokenHash == tokenHash && t.ConsumedAtUtc == null && t.ExpiresAtUtc > now)
+            .Where(t => t.TokenHash == tokenHash && t.ConsumedAtUtc == null && t.RevokedAtUtc == null && t.ExpiresAtUtc > now)
             .ExecuteUpdateAsync(setters => setters.SetProperty(t => t.ConsumedAtUtc, now), cancellationToken);
 
         if (consumed == 0)
         {
-            // A replay of an already-consumed token is the classic stolen-token signal (OAuth
-            // security BCP): kill the whole session family, not just this request.
-            Guid? replayedUser = await context.Set<RefreshToken>()
-                .Where(t => t.TokenHash == tokenHash && t.ConsumedAtUtc != null)
-                .Select(t => (Guid?)t.UserId)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (replayedUser is { } compromisedUserId)
-            {
-                int revoked = await RevokeAllAsync(compromisedUserId, cancellationToken);
-                logger.LogWarning(
-                    "Refresh-token replay detected for user {UserId}; revoked {RevokedCount} outstanding sessions",
-                    compromisedUserId, revoked);
-            }
-
+            await NoteWhyItWasRefusedAsync(tokenHash, cancellationToken);
             return Result.Failure<Guid>(AuthErrors.InvalidRefreshToken);
         }
 
@@ -62,17 +49,50 @@ internal sealed class RefreshTokenStore(
             .FirstAsync(cancellationToken);
     }
 
+    // Only a token that carries neither marker (one that expired unmarked included). Logout is anonymous, and a rotated token marked revoked would no longer be a replay: whoever
+    // holds one copy of it could log it out, and the other copy, presented later, would not expose the chain it was
+    // rotated into.
     public async Task RevokeAsync(string tokenHash, CancellationToken cancellationToken)
         => await context.Set<RefreshToken>()
-            .Where(t => t.TokenHash == tokenHash && t.ConsumedAtUtc == null)
+            .Where(t => t.TokenHash == tokenHash && t.ConsumedAtUtc == null && t.RevokedAtUtc == null)
             .ExecuteUpdateAsync(
-                setters => setters.SetProperty(t => t.ConsumedAtUtc, timeProvider.GetUtcNow()),
+                setters => setters.SetProperty(t => t.RevokedAtUtc, timeProvider.GetUtcNow()),
                 cancellationToken);
 
+    // Every token of the user that carries neither marker: the live ones, which are the sessions this ends, and any
+    // that expired unmarked, which the count includes too. A rotated token
+    // stays a replay for the reason above, and because a chain that escaped this revocation (a refresh in flight,
+    // docs/threat-model.md) is exposed only by a copy of a token rotated before it turning up.
     public async Task<int> RevokeAllAsync(Guid userId, CancellationToken cancellationToken)
         => await context.Set<RefreshToken>()
-            .Where(t => t.UserId == userId && t.ConsumedAtUtc == null)
+            .Where(t => t.UserId == userId && t.ConsumedAtUtc == null && t.RevokedAtUtc == null)
             .ExecuteUpdateAsync(
-                setters => setters.SetProperty(t => t.ConsumedAtUtc, timeProvider.GetUtcNow()),
+                setters => setters.SetProperty(t => t.RevokedAtUtc, timeProvider.GetUtcNow()),
                 cancellationToken);
+
+    /// <summary>
+    /// The caller gets the same answer for every refused token; what differs is what the refusal means. A token that
+    /// was rotated is the stolen-token signal (OAuth security BCP), every time it is presented: every live token of its
+    /// user is revoked, not just this request refused. Nothing marks a rotated token revoked, so it stays a replay
+    /// until the retention sweep removes its row. A token that was revoked (a logout, a sign-out everywhere, a
+    /// replay's revocation) is only noted: its owner, or the replay, gave it up, so presenting it tells us someone
+    /// still holds it and nothing about the user's other sessions. An expired or unknown token is neither.
+    /// </summary>
+    private async Task NoteWhyItWasRefusedAsync(string tokenHash, CancellationToken cancellationToken)
+    {
+        var refused = await context.Set<RefreshToken>()
+            .Where(t => t.TokenHash == tokenHash)
+            .Select(t => new { t.UserId, t.ConsumedAtUtc, t.RevokedAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (refused is { ConsumedAtUtc: not null })
+        {
+            int revoked = await RevokeAllAsync(refused.UserId, cancellationToken);
+            SecurityEventLog.RefreshTokenReplayDetected(logger, refused.UserId, revoked);
+        }
+        else if (refused is { RevokedAtUtc: not null })
+        {
+            SecurityEventLog.RevokedRefreshTokenPresented(logger, refused.UserId);
+        }
+    }
 }

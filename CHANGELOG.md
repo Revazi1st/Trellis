@@ -93,9 +93,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 ### Changed
 
 - **The shipped `InitialCreate` is regenerated on EF Core 10.0.15**, with the packages' move to the
-  .NET 10.0.15 servicing release (its id is now `20261125094954_InitialCreate`, its `Up` and `Down`
-  unchanged, so your first `migrations add` shows your model change and not a version line). Upgrading
-  a project whose database already applied an earlier one, keep yours (`docs/upgrading.md`, step 5).
+  .NET 10.0.15 servicing release, so your first `migrations add` shows your model change and not a
+  version line. Upgrading a project whose database already applied an earlier one, keep yours
+  (`docs/upgrading.md`, step 5).
   The `Microsoft.OpenApi` pin moves to 2.13.1, the floor `Microsoft.AspNetCore.OpenApi` 10.0.15 asks
   for.
 - **Everything in Persistence that only PostgreSQL understands is in `PostgresDialect.cs`.** The
@@ -105,7 +105,7 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   factory, the configurations, the outbox processor and `UniqueConstraintErrors` call. With
   multi-tenancy, the per-column settings a tenant-led unique index carries over (collation, operator
   class, NULLS order) are a member too, which `AppDbContext.LeadWithTenant` calls. The model, the SQL
-  and the shipped migration are unchanged, so a project that takes this has no schema change.
+  and the shipped migration are unchanged by it, so a project that takes this has no schema change.
 - **`DatabaseEngineTests` holds the list of files that may name the engine.** A scan of `src/`, `tools/`
   and `tests/` fails on a file outside its allowlist that names the provider, a store type, a collation
   or SQL, and a check of the compiled Persistence and Api assemblies fails on a type outside the dialect
@@ -180,8 +180,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   an index on the first two. Nothing is regenerated before the first run, `dotnet new` no longer prints
   the reminder, and the option's description lost its last sentence. **Upgrading**: a solution created
   with the option from 0.2.0 or earlier regenerated its own initial migration; keep it. The template's
-  has another id, describes the same tables, and nothing is applied to your database
-  (`docs/upgrading.md`, step 5). Turning the option on in an existing solution is unchanged: it is a
+  has another id and describes the same tables, so by itself it applies nothing to your database
+  (`docs/upgrading.md`, step 5); the one column this version adds is in the *Security* entry on revoked
+  refresh tokens. Turning the option on in an existing solution is unchanged: it is a
   schema change of yours (the same step). ADR-0019, ADR-0022 and ADR-0033 carry dated amendments.
 - **A lost connection shows the application's own dialog** (with the UI). When a page's connection to
   the server drops, the web host now shows a dialog of the design system instead of Blazor's built-in
@@ -278,6 +279,40 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   inline styles; nothing else changes. ADR-0021 carries a dated amendment, and
   `scripts/check-docs-drift.sh` now asks for `docs/threat-model.md` when the web host's `Program.cs`
   changes.
+- **A revoked refresh token is no longer taken for a replay.** Logout and sign-out everywhere marked a
+  token the way rotation does, and the replay rule could not tell them apart: a logged-out token
+  presented again, or any old token after `POST /auth/revoke-all`, revoked every session the user had
+  started since. A revoked token now has a marker of its own (`RefreshTokens.RevokedAtUtc`): presenting
+  one answers the same 401 `Auth.InvalidRefreshToken` and revokes nothing. A row carries one of the two
+  markers at most: a logout, a sign-out everywhere and a replay's revocation mark only the tokens neither
+  rotated nor revoked yet, so a token rotated before any of them is still a replay, each time it is
+  presented, until its row is swept. That is on purpose: the owner's copy of a token someone else
+  rotated is what exposes a stolen chain, and marking it revoked would let whoever stole a live token
+  erase that signal. Its cost is named in `docs/threat-model.md` (*Known gaps*): such a copy still
+  revokes the sessions started after a sign-out everywhere. The replay is security event 1107 (it was an
+  unnumbered warning; the text is the same), a revoked token presented is 1108, and the retention sweep
+  removes a refresh token `DeadRefreshTokenAge` after the earliest instant it carries, its revocation
+  included (ADR-0007 and ADR-0027, amended). A refresh in flight while a revocation runs still keeps its
+  new token, and the next refresh of a session the revocation ended no longer ends such a chain by
+  accident (it is a plain refusal now, where it counted as a replay): only another sign-out everywhere
+  or a rotated copy does (the same *Known gaps*); `AuthSecurityTests` now pins both gaps.
+  **The shipped `InitialCreate` is regenerated**: its id is now `20261128181023_InitialCreate`, and with
+  `--use-multitenancy` `20261128181031_InitialCreate`.
+  **Upgrading** a project generated earlier: take `RefreshToken.cs`, `RefreshTokenStore.cs`,
+  `IRefreshTokenStore.cs`, `SecurityEventLog.cs`, `DataRetentionJanitor.cs`, `RetentionOptions.cs` and
+  their tests, with this change's edits to `docs/deployment.md` (the `11xx` row of the event-id table,
+  which `TelemetryNamingTests` reads), `docs/threat-model.md` (the docs-drift check asks for it when
+  identity code changes) and `docs/features/auth.md`, then follow `docs/upgrading.md`, step 5. With a
+  deployed database, keep your `Migrations/` and add one on top
+  (`./scripts/ef.sh migrations add RefreshTokenRevokedAt --project src/Infrastructure/<Name>.Persistence`):
+  it adds one nullable column and moves no data. Tokens revoked before the upgrade, or by an instance of the
+  previous version while both run, carry the consumed marker, so each of them presented again still
+  counts as a replay until its row is swept
+  (at most `Retention:DeadRefreshTokenAge` after it was revoked, 30 days by default). Apply the migration before
+  the new version serves a request (the migration worker does it at deploy): every sign-in, refresh,
+  logout, sign-out everywhere and sweep now reads or writes the new column. Then replace every instance
+  of the API at once, or accept that for as long as two versions run side by side an instance of the
+  previous one still rotates a token the new one revoked, and marks what it revokes as consumed.
 
 ## [0.2.0] - 2026-11-15
 
