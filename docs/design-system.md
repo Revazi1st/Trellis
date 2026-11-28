@@ -377,7 +377,7 @@ per state. The framework sets the state as a class on the dialog, and the styles
   <div class="reconnect">
     <h2 id="reconnect-title">Connection lost</h2>
     <p id="reconnect-status" class="reconnect-trying" role="status">Reconnecting…</p>
-    <p class="reconnect-wait">Next attempt in <span id="components-seconds-to-next-attempt"></span> s.</p>
+    <p class="reconnect-wait">Seconds to the next attempt: <span id="components-seconds-to-next-attempt"></span>.</p>
     <p id="reconnect-failed" class="reconnect-failed">Could not reconnect. Check your connection and retry; you may be asked to sign in again.</p>
     <button type="button" id="components-reconnect-button" class="reconnect-failed" aria-describedby="reconnect-failed">Retry</button>
   </div>
