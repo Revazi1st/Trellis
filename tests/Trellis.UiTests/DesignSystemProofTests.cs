@@ -315,7 +315,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
     private static async Task WaitForTheListAsync(IPage page, string filter)
     {
         await Assertions.Expect(page.Locator("a.filter[aria-current='page']")).ToHaveTextAsync(filter, new() { Timeout = 15_000 });
-        await Assertions.Expect(page.Locator("p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
+        await Assertions.Expect(page.Locator("main p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
     }
 
     /// <summary>
