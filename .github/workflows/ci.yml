@@ -493,7 +493,8 @@ jobs:
           done
 
       # docs/design-system.md (Proof): every page at 400 and 1280 px in both colour schemes, for a reviewer to
-      # open from the run's artifacts. Kept whether the tests passed or not: a failing page is the one to look
+      # open from the run's artifacts, each with the result of its accessibility scan beside it
+      # (<name>.axe.json). Kept whether the tests passed or not: a failing page is the one to look
       # at. Nothing compares them with earlier ones (font rendering differs per machine).
       - name: Upload screenshots
         if: always()

@@ -3,6 +3,10 @@
 - **Status**: accepted
 - **Date**: 2026-10-07
 - **Amended**: 2026-10-11 — decision 6: `Cache-Control: no-store` on every `/api/` response unless the endpoint sets its own; decision 4 reaches the 401s a Result produces; decision 1's test pins each endpoint's permission (see *Amendment (2026-10-11)* below)
+<!--#if (IncludeUI) -->
+- **Amended**: 2026-11-28 — the web host's Content-Security-Policy is recorded, and it gains `style-src 'self'` (see *Amendment (2026-11-28)* below)
+- **Prior art**: the Blazor Web App project template of [ASP.NET Core](https://github.com/dotnet/aspnetcore) by Microsoft (MIT): the reconnect dialog as a static `<dialog>` under the id Blazor looks for, and the steps of its script, rewritten (the 2026-11-28 amendment)
+<!--#endif -->
 
 ## Context
 
@@ -154,4 +158,57 @@ and one holding every other permission (403). `ApiFactory.CreateClientWithPermis
 tokens through the host's `ITokenProvider`, so they are shaped exactly like a sign-in's; the two
 hand-built minters stay, because they build invalid tokens on purpose (a foreign algorithm, a missing
 tenant).
+
+<!--#if (IncludeUI) -->
+
+## Amendment (2026-11-28): the web host's Content-Security-Policy, and its `style-src`
+
+Decision 6 is the API's header set. The web host (UI.Web) has sent one of its own since 0.1.0 and no
+decision recorded it; this is that record.
+
+**The policy.** `Program.cs` sets, when each response starts and in every environment,
+`Content-Security-Policy: script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
+with `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`
+(not the API's `no-referrer`, so the app's own POSTs keep their `Origin`). It names no `default-src`:
+image, font, media and connection sources, and what a page may embed in a frame, are not restricted;
+adding one is a decision of its own, since the `data:` icon and the circuit's WebSocket would each need
+a source.
+
+**`style-src` is new.** Until this amendment the policy had no `style-src`, so every style source was
+allowed, inline included. The reason was one element: when a circuit's connection drops,
+`blazor.web.js` builds a reconnect overlay and gives it an inline `<style>`. It does that only when the
+page has no element with the id `components-reconnect-modal`, and UI.Web never carried one; with one, it
+sets a state class on it, writes the countdown into it and dispatches an event on it (the event is new
+in .NET 10, and is what lets a closed `<dialog>` be opened from a script file), and writes no style.
+UI.Web now carries that element (`Components/Layout/ReconnectModal.razor`, styled from `app.css`, opened
+and closed by the script beside it), on every page and outside the interactive root, so the overlay is
+never built and the directive can close. The application's own markup needed nothing: no page, layout,
+C# file or script of the UI writes a style.
+
+**What holds it.** `WebHostTests` pins the four headers on a Production host, on a page, the error page
+and two static files, and the same policy on a Development host, the one the browser tests drive; a
+check beside it refuses a policy whose `style-src` is missing, repeated, names anything but `'self'`, or
+is overridden by `style-src-elem` or `style-src-attr`; the same class holds the dialog and its script to
+the page. `UiConventionTests` refuses a style written outside a stylesheet in the UI's `.razor`, C# and
+script files, and `<Virtualize>` (and `QuickGrid` with `Virtualize`), which writes `style` attributes
+until .NET 11. Where the solution has the browser tests, the proof checks that each page it keeps signed
+out was served under that policy, its step fails a page on which the browser refused anything under it,
+two cases bring the dialog up by closing the connection, and a scan refuses a test that switches the
+policy off.
+
+**Development.** The policy is the same there, on purpose: the browser tests drive a Development host,
+and a policy relaxed for Development would leave the production one unproved in a browser. Two
+conveniences are lost: the developer exception page renders without its inline styles (its inline
+script was already refused), and under `dotnet watch` the browser-refresh script's compile-error
+overlay and its hot-reload mark lose theirs; CSS hot reload itself swaps a `<link>` and keeps working.
+
+**When something needs an inline style.** Fix the source first: a class in `app.css`, or a value set
+through an element's `style` property from script, which the policy allows. If a framework component
+writes a `style` attribute that cannot be avoided, the next step is `style-src-attr` with
+`'unsafe-hashes'` and the hash of that one value; then, for computed values only, `style-src-attr
+'unsafe-inline'`, with style elements still held to `'self'`. Each step is a dated amendment here, an
+entry with its reason in the check's table of admitted sources, and a changed row in
+`docs/threat-model.md`. The directive is never dropped again.
+
+<!--#endif -->
 

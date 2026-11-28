@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Fails if code changed without the doc that describes it changing too (ADR-0014):
 #   - a feature's code                                         -> docs/features/<feature>.md
-#   - authentication, authorization (the role grants), hardening, identity or the Auth feature
-#                                                              -> docs/threat-model.md
-#   - the UI's stylesheets and layout                          -> docs/design-system.md
+#   - authentication, authorization (the role grants), hardening, identity or the Auth feature, or the
+#     web host's security headers (UI.Web's Program.cs)        -> docs/threat-model.md
+#   - the UI's stylesheets and layout, and the web host's
+#     layout components (its reconnect dialog)                 -> docs/design-system.md
 #
 # "A feature's code" is every folder the feature docs describe, mapped to ONE doc by its name
 # (kebab-cased: Invoices -> invoices.md, ExchangeRates -> exchange-rates.md):
@@ -24,6 +25,7 @@
 # or a cross-cutting one (auth.md) has no aggregate folder and keeps its own shape.
 # The design system is one doc for the files that are the system, not a feature's:
 #   src/Presentation/UI/*.UI.Common/{wwwroot,Layout}/**  -> docs/design-system.md
+#   src/Presentation/UI/*.UI.Web/Components/Layout/**    (the host's reconnect dialog, whose markup the doc quotes)
 #
 # Usage:
 #   check-docs-drift.sh [<base-ref>]   committed changes since this branch left <base-ref>
@@ -184,16 +186,16 @@ for doc in $scoped_docs; do
   fi
 done
 
-design_changed="$(printf '%s\n' "$changed" | grep -E '^src/Presentation/UI/[^/]+\.UI\.Common/(wwwroot|Layout)/' || true)"
+design_changed="$(printf '%s\n' "$changed" | grep -E '^src/Presentation/UI/[^/]+\.UI\.(Common/(wwwroot|Layout)|Web/Components/Layout)/' || true)"
 if [ -n "$design_changed" ] && ! grep -qxF 'docs/design-system.md' <<< "$changed"; then
   report "The UI's stylesheets or layout changed without a docs/design-system.md update:"
   printf '%s\n' "$design_changed" | sed 's/^/  /'
   fail=1
 fi
 
-security_changed="$(printf '%s\n' "$changed" | grep -E '^src/.*/(Authentication|Authorization|Hardening|Identity|Features/Auth)/' || true)"
+security_changed="$(printf '%s\n' "$changed" | grep -E '^src/.*/(Authentication|Authorization|Hardening|Identity|Features/Auth)/|^src/Presentation/UI/[^/]+\.UI\.Web/Program\.cs$' || true)"
 if [ -n "$security_changed" ] && ! grep -qxF 'docs/threat-model.md' <<< "$changed"; then
-  report "Authentication, authorization, hardening or identity code changed without a docs/threat-model.md update:"
+  report "Authentication, authorization, hardening or identity code, or the web host's security headers, changed without a docs/threat-model.md update:"
   printf '%s\n' "$security_changed" | sed 's/^/  /'
   fail=1
 fi

@@ -34,15 +34,22 @@ else
     </dl>
 
     <h2>Lines</h2>
-    <table class="grid">
-        <thead><tr><th>Description</th><th class="num">Amount</th></tr></thead>
-        <tbody>
-            @foreach (InvoiceLineDto line in _invoice.Lines)
-            {
-                <tr><td data-th="Description">@line.Description</td><td data-th="Amount" class="num">@line.Amount.ToString("N2")</td></tr>
-            }
-        </tbody>
-    </table>
+    @if (_invoice.Lines.Count == 0)
+    {
+        <p>@(_invoice.Status == InvoiceStatus.Draft ? "No lines yet." : "No lines.")</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>Description</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+                @foreach (InvoiceLineDto line in _invoice.Lines)
+                {
+                    <tr><td data-th="Description">@line.Description</td><td data-th="Amount" class="num">@line.Amount.ToString("N2")</td></tr>
+                }
+            </tbody>
+        </table>
+    }
 
     <AuthorizeView Roles="invoices:write">
         @if (_invoice.Status == InvoiceStatus.Draft)

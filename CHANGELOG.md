@@ -74,6 +74,21 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   second referenced project declares `Program`. ADR-0023: the outbox processor goes on after a
   bookkeeping failure and is not stopped after several in a row, with what that costs in an outage and
   what it does not bound; `OutboxRetryTests` has a test for a database that goes away after the claim.
+- **An accessibility scan and a policy check in the browser proof** (with `--include-ui-tests`).
+  `DesignSystemProofTests` now runs axe-core on every page it keeps, at both widths in both colour
+  schemes, and on the reconnect dialog: the WCAG 2.0, 2.1 and 2.2 rules at levels A and AA that a
+  machine can decide (the tags `wcag2a`, `wcag2aa`, `wcag21aa`, `wcag22aa`). A violation fails the
+  case and lists each rule's id, impact and help address and every element; the whole result is saved
+  beside the picture as `<page>-<width>-<scheme>.axe.json` in the `ui-screenshots` artifact, with what
+  axe could not decide (`incomplete`) left for a reviewer. It does not check landmarks, heading order
+  or the contrast of anything but text. The same step fails a page on which the browser refused
+  anything under the web host's Content-Security-Policy, and two new cases keep pictures of the
+  reconnect dialog. A page of your own joins all of it by joining the proof's `Addresses`. The package
+  is `Deque.AxeCore.Playwright` 4.14.0 (MIT), referenced by the UiTests project only; it brings
+  `Deque.AxeCore.Commons` (MPL-2.0: axe-core's script, unmodified) and `System.IO.Abstractions` (MIT)
+  into that project's restore, uses the `Newtonsoft.Json` (MIT) Aspire already brings there, and adds
+  nothing to what you ship. `LicenseCeilingTests` holds the reference to that one project, Dependabot
+  moves the package in a group of its own, and ADR-0011, ADR-0029 and ADR-0032 carry dated amendments.
 
 ### Changed
 
@@ -168,6 +183,20 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   has another id, describes the same tables, and nothing is applied to your database
   (`docs/upgrading.md`, step 5). Turning the option on in an existing solution is unchanged: it is a
   schema change of yours (the same step). ADR-0019, ADR-0022 and ADR-0033 carry dated amendments.
+- **A lost connection shows the application's own dialog** (with the UI). When a page's connection to
+  the server drops, the web host now shows a dialog of the design system instead of Blazor's built-in
+  overlay: "Reconnecting…", "Seconds to the next attempt: N." between attempts, and after the last
+  attempt a sentence with a Retry button, which reads "Retrying…" while its attempt runs; when the
+  server no longer has the session's circuit the page reloads, and it starts signed out, as a reload
+  always did. The dialog is `Components/Layout/ReconnectModal.razor` in UI.Web with a script beside it;
+  its rules are in `app.css` (*Reconnect dialog* in `docs/design-system.md`).
+  `scripts/check-docs-drift.sh` now also asks for `docs/design-system.md` when a file under UI.Web's
+  `Components/Layout/` changes (the reconnect dialog and `ErrorLayout.razor`), in CI's Docs drift job
+  and in the edit hook's reminder. Two targets grew to the 24 px WCAG 2.2 asks for: a notification's
+  dismiss button and a table row's link.
+- **An invoice without lines says so** (with the UI). The invoice page reads "No lines yet." on a
+  draft and "No lines." otherwise, where it showed a table with headers and no rows
+  (`Pages/InvoiceDetail.razor`).
 
 ### Fixed
 
@@ -233,6 +262,22 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   can call with a string unless it names the reason no caller typed it. If you log anything else a caller
   typed, pass it through `ReplaceLineEndings(" ")` as a template argument, and replace every other control
   character in free text too, as `SecurityEventLog` does.
+- **The web UI's Content-Security-Policy no longer lets an inline style through** (with the UI). The
+  header gains `style-src 'self'`: a `<style>` element or a `style` attribute that reaches a page is
+  refused by the browser, where the policy restricted scripts only since 0.1.0. No way to inject one
+  is known (Blazor encodes what it renders); this closes the second line behind that. It stayed open
+  for one reason: Blazor's own reconnect overlay writes an inline `<style>`. Blazor builds that overlay
+  only when the page has no element with the id it looks for, and UI.Web now carries one (see
+  *Changed*). Take the two together: the header without the dialog leaves the overlay unstyled.
+  `WebHostTests` pins the header on a page, the error page and static files; `UiConventionTests`
+  refuses a style written outside a stylesheet in the UI's markup, C# and scripts, and `<Virtualize>`,
+  which writes `style` attributes until .NET 11. **If your own pages or a component library you added
+  write a `style` attribute or a `<style>` block, the browser now ignores it**: move the rule into
+  `app.css`, or set a computed value through the element's `style` property from script, which the
+  policy allows. In Development the developer exception page and `dotnet watch`'s overlays lose their
+  inline styles; nothing else changes. ADR-0021 carries a dated amendment, and
+  `scripts/check-docs-drift.sh` now asks for `docs/threat-model.md` when the web host's `Program.cs`
+  changes.
 
 ## [0.2.0] - 2026-11-15
 

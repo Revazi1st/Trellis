@@ -52,18 +52,25 @@ builder.Services.Configure<UiOptions>(options => options.ShowDevelopmentHints = 
 
 var app = builder.Build();
 
-// Security response headers, the browser-facing counterpart of the API's set (ADR-0021). Set when the
-// response starts, so every response carries them: pages, static assets, the Blazor endpoints, and the
-// error page (the exception handler clears headers before re-executing; OnStarting runs after that).
+// Security response headers, the browser-facing counterpart of the API's set (ADR-0021 and its amendment
+// of 2026-11-28). Set when the response starts, so every response carries them: pages, static assets, the
+// Blazor endpoints, and the error page (the exception handler clears headers before re-executing;
+// OnStarting runs after that). The same in every environment: the browser tests drive a Development host,
+// and a policy relaxed there would leave the production one unproved in a browser.
 // - frame-ancestors 'none' (+ X-Frame-Options for old browsers): no page can be framed (clickjacking).
-// - script-src 'self': only the app's own script files run, never an injected inline script. blazor.web.js
-//   and the dev-time browser-refresh script are same-origin files, so nothing legitimate is blocked.
+// - script-src 'self': only the app's own script files run, never an injected inline script. blazor.web.js,
+//   theme.js, the reconnect dialog's script and the dev-time browser-refresh script are same-origin files.
+// - style-src 'self': only the app's own stylesheets apply, never an inline <style> or a style attribute.
+//   Nothing in the UI writes one, and Blazor's reconnect overlay, which did, is never built: the host
+//   carries the element it looks for (Components/Layout/ReconnectModal.razor). A style set from script
+//   through an element's style property is not inline and still works. In Development the developer
+//   exception page and dotnet watch's overlays lose their inline styles; nothing else does.
 // - object-src 'none', base-uri 'self', form-action 'self': no plugins, no <base> hijack, no form posting
-//   off-site. style-src stays open on purpose: Blazor's reconnect overlay injects an inline <style>.
+//   off-site.
 // - Referrer-Policy same-origin: page URLs (which carry ids) never reach another origin. Unlike the API's
 //   no-referrer, it keeps the real Origin on the app's own POSTs (no-referrer would send "Origin: null").
 const string contentSecurityPolicy =
-    "script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    "script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 app.Use(static (context, next) =>
 {
     context.Response.OnStarting(static state =>

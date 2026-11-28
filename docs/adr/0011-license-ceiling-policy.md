@@ -2,7 +2,7 @@
 
 - **Status**: accepted
 - **Date**: 2026-07-14
-- **Amended**: 2026-10-08 — scope: what ships, and what build-time analyzers and the template's own notice are; 2026-11-08 — more ids, banned by family, a version ceiling the build cannot enforce, and the container images the AppHost and the compose files pull (see the *Amendment* sections below)
+- **Amended**: 2026-10-08 — scope: what ships, and what build-time analyzers and the template's own notice are; 2026-11-08 — more ids, banned by family, a version ceiling the build cannot enforce, and the container images the AppHost and the compose files pull; 2026-11-28 — a test-only package under a weak copyleft: where it may sit and what holds it there (see the *Amendment* sections below)
 
 ## Context
 
@@ -88,3 +88,32 @@ whose image the scan cannot tell. The cache became Valkey, a fork of Redis 7.2 t
 protocol, so the API keeps its Redis client (`Aspire.StackExchange.Redis.DistributedCaching`, MIT)
 and `--use-redis` keeps its name; it has no browser tile. Adding an image is a license decision like
 adding a package: read the license, then add the row with it.
+
+## Amendment (2026-11-28): a test-only package under a weak copyleft
+
+The 2026-10-08 amendment says what the ceilings govern: what ships in a generated product's output, or
+forces a license flow on everyone who builds it. One more thing sits outside them, and it gets a rule
+of its own because its license is not permissive:
+
+- **A package that one test project alone restores, used unmodified, under a weak (file-level)
+  copyleft.** The browser tests' accessibility scan is axe-core, which `Deque.AxeCore.Playwright`
+  4.14.0 runs in the page under test. Beside `Microsoft.Playwright`, which the project already
+  references, four package ids make up its graph: `Deque.AxeCore.Playwright` (MIT),
+  `Deque.AxeCore.Commons` (MPL-2.0: the assembly embeds axe-core's `axe.min.js`, byte for byte the
+  file axe-core 4.14.0 publishes), `Newtonsoft.Json` and `System.IO.Abstractions` (both MIT; the
+  first was already in that project's restore, through Aspire). MPL-2.0 asks whoever distributes its files to keep them under MPL-2.0 and say where their
+  source is. Nothing here distributes them: NuGet restores the package onto the machine that runs the
+  tests, the test project is not packable, is in no product's output and exists only with the
+  browser-tests option, and no file of axe-core is copied into the repository or changed.
+
+What keeps it there: `LicenseCeilingTests` fails when any project but `tests/Trellis.UiTests`
+references a `Deque.AxeCore.*` package, or when one becomes a `GlobalPackageReference`. A package of
+this kind is still an ask-first addition; its license is read first, it is named with its license at
+its `PackageVersion`, and it joins that test's table with the one project that may reference it. The
+rule does not reach a strong copyleft, and it does not reach anything a product ships: Hangfire stays
+refused, because a product would link and ship it. The build-time analyzers above are the precedent.
+<!--#if (TemplateSource) -->
+
+In the template's own repository a second precedent is ADR-0031's `lightningcss` (MPL-2.0), a
+build-time dependency of the documentation site that reaches no reader and no generated project.
+<!--#endif -->

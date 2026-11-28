@@ -5,6 +5,7 @@
 - **Amended**: 2026-10-11 — Dependabot's patch and minor pull requests merge on their own behind a week of cooldown and the required checks (see *Amendment (2026-10-11)* below)
 - **Amended**: 2026-10-18 — the packages numbered after .NET and the SDK image get no major updates from Dependabot: the next .NET is one migration made on purpose (see *Amendment (2026-10-18)* below)
 - **Amended**: 2026-10-25 — an npm update never merges on its own (see *Amendment (2026-10-25)* below)
+- **Amended**: 2026-11-28 — the accessibility scanner's packages move in a Dependabot group of their own (see *Amendment (2026-11-28)* below)
 
 ## Context
 
@@ -89,3 +90,19 @@ in ways the required checks do not show, and one rule for the whole ecosystem ne
 In the template's repository the npm packages are the documentation site's (ADR-0031): Astro and
 Starlight are 0.x releases whose internals the site's build leans on.
 <!--#endif -->
+
+## Amendment (2026-11-28): a group for the accessibility scanner
+
+`dependabot.yml` gains an `axe` group for `Deque.AxeCore.*`, apart from `test`. Their one floor on a
+test library is `Microsoft.Playwright` (1.20.2 or later, far below the pin), so a floor is not why
+they have a group; the reason is what a bump carries. Their minor is axe-core's minor, which can add
+rules, so a bump can turn the browser proof red on a page nobody changed. Alone in its pull request it
+waits there, red, until someone fixes the page, and the weekly `test` pull request keeps merging. Where
+the browser tests' job is a required check, such a bump never merges on its own while it is red; where
+it is not and auto-merge is set up, `dependabot-auto-merge.yml` merges it on the checks that are
+required, red proof or not: name the browser tests' job among the required checks in a project that
+keeps them. If a release ever asks for a newer `Microsoft.Playwright` than the pin, restore does not
+say so: the browser tests reference `Microsoft.Playwright` themselves, and a direct reference is taken
+at its central pin without a message (NU1109 is for a pin the project does not reference itself). The
+compiler refuses the tests in that pull request instead, with CS1705 (the scanner's assembly asks for
+a newer `Microsoft.Playwright` than the one referenced), and the `test` group's bump goes first.

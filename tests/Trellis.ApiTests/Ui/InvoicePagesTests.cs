@@ -182,6 +182,21 @@ public sealed partial class InvoicePagesTests
         CellLabels(html).ShouldBe(["Description", "Amount"]);
     }
 
+    /// <summary>A draft can still get a line, so it says "yet"; a draft voided before it had one never will.</summary>
+    [Theory]
+    [InlineData(InvoiceStatus.Draft, "<p>No lines yet.</p>")]
+    [InlineData(InvoiceStatus.Voided, "<p>No lines.</p>")]
+    public async Task An_invoice_without_lines_says_so_instead_of_showing_an_empty_table(InvoiceStatus status, string sentence)
+    {
+        InvoiceDto invoice = Invoice("Ada Lovelace", status, lines: []);
+        await using PageHost host = await PageHost.OpenAsync($"invoices/{invoice.Id}", _ => Responses.Json(invoice));
+
+        string html = await host.RenderAsync<InvoiceDetail>(new Dictionary<string, object?>(StringComparer.Ordinal) { [nameof(InvoiceDetail.Id)] = invoice.Id });
+
+        html.ShouldContain(sentence);
+        html.ShouldNotContain("<table");
+    }
+
     [Fact]
     public async Task The_invoice_page_keeps_the_way_back_when_the_invoice_cannot_be_loaded()
     {
@@ -215,7 +230,8 @@ public sealed partial class InvoicePagesTests
         return new(items, Page: 1, PageSize: PagingLimits.DefaultPageSize, totalCount, totalPages, HasNextPage: totalPages > 1, HasPreviousPage: false);
     }
 
-    private static InvoiceDto Invoice(string customer, InvoiceStatus status = InvoiceStatus.Issued) => new(
+    /// <summary>An invoice of <paramref name="customer"/>; with no <paramref name="lines"/> given, one line of 1200.</summary>
+    private static InvoiceDto Invoice(string customer, InvoiceStatus status = InvoiceStatus.Issued, InvoiceLineDto[]? lines = null) => new(
         Guid.CreateVersion7(),
         customer,
         "ada@example.com",
@@ -226,7 +242,7 @@ public sealed partial class InvoicePagesTests
         PaidAtUtc: null,
         Total: 1200m,
         Version: 7,
-        Lines: [new InvoiceLineDto(Guid.CreateVersion7(), "Analytical engine consulting", 1200m)]);
+        Lines: lines ?? [new InvoiceLineDto(Guid.CreateVersion7(), "Analytical engine consulting", 1200m)]);
 
     /// <summary>The labels of the filter links marked current.</summary>
     private static string[] CurrentFilters(string html)

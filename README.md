@@ -694,6 +694,7 @@ against are not listed (ADR-0002 names them).
 - [Ardalis.Specification](https://github.com/ardalis/Specification) by Steve Smith (MIT): the usage shape of `Specification<T>` (ADR-0017).
 - [SSW.CleanArchitecture](https://github.com/SSWConsulting/SSW.CleanArchitecture) (MIT): the migration worker that migrates, seeds and stops while the API waits (`MigrationWorker.cs`).
 - [Aspire ServiceDefaults](https://github.com/dotnet/aspire) project template by Microsoft (MIT): the shape and method names of `Trellis.ServiceDefaults/Extensions.cs`.
+- [ASP.NET Core](https://github.com/dotnet/aspnetcore)'s Blazor Web App project template by Microsoft (MIT): the shape of the reconnect dialog, a static `<dialog>` under the id Blazor looks for, opened and closed by a module script on the `components-reconnect-state-changed` event, from its `ReconnectModal` component (`Components/Layout/ReconnectModal.razor` and its script, whose steps ours follows: reconnect, then resume the circuit, then reload, and again when the tab is visible; rewritten, and the sentences, the states shown and the styles are our own), and closing the circuit's connection through the framework's test hook in a browser test, from its `ServerReconnectionCustomUITest`.
 - [Phoenix](https://github.com/phoenixframework/phoenix) by Chris McCord (MIT): flagging security-relevant changes in the changelog of code a generator writes once and never updates, the practice of its `phx.gen.auth` (*Versions and support* in `docs/upgrading.md`).
 
 **Agent setups we learned from**
@@ -716,7 +717,7 @@ against are not listed (ADR-0002 names them).
 **Services**
 - [Frankfurter](https://frankfurter.dev): the free exchange-rate API the reference integration calls by default.
 
-Packages carry their own licenses; see `Directory.Packages.props` and ADR-0011.
+Packages carry their own licenses; see `Directory.Packages.props` and ADR-0011. One is named here because its licence is a weak copyleft: [axe-core](https://github.com/dequelabs/axe-core) by Deque Systems (MPL-2.0), with its .NET packages [axe-core-nuget](https://github.com/dequelabs/axe-core-nuget) by Deque Systems and Isaac Walker (`Deque.AxeCore.Playwright` MIT, `Deque.AxeCore.Commons` MPL-2.0), the accessibility rules engine the UI proof tests run on every page they keep, restored as a package and used unmodified (ADR-0011's amendment of 2026-11-28).
 
 ## License 📜
 

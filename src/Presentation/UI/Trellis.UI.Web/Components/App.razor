@@ -26,6 +26,9 @@
         <a href="." class="reload">Reload</a>
         <button type="button" class="dismiss" aria-label="Dismiss">✕</button>
     </div>
+    @* The dialog blazor.web.js looks for when the connection drops (closed until then; rules in app.css).
+       Static, like the bar above: it has to be there when the circuit is not. *@
+    <ReconnectModal />
     <script src="_framework/blazor.web.js"></script>
 </body>
 </html>

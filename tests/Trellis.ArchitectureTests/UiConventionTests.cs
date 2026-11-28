@@ -6,8 +6,8 @@ using Xunit;
 namespace Trellis.ArchitectureTests;
 
 /// <summary>
-/// Three UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c> and <c>.cs</c> files under
-/// <c>src/Presentation/UI</c>:
+/// Four UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c>, <c>.cs</c> and <c>.js</c>
+/// files under <c>src/Presentation/UI</c>, and one about the browser tests under <c>tests/</c>:
 /// <list type="bullet">
 /// <item>no endpoint <c>[Authorize]</c>: client-token Blazor Server has no server scheme to challenge
 /// (ADR-0007), so a page inherits <c>ProtectedPage</c> and gates by permission with <c>AuthorizeView</c>;</item>
@@ -16,11 +16,17 @@ namespace Trellis.ArchitectureTests;
 /// page or layout POSTs, which would skip <c>ApiCall</c>'s failure mapping and the fresh
 /// <c>Idempotency-Key</c> every logical POST carries;</item>
 /// <item>no inline <c>&lt;script&gt;</c>: the host's Content-Security-Policy is <c>script-src 'self'</c>, so a
-/// script lives in a file.</item>
+/// script lives in a file;</item>
+/// <item>no style outside a stylesheet: the policy is <c>style-src 'self'</c>, so a <c>style</c> attribute or a
+/// <c>&lt;style&gt;</c> element in markup, built in C# or written from a script is refused by the browser, and
+/// so are the <c>style</c> attributes <c>&lt;Virtualize&gt;</c> writes until .NET 11;</item>
+/// <item>no browser test switches the policy off or adds a style element of its own: the proof is of the
+/// policy the host sends.</item>
 /// </list>
-/// Each fact has a positive control below it; the scans read <c>src/</c> only, so the controls' rows are
-/// written out whole. A deliberate exception goes on the fact's allowlist, keyed by repository-relative
-/// path, with its reason; an entry the scan no longer needs fails it.
+/// Each fact has a positive control below it. The UI scans read <c>src/</c> only, so their controls' rows are
+/// written out whole; the browser-test scan reads <c>tests/</c>, this file included, so its control
+/// assembles each forbidden word from two literals. A deliberate exception goes on the fact's allowlist,
+/// keyed by repository-relative path, with its reason; an entry the scan no longer needs fails it.
 /// </summary>
 public sealed partial class UiConventionTests
 {
@@ -42,11 +48,22 @@ public sealed partial class UiConventionTests
     /// <summary>Razor files that may carry an inline script. Empty on purpose: the Content-Security-Policy refuses one.</summary>
     private static readonly Dictionary<string, string> InlineScriptAllowlist = new(StringComparer.Ordinal);
 
+    /// <summary>UI files that may write a style outside a stylesheet. Empty on purpose: style-src 'self' refuses one.</summary>
+    private static readonly Dictionary<string, string> InlineStyleAllowlist = new(StringComparer.Ordinal);
+
+    /// <summary>Test files that may switch the policy off or add a style element. Empty on purpose: the proof is of the policy.</summary>
+    private static readonly Dictionary<string, string> PolicyBypassAllowlist = new(StringComparer.Ordinal);
+
     private static readonly Lazy<List<SourceFile>> UiFiles = new(() =>
     [
         .. RepositorySource.CSharpFiles(UiDirectory),
         .. RepositorySource.RazorAndCssFiles(UiDirectory).Where(static file => IsRazor(file.RelativePath)),
     ]);
+
+    /// <summary>The UI's script files, comments stripped: theme.js and the reconnect dialog's.</summary>
+    private static readonly Lazy<List<SourceFile>> UiScripts = new(() => [.. RepositorySource.FilesUnder(UiDirectory)
+        .Where(static file => file.RelativePath.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+        .Select(static file => new SourceFile(file.RelativePath, RepositorySource.StripComments(File.ReadAllText(file.FullPath))))]);
 
     [Fact]
     public void Pages_are_guarded_in_the_component_never_by_an_endpoint_Authorize()
@@ -118,8 +135,8 @@ public sealed partial class UiConventionTests
         pages.ShouldNotBeEmpty($"the scan found no .razor file under {UiDirectory}; is the repository root right?");
         SourceScan.StaleEntries(pages, InlineScriptAllowlist, InlineScriptsIn).ShouldBeEmpty();
         SourceScan.Violations(pages, InlineScriptAllowlist, InlineScriptsIn).ShouldBeEmpty(
-            "move the script to a file under wwwroot and load it with <script src=\"…\">: UI.Web's Content-Security-Policy is "
-            + "script-src 'self', which refuses an inline script (ui.md)");
+            "move the script to a file (under wwwroot, or beside its component) and load it with <script src=…>: UI.Web's "
+            + "Content-Security-Policy is script-src 'self', which refuses an inline script (ui.md)");
     }
 
     /// <summary>
@@ -135,6 +152,80 @@ public sealed partial class UiConventionTests
     [InlineData("<noscript>This page needs JavaScript.</noscript>", false)]
     public void The_scan_flags_an_inline_script_and_lets_a_script_file_through(string razor, bool flagged)
         => InlineScriptsIn(new SourceFile($"{UiDirectory}/Planted.razor", razor)).Any().ShouldBe(flagged);
+
+    [Fact]
+    public void Styles_live_in_stylesheets_never_inline()
+    {
+        List<SourceFile> scripts = UiScripts.Value;
+        List<SourceFile> files = [.. UiFiles.Value, .. scripts];
+
+        files.ShouldNotBeEmpty($"the scan found no .razor, .cs or .js file under {UiDirectory}; is the repository root right?");
+        scripts.ShouldNotBeEmpty($"the scan found no .js file under {UiDirectory}: theme.js and the reconnect dialog's script are missing");
+        SourceScan.StaleEntries(files, InlineStyleAllowlist, InlineStylesIn).ShouldBeEmpty();
+        SourceScan.Violations(files, InlineStyleAllowlist, InlineStylesIn).ShouldBeEmpty(
+            "give the element a class with its rule in app.css, or switch a class or a data attribute from script; a value only script "
+            + "can compute is set through the element's style property, which the policy allows. UI.Web's Content-Security-Policy is "
+            + "style-src 'self', which refuses a style attribute and a style element (ui.md); Virtualize writes style attributes until .NET 11");
+    }
+
+    /// <summary>
+    /// Positive control for the inline-style scan, one reader per kind of file: a style attribute (its name in
+    /// lower or upper case), a style element, an attribute named style in the page's C# (an @attributes
+    /// dictionary) and Virtualize (alone or through QuickGrid) in a page; an attribute named style and markup
+    /// carrying one in C#; setAttribute('style'), a style element created and markup carrying a style in a
+    /// script, are found; a class, a variable named style, the style property, a data attribute and a class
+    /// switched from script are not.
+    /// </summary>
+    [Theory]
+    [InlineData("Pages/Planted.razor", "<p style=\"margin: 0\">x</p>", true)]
+    [InlineData("Pages/Planted.razor", "<p STYLE=\"margin: 0\">x</p>", true)]
+    [InlineData("Pages/Planted.razor", "<style>.a { }</style>", true)]
+    [InlineData("Pages/Planted.razor", "private readonly Dictionary<string, object> _extra = new() { [\"style\"] = \"margin: 0\" };", true)]
+    [InlineData("Pages/Planted.razor", "<Virtualize Items=\"_rows\" Context=\"row\">", true)]
+    [InlineData("Pages/Planted.razor", "<QuickGrid Items=\"_rows\" Virtualize=\"true\">", true)]
+    [InlineData("Pages/Planted.razor", "<p class=\"hint\">x</p>", false)]
+    [InlineData("Services/Planted.cs", "builder.AddAttribute(2, \"style\", \"height: 4px\");", true)]
+    [InlineData("Services/Planted.cs", "return \"<p style=\\\"margin: 0\\\">x</p>\";", true)]
+    [InlineData("Services/Planted.cs", "string style = \"compact\";", false)]
+    [InlineData("wwwroot/planted.js", "el.setAttribute(\"style\", \"display: none\");", true)]
+    [InlineData("wwwroot/planted.js", "const sheet = document.createElement('style');", true)]
+    [InlineData("wwwroot/planted.js", "host.innerHTML = '<p style=\"margin: 0\">x</p>';", true)]
+    [InlineData("wwwroot/planted.js", "el.style.display = \"none\";", false)]
+    [InlineData("wwwroot/planted.js", "root.dataset.theme = theme;", false)]
+    [InlineData("wwwroot/planted.js", "dialog.classList.add(\"open\");", false)]
+    public void The_scan_flags_an_inline_style_and_lets_a_class_and_the_style_property_through(string path, string code, bool flagged)
+        => InlineStylesIn(new SourceFile($"{UiDirectory}/Trellis.UI.Common/{path}", code)).Any().ShouldBe(flagged);
+
+    [Fact]
+    public void No_browser_test_switches_the_policy_off_or_adds_a_style_element()
+    {
+        List<SourceFile> files = [.. RepositorySource.CSharpFiles("tests")];
+
+        files.ShouldNotBeEmpty("the scan found no .cs file under tests; is the repository root right?");
+        SourceScan.StaleEntries(files, PolicyBypassAllowlist, PolicyBypassesIn).ShouldBeEmpty();
+        SourceScan.Violations(files, PolicyBypassAllowlist, PolicyBypassesIn).ShouldBeEmpty(
+            "a browser test proves the policy the host sends, so it never switches it off (the context option Bypass" + "CSP), adds a "
+            + "style element (AddStyleTag" + "Async) or passes a style to a screenshot (its Sty" + "le option): each lets through what the "
+            + "policy refuses and hides the refusal the proof step reports (ui.md; ADR-0021's amendment)");
+    }
+
+    /// <summary>
+    /// Positive control for the browser-test scan: the bypass option, the protocol command behind it sent
+    /// through a CDP session, an added style tag and a screenshot's style option in a browser test are found;
+    /// a property of that name in another test project, a screenshot without one and an inline style in lower
+    /// case (the markup of a page a test serves itself) are not. This file is under tests/, which the scan
+    /// reads, so each forbidden word is assembled from two literals.
+    /// </summary>
+    [Theory]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "new() { Bypass" + "CSP = true }", true)]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "await cdp.SendAsync(\"Page.setBypass" + "CSP\", args);", true)]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "await page.AddStyleTag" + "Async(new() { Content = css });", true)]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "new() { Path = file, Sty" + "le = css }", true)]
+    [InlineData("tests/Planted.ApiTests/Planted.cs", "var options = new Options { Sty" + "le = name };", false)]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "new() { Path = file, FullPage = true }", false)]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "<p style=\"margin: 0\">An inline style the policy refuses.</p>", false)]
+    public void The_scan_flags_a_browser_test_that_bypasses_the_policy_or_adds_a_style(string path, string code, bool flagged)
+        => PolicyBypassesIn(new SourceFile(path, code)).Any().ShouldBe(flagged);
 
     private static bool IsRazor(string path) => path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase);
 
@@ -152,6 +243,31 @@ public sealed partial class UiConventionTests
             .Order();
 
     private static IEnumerable<int> InlineScriptsIn(SourceFile file) => InlineScript().Matches(file.Code).Select(static m => m.Index);
+
+    /// <summary>A style outside a stylesheet, read by the pattern of the file's kind; a file of another kind has none.</summary>
+    private static IEnumerable<int> InlineStylesIn(SourceFile file)
+    {
+        Regex? pattern = Path.GetExtension(file.RelativePath).ToUpperInvariant() switch
+        {
+            ".RAZOR" => RazorInlineStyle(),
+            ".CS" => CSharpInlineStyle(),
+            ".JS" => ScriptInlineStyle(),
+            _ => null,
+        };
+
+        return pattern is null ? [] : pattern.Matches(file.Code).Select(static m => m.Index);
+    }
+
+    /// <summary>
+    /// The bypass option and an added style tag in any test file, and the screenshot's style option in a
+    /// browser test (a file under a <c>.UiTests/</c> project). Case-sensitive: the markup of a page a test
+    /// serves itself writes a lower-case <c>style=</c>, and its refusal is the point.
+    /// </summary>
+    private static IEnumerable<int> PolicyBypassesIn(SourceFile file)
+        => PolicyBypass().Matches(file.Code)
+            .Concat(file.RelativePath.Contains(".UiTests/", StringComparison.Ordinal) ? ScreenshotStyle().Matches(file.Code) : Enumerable.Empty<Match>())
+            .Select(static m => m.Index)
+            .Order();
 
     /// <summary><c>[Authorize]</c> or <c>[AuthorizeAttribute]</c>, qualified or not; <c>AuthorizeView</c> is another word.</summary>
     [GeneratedRegex(@"\[\s*(?:global::)?(?:\w+\.)*Authorize(?:Attribute)?\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
@@ -181,5 +297,34 @@ public sealed partial class UiConventionTests
     /// <summary>A script element whose start tag carries no <c>src</c> attribute.</summary>
     [GeneratedRegex(@"<script\b(?![^>]*\bsrc\s*=)[^>]*>", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex InlineScript();
+
+    /// <summary>
+    /// In a page: a <c>style</c> attribute and a style element (each in any case, as HTML reads them), an attribute
+    /// named <c>"style"</c> in the page's C# (an <c>@attributes</c> dictionary, <c>AddAttribute</c>),
+    /// <c>&lt;Virtualize&gt;</c>, and <c>Virtualize="true"</c> on a grid, which writes the same attributes.
+    /// </summary>
+    [GeneratedRegex(@"(?i:\bstyle\s*=)|""style""|(?i:<style\b)|<Virtualize\b|\bVirtualize\s*=\s*""?@?\(?true\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex RazorInlineStyle();
+
+    /// <summary>In C#: an attribute named <c>"style"</c>, a style element in a string, and markup in a string that carries a style attribute.</summary>
+    [GeneratedRegex(@"""style""|<style\b|<[a-zA-Z][^<>]*\sstyle\s*=", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex CSharpInlineStyle();
+
+    /// <summary>In a script: <c>setAttribute('style', …)</c>, a style element created, and markup in a string that carries a style element or attribute.</summary>
+    [GeneratedRegex(
+        @"setAttribute\(\s*[""']style[""']|createElement\(\s*[""']style[""']|<style\b|<[a-zA-Z][^<>]*\sstyle\s*=",
+        RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ScriptInlineStyle();
+
+    /// <summary>
+    /// The context option that switches the policy off and the protocol command behind it (<c>Page.setBypass…</c>, sent
+    /// through a CDP session), and the page method that adds a style element. Written so that this file does not match.
+    /// </summary>
+    [GeneratedRegex(@"Bypass[C]SP\b|\bAddStyleTag[A]sync\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PolicyBypass();
+
+    /// <summary>The screenshot's style option, a style sheet Playwright adds to the page while it takes the picture.</summary>
+    [GeneratedRegex(@"\bSty[l]e\s*=", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ScreenshotStyle();
 }
 #endif

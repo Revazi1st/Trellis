@@ -504,6 +504,40 @@ JSON
   if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
     fail "docs-drift.sh: a role grant changed with the threat model still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
   fi
+  # The web host's Program.cs sends the browser's security headers, which docs/threat-model.md answers for.
+  repo="$work/drift-web-host"
+  mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Web" "$repo/docs"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf 'var app = 0;\n' > "$repo/src/Presentation/UI/Acme.UI.Web/Program.cs"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-web-host","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Web/Program.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_web_host"}
+JSON
+  expect "the web host's headers changed without the threat model" docs-drift.sh remind "docs/threat-model.md"
+  printf '# Threat model\n' > "$repo/docs/threat-model.md"
+  expect "the web host's headers changed with the threat model" docs-drift.sh silent
+  cases=$((cases + 1))
+  if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
+    fail "docs-drift.sh: the web host's headers changed with the threat model still drift (its record is left in .git/claude-hooks/docs-drift.last)"
+  fi
+  # The web host's Components/Layout holds the reconnect dialog, whose markup docs/design-system.md quotes.
+  repo="$work/drift-host-layout"
+  mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Web/Components/Layout" "$repo/docs"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf '<dialog id="components-reconnect-modal"></dialog>\n' > "$repo/src/Presentation/UI/Acme.UI.Web/Components/Layout/ReconnectModal.razor"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-host-layout","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Web/Components/Layout/ReconnectModal.razor","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_host_layout"}
+JSON
+  expect "the web host's layout changed without the design system" docs-drift.sh remind "docs/design-system.md"
+  printf '# Design system\n' > "$repo/docs/design-system.md"
+  expect "the web host's layout changed with the design system" docs-drift.sh silent
+  cases=$((cases + 1))
+  if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
+    fail "docs-drift.sh: the web host's layout changed with the design system still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
+  fi
   # A feature with an aggregate (a Domain/<Feature>/ folder) keeps the headings the add-feature skill
   # names: a copy of invoices.md without its closing table's heading is reported, naming it. A project
   # that removed the reference slice has no invoices.md, and the headings alone stand in for it.

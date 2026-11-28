@@ -47,7 +47,7 @@ you build on top.
 | Slow-loris / hung requests | Default 30s request timeout returning 504 | `ApiHardeningExtensions` |
 | Oversized requests | 1 MB body (413) and 32 KB header caps on Kestrel, configurable | `ApiHardeningExtensions` |
 | MIME sniffing, framing, token or per-user responses cached | `nosniff`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors 'none'` on every response; `Cache-Control: no-store` on every `/api/` response (problems included) unless its endpoint sets its own, and always on `/auth/` (ADR-0021 amendment) | `SecurityHeadersMiddleware` |
-| Clickjacking or injected script in the web UI | CSP `script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin` on every UI.Web response | UI.Web `Program.cs` |
+| Clickjacking, or script or style injected into the web UI | CSP `script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin` on every UI.Web response, in every environment: only the host's own script and stylesheet files apply, never an inline script, an inline `<style>` or a `style` attribute. The reconnect dialog is the host's own element, so Blazor never builds its overlay, whose inline `<style>` the policy would refuse (ADR-0021's amendment of 2026-11-28). A test pins the headers on a page, the error page and static files, and a scan refuses a style written outside a stylesheet in the UI's markup, C# and scripts | UI.Web `Program.cs`, `ReconnectModal.razor`, `WebHostTests`, `UiConventionTests` |
 | A web session's refresh token used after the user left | Sign-out revokes it at the API (`/auth/logout`, best-effort), and so does a closing circuit | `TokenAuthenticationStateProvider.SignOutAsync`, UI.Web `RevokeSessionOnCircuitClose` |
 | Open redirect through the sign-in `returnUrl` | Only a plain relative path inside the app is followed; schemes, rooted or protocol-relative paths, backslashes, control characters and dot segments are refused | `LoginRedirect` |
 | Vulnerable dependency pulled in | `NuGetAudit` over the full graph at `low`, warnings are errors on CI | `Directory.Build.props` |
@@ -100,6 +100,11 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
 - **A Blazor Server web host is one rate-limit source** — *open*. All of its users share 10 logins
   per minute (refreshes are unaffected). Widening it means trusting the web host as a proxy, per
   environment, or a BFF (ADR-0021, ADR-0007).
+- **The web UI's Content-Security-Policy restricts scripts, styles, plugins, the base address, form
+  targets and who may frame it, and nothing else** — *open*. It names no `default-src`, so image,
+  font, media and connection sources, and what a page may embed in a frame, are not restricted.
+  Adding one needs a source for the `data:` icon and for the circuit's WebSocket, and a browser run
+  that proves the pages still work (ADR-0021's amendment).
 - **Personal data in outbox rows** — *open*. `InvoicePaidDomainEvent` carries the customer e-mail,
   so outbox payloads hold personal data until processed and then for `Retention` windows (3 days
   processed, 30 days dead-lettered), longer in backups. Prefer ids over personal data in event

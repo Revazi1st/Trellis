@@ -7,13 +7,16 @@ namespace Trellis.UiTests;
 
 /// <summary>
 /// The design system's proof (docs/design-system.md, Proof) in a real browser: every page at 400 and 1280 px
-/// wide in the light and the dark scheme, saved as a full-page screenshot for a reviewer to open (CI keeps them
-/// as the ui-screenshots artifact) and failed when it scrolls sideways; Dark chosen in the switch over a light
-/// system; and the focus ring on the first top-bar link a keyboard reaches. Nothing compares the images: fonts
-/// render differently from one machine to the next, so a screenshot is looked at, never diffed.
+/// wide in the light and the dark scheme, and the reconnect dialog in two of its states, each saved as a
+/// full-page screenshot for a reviewer to open (CI keeps them as the ui-screenshots artifact) and put through
+/// one step that fails a page that scrolls sideways, one on which the browser refused something under the
+/// host's Content-Security-Policy, and one that breaks an accessibility rule axe decides; Dark chosen in the
+/// switch over a light system; and the focus ring on the first top-bar link a keyboard reaches. Nothing
+/// compares the images: fonts render differently from one machine to the next, so a screenshot is looked
+/// at, never diffed.
 /// Opt-in (RUN_UI_TESTS=1), like <see cref="LoginFlowTests"/>: needs the browser installed.
 /// </summary>
-public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProofTests.ProofBrowser browser)
+public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSystemProofTests.ProofBrowser browser)
     : IClassFixture<DesignSystemProofTests.ProofBrowser>
 {
     private const string Login = "login";
@@ -25,6 +28,13 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
 
     private const string Light = "light";
     private const string Dark = "dark";
+
+    /// <summary>
+    /// The web host's Content-Security-Policy. It repeats the string of UI.Web's <c>Program.cs</c> because the
+    /// browser tests reference no project of src/; <c>WebHostTests</c> pins the host to the same string.
+    /// </summary>
+    private const string Policy =
+        "script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
     private const int Phone = 400;
     private const int Laptop = 1280;
@@ -48,6 +58,33 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
         })()
         """;
 
+    private const string PlantedOrigin = "http://planted.test/";
+
+    /// <summary>
+    /// A page that breaks four rules axe decides (an image without a text, an input without a label, grey text on
+    /// a white ground, two adjacent 12 px targets) and, served under style-src 'self', one the policy refuses.
+    /// </summary>
+    private const string PlantedPage = """
+        <!doctype html>
+        <html lang="en">
+        <head><meta charset="utf-8"><title>Planted</title><link rel="stylesheet" href="planted.css"></head>
+        <body>
+          <main>
+            <h1>Planted</h1>
+            <p style="margin: 0">An inline style the policy refuses.</p>
+            <p class="faint">Grey text on a white ground.</p>
+            <img src="missing.png">
+            <input type="text">
+            <div><button class="tiny">a</button><button class="tiny">b</button></div>
+          </main>
+        </body>
+        </html>
+        """;
+
+    private const string PlantedStylesheet =
+        "body { background: #ffffff; color: #000000; } .faint { color: #aaaaaa; } "
+        + ".tiny { display: inline-block; width: 12px; height: 12px; padding: 0; border: 0; }";
+
     private static readonly string[] Addresses = [Login, Register, InvoiceList, OverdueList, NewInvoice, InvoiceDetail];
     private static readonly int[] Widths = [Phone, Laptop];
     private static readonly string[] Schemes = [Light, Dark];
@@ -64,7 +101,7 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
                     yield return new TheoryDataRow<string, int, string>(address, width, scheme)
                     {
                         TestDisplayName =
-                            $"Design system proof, {Describe(address, width, scheme)}: kept as {FileName(address, width, scheme)}.png, no sideways scroll",
+                            $"Design system proof, {Describe(address, width, scheme)}: kept as {FileName(address, width, scheme)}.png with its axe result; no sideways scroll, nothing refused by the policy, no axe violation",
                     };
                 }
             }
@@ -167,6 +204,58 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
     }
 
     /// <summary>
+    /// The control of the proof step, on a page the test serves itself through a route, so it starts no
+    /// application: the collector hears the inline style the page's policy refuses, and axe flags each rule the
+    /// page breaks and still passes others. Each expectation names the link of the step that broke.
+    /// </summary>
+    [Fact]
+    public async Task The_proof_step_flags_a_planted_page()
+    {
+        Assert.SkipUnless(UiTestEnvironment.Enabled,
+            "Browser UI test — set RUN_UI_TESTS=1 with the browser installed (needs Docker and a .NET SDK on the host, or CI).");
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        string report = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.axe.json");
+        IPage page = await browser.NewPageAsync();
+        try
+        {
+            await page.RouteAsync($"{PlantedOrigin}**", static route => route.Request.Url switch
+            {
+                PlantedOrigin => route.FulfillAsync(new()
+                {
+                    Status = 200,
+                    ContentType = "text/html",
+                    Headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["Content-Security-Policy"] = "style-src 'self'" },
+                    Body = PlantedPage,
+                }),
+                $"{PlantedOrigin}planted.css" => route.FulfillAsync(new() { Status = 200, ContentType = "text/css", Body = PlantedStylesheet }),
+                _ => route.AbortAsync(),
+            });
+            await page.GotoAsync(PlantedOrigin);
+
+            string[] refused = await PolicyViolations.ReadAsync(page);
+            refused.ShouldContain(static entry => entry.StartsWith("style-src", StringComparison.Ordinal),
+                $"the collector heard nothing the policy refused on a page with an inline style under style-src 'self' (it holds: {string.Join("; ", refused)})");
+
+            Accessibility.Scan scan = await Accessibility.ScanAsync(page, report, cancellationToken);
+            string[] broken = ["image-alt", "label", "color-contrast", "target-size"];
+            foreach (string rule in broken)
+            {
+                scan.RuleIds.ShouldContain(id => string.Equals(id, rule, StringComparison.Ordinal),
+                    $"axe did not report {rule} on the planted page (violated: {string.Join(", ", scan.RuleIds)}; undecided: {string.Join(", ", scan.Incomplete)})");
+            }
+
+            scan.Violations.ShouldNotBeEmpty("the scan found violated rules but described none, so a failing page would fail with no list");
+            scan.RulesPassed.ShouldBeGreaterThan(0, "axe passed no rule on the planted page, so a scan that checks nothing would pass a page");
+        }
+        finally
+        {
+            await page.Context.CloseAsync();
+            File.Delete(report);
+        }
+    }
+
+    /// <summary>
     /// Brings the page to the address and waits until it shows its content, the way LoginFlowTests waits. The
     /// protected pages are reached through the app's links: a full page load would start a signed-out circuit
     /// (ADR-0007). <paramref name="customer"/> names the draft the invoice page's case creates.
@@ -176,7 +265,10 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
         switch (address)
         {
             case Login or Register:
-                await page.GotoAsync($"{await app.WebBaseUrlAsync()}/{address}");
+                IResponse? response = await page.GotoAsync($"{await app.WebBaseUrlAsync()}/{address}");
+                response.ShouldNotBeNull($"no response for /{address}");
+                (await response.HeaderValueAsync("content-security-policy")).ShouldBe(Policy, StringComparer.Ordinal,
+                    $"/{address} was not served under the host's Content-Security-Policy: without it the collector hears nothing and the proof step proves nothing");
                 // Wait for the Blazor Server circuit to attach: the page is the interactive one from here.
                 await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
                 await page.Locator("h1").WaitForAsync(new() { Timeout = 15_000 });
@@ -233,25 +325,40 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
     private static async Task WaitForTheListAsync(IPage page, string filter)
     {
         await Assertions.Expect(page.Locator("a.filter[aria-current='page']")).ToHaveTextAsync(filter, new() { Timeout = 15_000 });
-        await Assertions.Expect(page.Locator("p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
+        await Assertions.Expect(page.Locator("main p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
     }
 
     /// <summary>
-    /// Saves the full page as <paramref name="name"/>.png in <see cref="UiTestEnvironment.ScreenshotRoot"/>,
-    /// then fails when the page shows an error instead of its content or is wider than the window. The
-    /// screenshot comes first, so a failing page is in the artifact too.
+    /// The proof step every kept page goes through. Saves the full page as <paramref name="name"/>.png in
+    /// <see cref="UiTestEnvironment.ScreenshotRoot"/>, reads what the browser refused under the host's
+    /// Content-Security-Policy, scans the page with axe and writes the whole result beside the picture as
+    /// <paramref name="name"/>.axe.json; only then it fails the page: on an error instead of its content, a
+    /// sideways scroll, anything refused, or a rule axe decides and the page breaks. The picture and the
+    /// result come first, so a failing page is in the artifact too.
     /// </summary>
     private static async Task KeepAndCheckAsync(IPage page, string name, string what)
     {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         Directory.CreateDirectory(UiTestEnvironment.ScreenshotRoot);
         string file = Path.Combine(UiTestEnvironment.ScreenshotRoot, $"{name}.png");
         await page.ScreenshotAsync(new() { Path = file, FullPage = true });
+
+        // Read before the scan, so nothing the scanner does is taken for the page's own; and after it, so
+        // nothing the scanner does is carried to the next page kept on this one.
+        string[] refused = await PolicyViolations.ReadAsync(page);
+        string report = Path.ChangeExtension(file, ".axe.json");
+        Accessibility.Scan scan = await Accessibility.ScanAsync(page, report, cancellationToken);
+        string[] refusedDuringTheScan = await PolicyViolations.ReadAsync(page);
 
         int alerts = await page.Locator("p.error[role='alert']").CountAsync();
         alerts.ShouldBe(0, $"{what} shows an error instead of its content (see {file})");
         bool fits = await page.EvaluateAsync<bool>(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth");
         fits.ShouldBeTrue($"{what} scrolls sideways: something on it is wider than the window (see {file})");
+        refused.ShouldBeEmpty($"{what}: the browser refused something under the host's Content-Security-Policy (see {file})");
+        refusedDuringTheScan.ShouldBeEmpty($"{what}: the accessibility scan itself wrote something the policy refuses; the page is not at fault (see {report})");
+        scan.RulesPassed.ShouldBeGreaterThan(0, $"{what}: axe passed no rule, so the scan checked nothing (see {report})");
+        scan.Violations.ShouldBeEmpty($"{what} breaks accessibility rules axe decides ({string.Join(", ", Accessibility.Tags)}); the whole result is {report}, the picture {file}");
     }
 
     private static string Describe(string address, int width, string scheme) => $"{address} at {width} px in {scheme}";
@@ -279,11 +386,16 @@ public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProof
         private Task<IBrowser>? _browser;
         private Task<IPage>? _signedIn;
 
-        /// <summary>A fresh page in a browser context of its own (its own storage, signed out); close its context.</summary>
+        /// <summary>
+        /// A fresh page in a browser context of its own (its own storage, signed out), listening for what the
+        /// browser refuses under the page's Content-Security-Policy; close its context.
+        /// </summary>
         public async Task<IPage> NewPageAsync()
         {
             IBrowser chromium = await (_browser ??= LaunchAsync());
-            return await chromium.NewPageAsync(new() { IgnoreHTTPSErrors = true });
+            IBrowserContext context = await chromium.NewContextAsync(new() { IgnoreHTTPSErrors = true });
+            await PolicyViolations.CollectOnAsync(context);
+            return await context.NewPageAsync();
         }
 
         /// <summary>The shared signed-in page, with no notification an earlier case raised still showing.</summary>

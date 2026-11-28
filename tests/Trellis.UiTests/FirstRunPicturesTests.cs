@@ -50,7 +50,7 @@ public sealed class FirstRunPicturesTests(AppHostFixture app)
         await Session.SignInAsAdminAsync(page, await app.WebBaseUrlAsync());
         // The list has finished loading (no "Loading…" status) before its rows are read.
         await Assertions.Expect(page.Locator("a.filter[aria-current='page']")).ToHaveTextAsync("All", new() { Timeout = 15_000 });
-        await Assertions.Expect(page.Locator("p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
+        await Assertions.Expect(page.Locator("main p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
 
         IReadOnlyList<string> customers = await page.Locator("table.grid tbody td[data-th='Customer']").AllInnerTextsAsync();
         customers.ShouldBe(SeededCustomers, StringComparer.Ordinal, ignoreOrder: true,

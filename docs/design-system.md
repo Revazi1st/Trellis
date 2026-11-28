@@ -16,8 +16,11 @@ Two stylesheets in `UI.Common/wwwroot/`, linked by the host's `App.razor` in thi
   of a token or a `color-mix()` of two, never a literal.
 
 The pages and layouts carry classes only: no `style=` attribute, no `<style>` block, no `.razor.css`
-file. A new visual element is a new component here, with its subsection under [Components](#components),
-or `DesignSystemTests` fails the build.
+file. The web host says the same to the browser: its Content-Security-Policy is `style-src 'self'`, so
+the browser takes styles from the host's own stylesheet files and refuses an inline one, whoever wrote
+it (a `style` attribute built in C# or set from a script, and the ones `<Virtualize>` writes until
+.NET 11, included). A new visual element is a new component here, with its subsection under
+[Components](#components), or `DesignSystemTests` fails the build.
 
 ## Tokens
 
@@ -29,11 +32,11 @@ values and never a rule. Each colour is written once as a light and a dark value
 
 | Token | Role | Used by |
 |---|---|---|
-| `--bg` | the page | `body` |
-| `--surface` | a raised panel: an input, a secondary button, a tinted callout's or pill's base, the host's error bar | `input`, `select`, `.secondary`, `.callout`, the status pills' tints, `#blazor-error-ui` |
+| `--bg` | the page | `body`, the reconnect dialog's backdrop |
+| `--surface` | a raised panel: an input, a secondary button, a tinted callout's or pill's base, the host's error bar | `input`, `select`, `.secondary`, `.callout`, the status pills' tints, `#blazor-error-ui`, `#components-reconnect-modal` |
 | `--surface-2` | a second step up: the neutral status pill's fill, and a code span's or a table header's ground when a component takes one | `.pill` |
 | `--line` | the hairline: borders and table rules | `--hairline`, the filter pills, the status pill, the secondary button, the table rows |
-| `--ink` | body text | `body`, `input`, `select`, the brand, `.secondary`, `.pill`, the error bar |
+| `--ink` | body text | `body`, `input`, `select`, the brand, `.secondary`, `.pill`, the error bar, the reconnect dialog |
 | `--muted` | secondary text: labels, hints, the signed-in user, the pager's count | `.user`, `.hint`, `.label`, `.summary dt`, `.pager span` |
 | `--accent` | links, the primary button's fill, the focus ring, the current filter's fill, a callout's default tone | `a`, `.nav-link`, `.back`, `.filter`, `.link-button`, `button`, `.callout`, `:focus-visible` |
 | `--on-accent` | text on an accent fill | `button`, `.filter[aria-current]` |
@@ -68,19 +71,19 @@ values and never a rule. Each colour is written once as a light and a dark value
 |---|---|---|
 | `--space-1` | 4 px | the gap inside a label, the filter pill's and the theme switch's vertical padding, a table cell's below the breakpoint |
 | `--space-2` | 8 px | cell padding, the gap between actions and filters, the status pill's and the theme switch's side padding |
-| `--space-3` | 12 px | the gap between form fields, the back link's margin |
-| `--space-4` | 16 px | the page's side gutter, the top bar's gap and padding |
-| `--space-6` | 24 px | the content's vertical padding, a callout's side padding |
+| `--space-3` | 12 px | the gap between form fields, the back link's margin, the gap between the reconnect dialog's parts |
+| `--space-4` | 16 px | the page's side gutter, the top bar's gap and padding, the gutter beside the reconnect dialog on a phone |
+| `--space-6` | 24 px | the content's vertical padding, a callout's side padding, the reconnect dialog's padding, the smallest target |
 | `--space-10` | 40 px | the error bar's room for its dismiss button |
 | `--radius-sm` | 6 px: inputs and buttons | `input`, `select`, `button` |
-| `--radius-md` | 10 px: panels | `.callout` |
+| `--radius-md` | 10 px: panels | `.callout`, `#components-reconnect-modal` |
 | `--radius-lg` | 16 px: a card wider than a form | a card, when a component takes one |
 | `--radius-pill` | a full round | `.filter`, `.pill` |
-| `--hairline` | the one-pixel line in `--line` | `.topbar`, `input`, `select`, `.grid th`, `.grid td`, `.filter`, `.pill`, `.secondary` |
+| `--hairline` | the one-pixel line in `--line` | `.topbar`, `input`, `select`, `.grid th`, `.grid td`, `.filter`, `.pill`, `.secondary`, `#components-reconnect-modal` |
 | `--focus-ring` | the focus outline: two pixels of accent | `:focus-visible` |
 | `--focus-offset` | the gap between the outline and the element | `:focus-visible` |
 | `--page-width` | the measure of the page shell | `.page` |
-| `--form-width` | the measure of a form | `.form` |
+| `--form-width` | the measure of a form | `.form`, `#components-reconnect-modal` |
 
 ## Scales and rules
 
@@ -93,6 +96,11 @@ values and never a rule. Each colour is written once as a light and a dark value
   of room, and the page keeps `--page-width` at every width.
 - **Focus** is the `--focus-ring` with `--focus-offset`, visible on every focusable element, never
   suppressed; the accent passes 3:1 on both grounds so the ring reads.
+- **Targets** are at least 24 px in both directions (`--space-6`), or a link inside a sentence: a
+  button that is only a glyph and a link alone in a table cell take the minimum from the stylesheet
+  (WCAG 2.2, 2.5.8: the browser proof's scan decides it, with that criterion's spacing exception).
+- **Nothing moves**: no animation and no transition. A state changes at once, so a picture of a state
+  is the state.
 - **Text sits on a ground it passes AA on**: body text and the status colours on `--bg` or `--surface`
   at 4.5:1, `--ink` on `--surface-2` too, and text on a coloured fill is that fill's `--on-*` token,
   also at 4.5:1. A tint is `color-mix()` of a colour at 12 % or less over a ground, so the ground's
@@ -159,7 +167,8 @@ wraps with the top bar on a narrow screen.
 `.danger` on a button is the destructive variant (`--danger` fill, `--on-danger` text); `.secondary`
 is a quieter action on `--surface` inside a hairline with `--ink` text, such as the pager's Previous
 and Next; `.link-button` is a button that reads as a link (no fill, accent text) for an action that is
-not a navigation, such as sign-out or dismiss. A disabled button fades to 60 % and loses its pointer;
+not a navigation, such as sign-out or dismiss. It is never smaller than 24 px in either
+direction, so a one-glyph button is still a target. A disabled button fades to 60 % and loses its pointer;
 it is never hidden.
 
 ```html
@@ -221,7 +230,8 @@ readers only: `.visually-hidden`. Every other cell carries `data-th` with its he
 ```
 
 A repeated link names its target in an `aria-label`; like every link without a class of its own, it is
-accent text by the stylesheet's base `a` rule. Below the breakpoint the rows read as blocks: the
+accent text by the stylesheet's base `a` rule. Alone in its cell it is an inline block at least 24 px
+in both directions (`.grid td a`). Below the breakpoint the rows read as blocks: the
 header row is left to screen readers, each row sits under a hairline, and each cell is a line led by
 its `data-th` in the label strip with its value at the end; the label keeps its width and a long value
 wraps beside it, so a phone never scrolls sideways and no label breaks. A cell under a
@@ -341,6 +351,59 @@ bottom on `--surface` under a two-pixel `--danger` edge, with a `.reload` link a
 </div>
 ```
 
+### Reconnect dialog
+
+`#components-reconnect-modal` is the host's dialog for a lost connection: closed until `blazor.web.js`
+reports the circuit's connection down, then a modal on `--surface` inside a hairline at `--radius-md`,
+with `--space-6` of padding, as wide as a form (`--form-width`; on a phone a `--space-4` gutter stays
+on both sides), over a backdrop that is the page's `--bg` at 80 % opacity, so the page shows through,
+faded. `.reconnect` stacks its parts `--space-3` apart: the `h2` that names the dialog, and one part
+per state. The framework sets the state as a class on the dialog, and the stylesheet shows the parts:
+
+- while it reconnects (the states show and retrying): `.reconnect-trying`, and, once it waits between
+  attempts, `.reconnect-wait` with the seconds to the next one below it
+  (`.components-reconnect-retrying .reconnect-wait`);
+- after the last attempt (failed): `.reconnect-failed`, a sentence and the Retry button, in place of
+  the first line (`.components-reconnect-failed .reconnect-failed`,
+  `.components-reconnect-failed .reconnect-trying`). A paused circuit shows the same
+  (`.components-reconnect-paused .reconnect-failed`, `.components-reconnect-resume-failed .reconnect-failed`,
+  `.components-reconnect-paused .reconnect-trying`, `.components-reconnect-resume-failed .reconnect-trying`):
+  nothing here pauses one, and Retry is the answer if something ever does;
+- when the server no longer has the circuit (rejected) the page reloads, and when the connection is
+  back (hide) the dialog closes.
+
+```html
+<dialog id="components-reconnect-modal" aria-labelledby="reconnect-title" aria-describedby="reconnect-status" closedby="none" data-nosnippet>
+  <div class="reconnect">
+    <h2 id="reconnect-title">Connection lost</h2>
+    <p id="reconnect-status" class="reconnect-trying" role="status">Reconnecting…</p>
+    <p class="reconnect-wait">Seconds to the next attempt: <span id="components-seconds-to-next-attempt"></span>.</p>
+    <p id="reconnect-failed" class="reconnect-failed">Could not reconnect. Check your connection and retry; you may be asked to sign in again.</p>
+    <button type="button" id="components-reconnect-button" class="reconnect-failed" aria-describedby="reconnect-failed">Retry</button>
+  </div>
+</dialog>
+```
+
+The markup is the web host's (`Components/Layout/ReconnectModal.razor`, placed by `App.razor` on every
+page, outside the interactive root, so it is there when the circuit is not), and so is the script
+beside it, `ReconnectModal.razor.js`: the framework sets the class and the seconds, the script opens
+and closes the dialog, runs Retry and reloads a rejected page. The element is not optional: without it
+the framework builds an overlay of its own with an inline style, which the host's
+Content-Security-Policy refuses.
+
+The dialog is named by its heading (`aria-labelledby`) and described by its first line
+(`aria-describedby`, a `role="status"` line, as a loading placeholder is), and by the failed sentence
+once that replaces it; Retry is a `type="button"`
+button that takes the focus when it appears and is described by the sentence above it, and it reads
+"Retrying…" while an attempt runs and ignores a second press; the seconds
+are not a live region, so a screen reader is not interrupted every second; Escape does not close the
+dialog, because the page behind it does nothing until the connection is back. Opening moves the focus
+to the dialog, which is announced by its heading and that line; closing returns it to the element that
+had it. The panel's edge is a hairline, not a shadow, so it keeps it in forced colours. Reconnecting
+keeps the session; a page that had to reload or start a new circuit is signed out, since the session
+lived in the circuit, and the failed sentence says so. Nothing moves, and nothing in it has a fixed
+width.
+
 ### Focus
 
 `:focus-visible` on any element is the `--focus-ring` offset by `--focus-offset`. No component sets
@@ -363,15 +426,28 @@ bottom on `--surface` under a two-pixel `--danger` edge, with a `.reload` link a
 A change is looked at 400 px and 1280 px wide, in both colour schemes, before it is finished: no horizontal
 overflow at the phone width, the page at `--page-width` on the laptop.
 
-With the optional `UiTests` project, CI takes that look on every run.
-`DesignSystemProofTests` opens each page (sign-in, create account, the invoice list and its Overdue filter, a
-new invoice, an invoice) at both widths in both schemes, saves a full-page screenshot of each, and fails a
-page that is wider than the window; one more screenshot has Dark chosen in the [theme switch](#theme-switch)
-over a light system, and one test tabs from the top of the page to the first top-bar link and checks that
-it shows the system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the screenshots
-for 14 days as the run's `ui-screenshots` artifact, passed or failed ([UI tests](development.md#ui-tests-optional)
-says where they land on your machine). Nothing compares them with a baseline, because fonts render
-differently from one machine to the next: a reviewer opens them and looks.
+With the optional `UiTests` project, CI takes that look on every run. `DesignSystemProofTests` opens
+each page (sign-in, create account, the invoice list and its Overdue filter, a new invoice, an invoice)
+at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
+the [theme switch](#theme-switch) over a light system, and eight show the
+[reconnect dialog](#reconnect-dialog), brought up by closing the circuit's connection: while it counts
+down between attempts, and in the failed state with Retry, which the case sets itself on the open
+dialog (the framework reaches it after its last attempt, about six minutes in). Every kept page goes through one step,
+which fails it when it shows an error instead of its content, is wider than the window, made the
+browser refuse anything under the host's Content-Security-Policy, or breaks an accessibility rule.
+The rules are axe-core's for WCAG 2.0, 2.1 and 2.2 at levels A and AA, the ones a machine can decide:
+names, roles and labels, the contrast of rendered text and target sizes among them. The whole result
+is kept beside the picture as `<name>.axe.json`. What the scan does not decide stays with the
+reviewer: axe lists under `incomplete` what it could not settle, which never fails the step; these
+rule sets leave out landmarks, a single `h1` and heading order; and no rule measures the contrast of a
+hairline or an icon; and nothing in it uses a keyboard or hears an announcement: the order of focus,
+where it lands and returns, what a live region says and whether a name is the right one stay with the
+reviewer too. One more test tabs from the top of the page to the first top-bar link and checks
+that it shows the system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the
+screenshots and the result files for 14 days as the run's `ui-screenshots` artifact, passed or failed
+([UI tests](development.md#ui-tests-optional) says where they land on your machine). Nothing compares
+the pictures with a baseline, because fonts render differently from one machine to the next: a
+reviewer opens them and looks.
 
 `DesignSystemTests` (`tests/*.ArchitectureTests/`, compiled with the UI) holds the system to its
 rules, each fact with a positive control that fails a planted violation:
@@ -390,6 +466,8 @@ rules, each fact with a positive control that fails a planted violation:
 - `The_design_doc_and_the_token_file_name_the_same_tokens`: the [Tokens](#tokens) tables and
   `tokens.css` name the same set, both ways, and a code span anywhere in this document that is a
   double-hyphen name is a token `tokens.css` declares (write a command-line option as plain text here).
+- `Nothing_in_the_stylesheets_moves`: no `animation`, no `transition` and no `@keyframes` in any
+  stylesheet under the UI (`tokens.css`, `app.css` and any other).
 
 The `ui-reviewer` subagent (`.claude/agents/ui-reviewer.md`) reads a change to a page, a layout or a
 stylesheet against this document, `.claude/rules/ui.md` and the accessibility each component owes, in a
@@ -433,7 +511,8 @@ written as `data-theme`; System removes both, and the page follows the system ag
   (which rewrites `<html>`'s attributes), and exposes one global, `window.appTheme`, with `get()`
   (`"light"`, `"dark"` or `"system"`) and `set(value)`. It is a file, not an inline script, because the
   web host's Content-Security-Policy is `script-src 'self'` (`UiConventionTests` refuses an inline
-  `<script>` in any `.razor` file); it is the one script besides Blazor's.
+  `<script>` in any `.razor` file); it is one of the two scripts besides Blazor's, the other being the
+  [reconnect dialog](#reconnect-dialog)'s.
 - **`Layout/ThemeToggle.razor`**, the select, placed in `MainLayout`'s nav after the `AuthorizeView`.
   It reads the kept choice through `IJSRuntime` after its first render and writes a new one when the
   select changes, never during a render (a prerender has no browser to call). A host that does not load

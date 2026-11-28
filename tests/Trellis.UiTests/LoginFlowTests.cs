@@ -160,7 +160,7 @@ public sealed class LoginFlowTests(AppHostFixture app)
         await page.ClickAsync("a.filter:has-text('Overdue')");
         await page.WaitForURLAsync("**/invoices?status=Overdue", new() { Timeout = 15_000 });
         await Assertions.Expect(page.Locator("a.filter[aria-current='page']")).ToHaveTextAsync("Overdue", new() { Timeout = 15_000 });
-        await Assertions.Expect(page.Locator("p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
+        await Assertions.Expect(page.Locator("main p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
         await Assertions.Expect(page.Locator("td", new() { HasText = customer })).ToHaveCountAsync(0);
     }
 }
