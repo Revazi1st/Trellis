@@ -7,13 +7,16 @@ namespace Trellis.UiTests;
 
 /// <summary>
 /// The design system's proof (docs/design-system.md, Proof) in a real browser: every page at 400 and 1280 px
-/// wide in the light and the dark scheme, saved as a full-page screenshot for a reviewer to open (CI keeps them
-/// as the ui-screenshots artifact) and failed when it scrolls sideways; Dark chosen in the switch over a light
-/// system; and the focus ring on the first top-bar link a keyboard reaches. Nothing compares the images: fonts
-/// render differently from one machine to the next, so a screenshot is looked at, never diffed.
+/// wide in the light and the dark scheme, and the reconnect dialog in two of its states, each saved as a
+/// full-page screenshot for a reviewer to open (CI keeps them as the ui-screenshots artifact) and put through
+/// one step that fails a page that scrolls sideways, one on which the browser refused something under the
+/// host's Content-Security-Policy, and one that breaks an accessibility rule axe decides; Dark chosen in the
+/// switch over a light system; and the focus ring on the first top-bar link a keyboard reaches. Nothing
+/// compares the images: fonts render differently from one machine to the next, so a screenshot is looked
+/// at, never diffed.
 /// Opt-in (RUN_UI_TESTS=1), like <see cref="LoginFlowTests"/>: needs the browser installed.
 /// </summary>
-public sealed class DesignSystemProofTests(AppHostFixture app, DesignSystemProofTests.ProofBrowser browser)
+public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSystemProofTests.ProofBrowser browser)
     : IClassFixture<DesignSystemProofTests.ProofBrowser>
 {
     private const string Login = "login";
