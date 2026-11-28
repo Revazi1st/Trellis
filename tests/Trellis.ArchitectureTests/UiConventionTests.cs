@@ -207,14 +207,15 @@ public sealed partial class UiConventionTests
     }
 
     /// <summary>
-    /// Positive control for the browser-test scan: the bypass option, an added style tag and a screenshot's
-    /// style option in a browser test are found; a property of that name in another test project, a
-    /// screenshot without one and an inline style in lower case (the markup of a page a test serves itself)
-    /// are not. This file is under tests/, which the scan reads, so each forbidden word is assembled from
-    /// two literals.
+    /// Positive control for the browser-test scan: the bypass option, the protocol command behind it sent
+    /// through a CDP session, an added style tag and a screenshot's style option in a browser test are found;
+    /// a property of that name in another test project, a screenshot without one and an inline style in lower
+    /// case (the markup of a page a test serves itself) are not. This file is under tests/, which the scan
+    /// reads, so each forbidden word is assembled from two literals.
     /// </summary>
     [Theory]
     [InlineData("tests/Planted.UiTests/Planted.cs", "new() { Bypass" + "CSP = true }", true)]
+    [InlineData("tests/Planted.UiTests/Planted.cs", "await cdp.SendAsync(\"Page.setBypass" + "CSP\", args);", true)]
     [InlineData("tests/Planted.UiTests/Planted.cs", "await page.AddStyleTag" + "Async(new() { Content = css });", true)]
     [InlineData("tests/Planted.UiTests/Planted.cs", "new() { Path = file, Sty" + "le = css }", true)]
     [InlineData("tests/Planted.ApiTests/Planted.cs", "var options = new Options { Sty" + "le = name };", false)]
@@ -311,8 +312,11 @@ public sealed partial class UiConventionTests
         RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ScriptInlineStyle();
 
-    /// <summary>The context option that switches the policy off, and the page method that adds a style element. Written so that this file does not match.</summary>
-    [GeneratedRegex(@"\bBypass[C]SP\b|\bAddStyleTag[A]sync\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    /// <summary>
+    /// The context option that switches the policy off and the protocol command behind it (<c>Page.setBypass…</c>, sent
+    /// through a CDP session), and the page method that adds a style element. Written so that this file does not match.
+    /// </summary>
+    [GeneratedRegex(@"Bypass[C]SP\b|\bAddStyleTag[A]sync\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex PolicyBypass();
 
     /// <summary>The screenshot's style option, a style sheet Playwright adds to the page while it takes the picture.</summary>
