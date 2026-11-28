@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Deque.AxeCore.Commons;
 using Microsoft.Extensions.Logging;
 using Shouldly;
 using Trellis.ServiceDefaults;
@@ -303,6 +304,60 @@ public sealed class UiTestConfigurationTests
                 Directory.Delete(folder, recursive: true);
             }
         }
+    }
+
+    /// <summary>
+    /// The text a page that breaks an accessibility rule fails with, on a result built by hand: a violation per
+    /// entry, its rule, impact and help, the help address under it, then every element with what its checks say,
+    /// or its selector alone when they say nothing.
+    /// </summary>
+    [Fact]
+    public void A_violation_is_reported_with_its_rule_its_impact_its_help_address_and_every_element()
+    {
+        AxeResultItem violation = new()
+        {
+            Id = "color-contrast",
+            Impact = "serious",
+            Help = "Elements must meet minimum color contrast ratio thresholds",
+            HelpUrl = "https://dequeuniversity.com/rules/axe/4.14/color-contrast",
+            Nodes =
+            [
+                new AxeResultNode
+                {
+                    Target = new AxeSelector("p.hint"),
+                    Any = [new AxeResultCheck { Message = "Element has insufficient color contrast of 3.2" }],
+                },
+                new AxeResultNode { Target = new AxeSelector("#total") },
+            ],
+        };
+
+        Accessibility.Describe([violation]).ShouldBe(
+        [
+            "color-contrast (serious): Elements must meet minimum color contrast ratio thresholds\n"
+            + "  https://dequeuniversity.com/rules/axe/4.14/color-contrast\n"
+            + "  p.hint: Element has insufficient color contrast of 3.2\n"
+            + "  #total",
+        ]);
+        Accessibility.Describe(null).ShouldBeEmpty();
+        Accessibility.Describe([]).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// What every scan of the proof asks axe for: the WCAG 2.0, 2.1 and 2.2 rules at levels A and AA by their
+    /// tags, the full detail of violations and undecided rules, and no rule switched off.
+    /// </summary>
+    [Fact]
+    public void The_scan_holds_a_page_to_the_WCAG_A_and_AA_rule_sets_and_switches_no_rule_off()
+    {
+        Accessibility.Tags.ShouldBe(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]);
+
+        AxeRunOptions options = Accessibility.Options();
+        options.RunOnly.Type.ShouldBe("tag", StringComparer.Ordinal);
+        options.RunOnly.Values.ShouldBe(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]);
+        options.ResultTypes.ShouldBe([ResultType.Violations, ResultType.Incomplete], ignoreOrder: true);
+        options.Rules.ShouldBeNull("no rule is configured while none is switched off");
+        Accessibility.DisabledRules.ShouldBeEmpty(
+            "a violation is fixed, never silenced: a rule that must go off changes this line together with its entry and its reason");
     }
 
     /// <summary>One console line, as Aspire's forwarder hands it to a logger: the text is the whole message.</summary>
