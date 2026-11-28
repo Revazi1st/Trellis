@@ -135,7 +135,8 @@ options.
 <!--#endif -->
 <!--#if (IncludeUiTests && IncludeUI) -->
 - `--include-ui-tests`: Playwright browser tests, opt-in at run time, which start the application
-  themselves through the AppHost ([development.md](development.md#ui-tests-optional)).
+  themselves through the AppHost, keep a picture of every page and scan each for accessibility with
+  axe-core ([development.md](development.md#ui-tests-optional)).
 <!--#endif -->
 
 To change an option later, generate the solution again with the changed option and merge the

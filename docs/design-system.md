@@ -424,15 +424,25 @@ width.
 A change is looked at 400 px and 1280 px wide, in both colour schemes, before it is finished: no horizontal
 overflow at the phone width, the page at `--page-width` on the laptop.
 
-With the optional `UiTests` project, CI takes that look on every run.
-`DesignSystemProofTests` opens each page (sign-in, create account, the invoice list and its Overdue filter, a
-new invoice, an invoice) at both widths in both schemes, saves a full-page screenshot of each, and fails a
-page that is wider than the window; one more screenshot has Dark chosen in the [theme switch](#theme-switch)
-over a light system, and one test tabs from the top of the page to the first top-bar link and checks that
-it shows the system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the screenshots
-for 14 days as the run's `ui-screenshots` artifact, passed or failed ([UI tests](development.md#ui-tests-optional)
-says where they land on your machine). Nothing compares them with a baseline, because fonts render
-differently from one machine to the next: a reviewer opens them and looks.
+With the optional `UiTests` project, CI takes that look on every run. `DesignSystemProofTests` opens
+each page (sign-in, create account, the invoice list and its Overdue filter, a new invoice, an invoice)
+at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
+the [theme switch](#theme-switch) over a light system, and eight show the
+[reconnect dialog](#reconnect-dialog), brought up by closing the circuit's connection: while it counts
+down between attempts, and with Retry after the last one. Every kept page goes through one step,
+which fails it when it shows an error instead of its content, is wider than the window, made the
+browser refuse anything under the host's Content-Security-Policy, or breaks an accessibility rule.
+The rules are axe-core's for WCAG 2.0, 2.1 and 2.2 at levels A and AA, the ones a machine can decide:
+names, roles and labels, the contrast of rendered text and target sizes among them. The whole result
+is kept beside the picture as `<name>.axe.json`. What the scan does not decide stays with the
+reviewer: axe lists under `incomplete` what it could not settle, which never fails the step; these
+rule sets leave out landmarks, a single `h1` and heading order; and no rule measures the contrast of a
+hairline or an icon. One more test tabs from the top of the page to the first top-bar link and checks
+that it shows the system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the
+screenshots and the result files for 14 days as the run's `ui-screenshots` artifact, passed or failed
+([UI tests](development.md#ui-tests-optional) says where they land on your machine). Nothing compares
+the pictures with a baseline, because fonts render differently from one machine to the next: a
+reviewer opens them and looks.
 
 `DesignSystemTests` (`tests/*.ArchitectureTests/`, compiled with the UI) holds the system to its
 rules, each fact with a positive control that fails a planted violation:

@@ -304,11 +304,16 @@ them for 14 days as the `ui-app-logs` artifact.
 `DesignSystemProofTests` is the design system's *Proof* ([docs/design-system.md](design-system.md#proof)):
 it saves a full-page screenshot of every page at 400 and 1280 px wide in both colour schemes, named
 `<page>-<width>-<scheme>.png` (and `invoices-1280-dark-switch.png`, Dark chosen in the switch over a light
-system), and fails a page that scrolls sideways. They go to the folder
+system; `reconnect-retrying-<width>-<scheme>.png` and `reconnect-failed-<width>-<scheme>.png`, the
+reconnect dialog between attempts and after the last one), and beside each picture the result of an
+accessibility scan of that page, `<the same name>.axe.json`. It fails a page that scrolls sideways, one
+on which the browser refused anything under the Content-Security-Policy, and one that breaks a rule
+axe decides: the failure lists each rule with its impact and help address and each element, and the
+file holds the whole result, with what axe could not decide under `incomplete`. They go to the folder
 `UI_TESTS_SCREENSHOTS` names, by default `TestResults/screenshots` under the test run's working directory,
 which is the build output (`artifacts/bin/Trellis.UiTests/debug/TestResults/screenshots` after the
 commands above). CI's `ui-tests` job keeps them for 14 days as the run's `ui-screenshots` artifact, passed
-or failed. Nothing compares them with earlier ones: a reviewer opens them.
+or failed. Nothing compares the pictures with earlier ones: a reviewer opens them.
 
 `FirstRunPicturesTests` keeps four more in the same folder, for a README or a release note: the invoice list
 at 1280 px and the seeded draft at 400 px, each in light and dark, named `first-run-invoices-1280-<scheme>.png`

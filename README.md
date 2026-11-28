@@ -717,7 +717,7 @@ against are not listed (ADR-0002 names them).
 **Services**
 - [Frankfurter](https://frankfurter.dev): the free exchange-rate API the reference integration calls by default.
 
-Packages carry their own licenses; see `Directory.Packages.props` and ADR-0011.
+Packages carry their own licenses; see `Directory.Packages.props` and ADR-0011. One is named here because its licence is a weak copyleft: [axe-core](https://github.com/dequelabs/axe-core) by Deque Systems (MPL-2.0), with its .NET packages [axe-core-nuget](https://github.com/dequelabs/axe-core-nuget) by Deque Systems and Isaac Walker (MIT), the accessibility rules engine the UI proof tests run on every page they keep, restored as a package and used unmodified (ADR-0011's amendment of 2026-11-28).
 
 ## License 📜
 

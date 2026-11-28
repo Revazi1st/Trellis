@@ -74,6 +74,21 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   second referenced project declares `Program`. ADR-0023: the outbox processor goes on after a
   bookkeeping failure and is not stopped after several in a row, with what that costs in an outage and
   what it does not bound; `OutboxRetryTests` has a test for a database that goes away after the claim.
+- **An accessibility scan and a policy check in the browser proof** (with `--include-ui-tests`).
+  `DesignSystemProofTests` now runs axe-core on every page it keeps, at both widths in both colour
+  schemes, and on the reconnect dialog: the WCAG 2.0, 2.1 and 2.2 rules at levels A and AA that a
+  machine can decide (the tags `wcag2a`, `wcag2aa`, `wcag21aa`, `wcag22aa`). A violation fails the
+  case and lists each rule's id, impact and help address and every element; the whole result is saved
+  beside the picture as `<page>-<width>-<scheme>.axe.json` in the `ui-screenshots` artifact, with what
+  axe could not decide (`incomplete`) left for a reviewer. It does not check landmarks, heading order
+  or the contrast of anything but text. The same step fails a page on which the browser refused
+  anything under the web host's Content-Security-Policy, and two new cases keep pictures of the
+  reconnect dialog. A page of your own joins all of it by joining the proof's `Addresses`. The package
+  is `Deque.AxeCore.Playwright` 4.14.0 (MIT), referenced by the UiTests project only; it brings
+  `Deque.AxeCore.Commons` (MPL-2.0: axe-core's script, unmodified) and `System.IO.Abstractions` (MIT)
+  into that project's restore, uses the `Newtonsoft.Json` (MIT) Aspire already brings there, and adds
+  nothing to what you ship. `LicenseCeilingTests` holds the reference to that one project, Dependabot
+  moves the package in a group of its own, and ADR-0011, ADR-0029 and ADR-0032 carry dated amendments.
 
 ### Changed
 
