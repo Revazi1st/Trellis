@@ -2,7 +2,10 @@
 
 - **Status**: accepted
 - **Date**: 2026-10-26
-- **Amended**: 2026-11-03 — the tables read as blocks below the breakpoint, `.callout` replaces `.notice` and `.error-panel`, and `.label`, `.secondary` and `.pill` join the components (see *Amendment* below)
+- **Amended**: 2026-11-03 — the tables read as blocks below the breakpoint, `.callout` replaces `.notice` and `.error-panel`, and `.label`, `.secondary` and `.pill` join the components; 2026-11-28 — the reconnect dialog joins the components, with a minimum target size and no motion (see the *Amendment* sections below)
+<!--#if (IncludeUiTests && IncludeUI) -->
+- **Amended**: 2026-11-28 — an accessibility scanner runs beside the contrast arithmetic (see *Amendment (2026-11-28)* below)
+<!--#endif -->
 
 ## Context
 
@@ -87,3 +90,27 @@ hairline, which the pager's buttons take; and `.pill`, a static status chip whos
 `.pill.warning` and `.pill.danger` alias `--tone` and tint at 12 % under `--ink` text, so the word
 always shows and the contrast fact's grounds hold. The doc remains the source of names, and
 `DesignSystemTests` holds the new classes both ways as it held the old ones.
+
+## Amendment (2026-11-28)
+
+One component joined, with its subsection in `docs/design-system.md`: the reconnect dialog,
+`#components-reconnect-modal`, the host's own element for a lost connection (ADR-0021's amendment of
+the same day says why it exists). It is built from what the system had: `--surface` inside a hairline
+at `--radius-md`, the form's measure, the primary button, and a backdrop that is the page's ground at
+80 % opacity, faded the way a disabled button is. It has no shadow, no layer number and no animation.
+Its rules are in `app.css` like every other component's, although its markup and its script sit in the
+web host: the rejected alternative, CSS isolation, stays rejected, and a script beside a component is
+not a stylesheet beside one. Two rules joined the scales: a control is at least 24 px in both
+directions unless it is a link inside a sentence, and nothing moves.
+<!--#if (IncludeUiTests && IncludeUI) -->
+
+The "revisit when" above named an accessibility scanner beside the contrast arithmetic, and the
+browser tests now run one: axe-core, on every page the proof keeps (`DesignSystemProofTests`), with
+the WCAG 2.0, 2.1 and 2.2 rules at levels A and AA that it can decide. The two do different work. The
+arithmetic in `DesignSystemTests` holds every token pair on every ground in both schemes without a
+browser, on every test run, and names the pair. The scan reads the rendered pages, where it also sees
+names, roles, labels and target sizes, and runs only where a browser does. Neither replaces the
+reviewer: axe has no rule for the contrast of a hairline, the chosen rule sets leave out landmarks and
+heading order, and what it cannot decide it reports as incomplete, which the proof keeps in the result
+file and does not fail on. ADR-0011's amendment of the same day records the package's license.
+<!--#endif -->
