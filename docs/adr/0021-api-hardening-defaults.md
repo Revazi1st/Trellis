@@ -185,14 +185,16 @@ and closed by the script beside it), on every page and outside the interactive r
 never built and the directive can close. The application's own markup needed nothing: no page, layout,
 C# file or script of the UI writes a style.
 
-**What holds it.** `WebHostTests` pins the four headers on a page, the error page and two static files,
-and a check beside it refuses a policy whose `style-src` is missing, repeated, names anything but
-`'self'`, or is overridden by `style-src-elem` or `style-src-attr`; the same class holds the dialog and
-its script to the page. `UiConventionTests` refuses a style written outside a stylesheet in the UI's
-`.razor`, C# and script files, and `<Virtualize>` (and `QuickGrid` with `Virtualize`), which writes
-`style` attributes until .NET 11. Where the solution has the browser tests, the proof step fails a page
-on which the browser refused anything under the policy, two cases bring the dialog up by closing the
-connection, and a scan refuses a test that switches the policy off.
+**What holds it.** `WebHostTests` pins the four headers on a Production host, on a page, the error page
+and two static files, and the same policy on a Development host, the one the browser tests drive; a
+check beside it refuses a policy whose `style-src` is missing, repeated, names anything but `'self'`, or
+is overridden by `style-src-elem` or `style-src-attr`; the same class holds the dialog and its script to
+the page. `UiConventionTests` refuses a style written outside a stylesheet in the UI's `.razor`, C# and
+script files, and `<Virtualize>` (and `QuickGrid` with `Virtualize`), which writes `style` attributes
+until .NET 11. Where the solution has the browser tests, the proof checks that each page it opens signed
+out was served under that policy, its step fails a page on which the browser refused anything under it,
+two cases bring the dialog up by closing the connection, and a scan refuses a test that switches the
+policy off.
 
 **Development.** The policy is the same there, on purpose: the browser tests drive a Development host,
 and a policy relaxed for Development would leave the production one unproved in a browser. Two
