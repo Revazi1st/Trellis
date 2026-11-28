@@ -94,7 +94,7 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         {
             if (bound.Session is { } locked)
             {
-                DetachFrom(locked);
+                _ = Detach(locked); // null when a reconnect re-attached the scope: the session ends all the same
                 sessions.End(locked, SessionEndReason.Closed);
             }
 
@@ -160,32 +160,30 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         return session is null ? null : sessions.Read(session);
     }
 
-    private void DetachFrom(WebSession session)
-    {
-        lock (_sync)
-        {
-            if (ReferenceEquals(_session, session))
-            {
-                session.Ended -= OnEnded;
-                _session = null;
-            }
-        }
-    }
-
-    private WebSession? Detach()
+    /// <summary>
+    /// Lets go of the session the scope holds and returns it; given <paramref name="only"/>, lets go only when that
+    /// is the session the scope holds (a reconnect may have re-attached it since), and returns null otherwise.
+    /// </summary>
+    private WebSession? Detach(WebSession? only = null)
     {
         lock (_sync)
         {
             WebSession? session = _session;
-            _session?.Ended -= OnEnded;
+            if (session is null || (only is not null && !ReferenceEquals(session, only)))
+            {
+                return null;
+            }
+
+            session.Ended -= OnEnded;
             _session = null;
             return session;
         }
     }
 
+    // The end tells a snapshot of its listeners: a scope re-attached meanwhile hears of a session it no longer holds.
     private void OnEnded(object? sender, EventArgs e)
     {
-        if (Detach() is not null)
+        if (sender is WebSession ended && Detach(ended) is not null)
         {
             SessionEnded?.Invoke(this, EventArgs.Empty);
         }

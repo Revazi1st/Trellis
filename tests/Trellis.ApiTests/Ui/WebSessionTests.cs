@@ -513,6 +513,27 @@ public sealed partial class WebSessionTests
         session.Tokens.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task The_end_of_a_session_a_scope_has_just_left_leaves_the_scope_on_the_session_it_moved_to()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Valid(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        SessionTokenStore store = scope.ServiceProvider.GetRequiredService<SessionTokenStore>();
+        // Told before the scope's own listener: it stands for a reconnect under the other session that lands
+        // while the end is telling the listeners it took a snapshot of.
+        session.Ended += (_, _) => store.Attach(other);
+        store.Attach(session).ShouldBeTrue();
+        int told = 0;
+        store.SessionEnded += (_, _) => Interlocked.Increment(ref told);
+
+        host.Sessions.End(session, SessionEndReason.Replaced).ShouldBeTrue();
+
+        (await store.GetRefreshTokenAsync() == "other-refresh").ShouldBeTrue("the scope keeps the session it moved to");
+        Volatile.Read(ref told).ShouldBe(0, "the end of a session the scope no longer holds is not its end: nothing is announced");
+    }
+
     [Theory]
     [InlineData("on the same connection")]
     [InlineData("after a reconnect under another session")]
