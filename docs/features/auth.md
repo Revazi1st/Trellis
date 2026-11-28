@@ -219,8 +219,9 @@ Keycloak, Auth0) in front of it, beside the local sign-in or instead of it, is n
   sign-in; an external user gets none of them.
 <!--#if (IncludeUI) -->
 - **UI.Web needs a sign-in of its own.** The Blazor pages post a password to `/auth/login`; an external
-  user signs in through an OpenID Connect authorization-code flow or a backend-for-frontend (ADR-0015),
-  and the OIDC handler is a new package: ask first.
+  user signs in through an OpenID Connect authorization-code flow, whose handler is a new package: ask
+  first. The web host already keeps a session for the browser (*UI*, below), which is where such a flow
+  hands over what it obtained (`ISessionHost.StartSessionAsync`).
 <!--#endif -->
 - **Test the scheme without the provider**: sign an RS256 token with a key the test generates, point the
   external scheme's issuer and signing key at it, and assert a permission policy's 200 and 403 and the
@@ -230,17 +231,39 @@ Keycloak, Auth0) in front of it, beside the local sign-in or instead of it, is n
 
 `Login.razor` signs in and `Register.razor` creates a Member account via `IAuthApiClient`;
 `TokenAuthenticationStateProvider` (UI.Common) checks `exp` and transparently rotates through
-`/auth/refresh` (single-flight, 30 s before expiry) so the session outlives the access token. Only a
-401 from refresh signs the circuit out; a 429, a 5xx or an unreachable API keeps the stored pair,
-holds off the next attempt for 5 s and keeps the user signed in (ADR-0021).
+`/auth/refresh` (30 s before expiry) so the session outlives the access token. Only a 401 from refresh
+ends the session; a 429, a 5xx or an unreachable API keeps the stored pair, holds off the next attempt
+for 5 s and keeps the user signed in (ADR-0021).
 
-Signing out forgets the pair at once, then revokes the refresh token with `POST /auth/logout`
-(`IAuthApiClient.LogoutAsync`, best-effort: if the API cannot be reached the token simply expires);
-UI.Web also revokes it when a circuit closes (`RevokeSessionOnCircuitClose`), since a closed circuit
-takes its tokens with it. An open protected page reacts to the session ending — sign-out, or a
-rejected refresh — by going to `login?returnUrl=<the page>`, and the sign-in page returns there
-afterwards; only a plain relative path inside the app is honoured (`LoginRedirect`), so the query
-string cannot be used as an open redirect.
+**Where the session lives.** In the web host: not in the browser, and not in the circuit. After a
+successful `/auth/login` the page hands the pair to `ISessionHost.StartSessionAsync`. UI.Web parks it
+under a ticket that works once and for a minute, and posts a hidden form of its shell
+(`Authentication/SessionForm.razor`, with an antiforgery token) to `POST /session/start`, which starts
+the session under a new random id, writes the one cookie the browser gets (`web-session`: that id,
+protected; `HttpOnly`, `SameSite=Lax`, and `Secure` everywhere but on a Development host reached over
+plain HTTP) and redirects to the page the user wanted. From then on every page load, tab and circuit of
+that browser finds the session through the cookie (`SessionAuthenticationStateProvider`,
+`SessionTokenStore`), so a reload keeps the user signed in. A page asked for with a live session is
+rendered by its circuit, not into the HTTP response. Every circuit of a session shares one pair and
+rotates it through one lock (`ITokenStore.LockAsync`): a refresh token is single-use, and the API
+answers a second presentation by revoking every token of the user. A session ends after 7 days without
+use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), and with the web
+host's process, since it is kept in memory (`docs/deployment.md`, *The web session*).
+
+Signing out (`ISessionHost.EndSessionAsync`) ends the session for every open tab at once, then revokes
+the refresh token with `POST /auth/logout` (`IAuthApiClient.LogoutAsync`, best-effort: if the API cannot
+be reached the token simply expires), then loads the sign-in page, which deletes the cookie. Closing a
+tab ends nothing. An open protected page reacts to the session ending (a sign-out in any tab, a rejected
+refresh, an expiry) by going to `login?returnUrl=<the page>`, and the sign-in returns there afterwards.
+Only a plain relative path inside the app is honoured (`LoginRedirect`), at the page and again at the
+endpoint, so neither the query string nor the form is an open redirect. The web host answers no request
+that names another origin, the circuit's WebSocket included (`UseSameOrigin`).
+
+The web host writes four log events, all at Information and none with a session id, a token or anything
+a caller typed: 1401 session started, 1402 session ended (`Reason`: `Closed`, `Replaced`, `Idle` or
+`Expired`), 1403 session start refused (`Antiforgery` or `Ticket`), 1404 a request that names another
+origin refused. `Closed` is a sign-out or a refresh token the API refused alike: a refused token is told
+apart at the API (its replay warning), not here.
 
 The clients show what the API said rather than a guess: the lockout 403, a password-policy 400 and
 the register 409 display the problem's `detail`, a 429 says how long to wait (`Retry-After`), a 5xx
@@ -278,8 +301,12 @@ with its security events; equal hash work for an unknown e-mail; an e-mail holdi
 account at sign-in and a 400 at registration; refresh-token expiry on an
 adjustable clock; 400 for missing fields) ·
 `ApiTests/Ui` (client-side: failure sentences, transport failures as results, refresh tolerance and
-hold-off, bearer attachment, sign-out revoking the refresh token, the return-URL guard, protected
-pages leaving when the session ends, the development-only sign-in hint; fake handlers, no browser) ·
+hold-off, bearer attachment, sign-out revoking the refresh token, two circuits that share a pair
+refreshing once, the return-URL guard, protected pages leaving when the session ends, the
+development-only sign-in hint; and the web host's session, `WebHostTests` and `WebSessionTests`: the
+cookie's flags, the antiforgery requirement and the one-time ticket, a new id at every start, a page
+left to its circuit, sign-out reaching every circuit, the same-origin rule, the idle and absolute
+limits; fake handlers, no browser) ·
 `ApiTests/InProcess/TenantIsolationTests` (multi-tenancy toggle, all-options leg: the token carries
 the tenant claim, a token without it is 401, `X-Tenant-Id` never overrides the claim).
 
