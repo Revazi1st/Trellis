@@ -275,6 +275,8 @@ public sealed partial class WebSessionTests
         html.Contains("id=\"session-start\"", StringComparison.Ordinal).ShouldBeTrue("the shell carries the session form");
         html.Contains("class=\"page\"", StringComparison.Ordinal).ShouldBeFalse(
             "the layout was rendered into the response: a page asked for with a live session is not prerendered (App.razor)");
+        html.Contains("<title>", StringComparison.Ordinal).ShouldBeTrue(
+            "a page left to its circuit carries the application's title until the circuit renders the page's own (App.razor)");
         (page.Headers.CacheControl?.NoStore ?? false).ShouldBeTrue("an HTML page answered to a session cookie is never stored");
         host.AuthApi.Refreshes.ShouldBeEmpty("the page request read the pair and rotated it: no HTTP request may (SessionAuthenticationStateProvider)");
         host.Sessions.Live.ShouldBe([signedIn.Session]);

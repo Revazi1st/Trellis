@@ -31,9 +31,9 @@ public sealed class LoginFlowTests(AppHostFixture app)
         await page.ClickAsync("button[type='submit']");
 
         await page.WaitForURLAsync("**/invoices", new() { Timeout = 15_000 });
-        // WaitForURLAsync returns the moment the circuit navigates, but Blazor applies <PageTitle>
-        // on the NEXT render — reading the title right here can still see "Sign in". Expect() is the
-        // auto-retrying assertion; a bare TitleAsync() is a race that passes on a fast agent and
+        // The sign-in ends in a page load that is not prerendered: its document carries only the
+        // application's name as its title until the circuit renders the page's own (App.razor). Expect()
+        // is the auto-retrying assertion; a bare TitleAsync() is a race that passes on a fast agent and
         // fails on a loaded one.
         await Assertions.Expect(page).ToHaveTitleAsync(
             new Regex("Invoices", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(5)),

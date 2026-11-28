@@ -10,6 +10,12 @@
     <link rel="stylesheet" href="_content/Trellis.UI.Common/tokens.css" />
     <link rel="stylesheet" href="_content/Trellis.UI.Common/app.css" />
     <link rel="icon" href="data:," />
+    @* A page left to its circuit is answered without its <PageTitle>: until the circuit renders it, the tab and
+       a screen reader get the application's name, which HeadOutlet then replaces. A prerendered page has its own. *@
+    @if (ReferenceEquals(PageRenderMode, WithoutPrerender))
+    {
+        <title>Trellis</title>
+    }
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 <body>
