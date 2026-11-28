@@ -10,6 +10,12 @@
     <link rel="stylesheet" href="_content/Trellis.UI.Common/tokens.css" />
     <link rel="stylesheet" href="_content/Trellis.UI.Common/app.css" />
     <link rel="icon" href="data:," />
+    @* A page left to its circuit is answered without its <PageTitle>: until the circuit renders it, the tab and
+       a screen reader get the application's name, which HeadOutlet then replaces. A prerendered page has its own. *@
+    @if (ReferenceEquals(PageRenderMode, WithoutPrerender))
+    {
+        <title>Trellis</title>
+    }
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 <body>
@@ -19,6 +25,13 @@
        [ExcludeFromInteractiveRouting] (the /Error page) renders statically instead: it must
        work when the app is too broken to start a circuit. *@
     <Routes @rendermode="PageRenderMode" />
+
+    @* The form a sign-in ends in (Authentication/SessionForm.razor). On the pages that get a circuit
+       only: the error page signs nobody in and must need no service. *@
+    @if (PageRenderMode is not null)
+    {
+        <SessionForm />
+    }
 
     @* Shown by blazor.web.js when the circuit fails outside every ErrorBoundary (hidden by app.css). *@
     <div id="blazor-error-ui" role="alert" data-nosnippet>
@@ -37,6 +50,22 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
+    // A page asked for with a live session is rendered by its circuit alone: nothing of a signed-in user
+    // is written into an HTTP response, no request reads or rotates a token, and a page loads its data
+    // once. Signed out, pages keep their prerender (the sign-in page paints at once, and a protected
+    // page answers a redirect).
+    private static readonly IComponentRenderMode WithoutPrerender = new InteractiveServerRenderMode(prerender: false);
+
     private IComponentRenderMode? PageRenderMode
-        => HttpContext.AcceptsInteractiveRouting() ? InteractiveServer : null;
+    {
+        get
+        {
+            if (!HttpContext.AcceptsInteractiveRouting())
+            {
+                return null;
+            }
+
+            return HttpContext.HasWebSession() ? WithoutPrerender : InteractiveServer;
+        }
+    }
 }

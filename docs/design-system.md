@@ -399,10 +399,10 @@ button that takes the focus when it appears and is described by the sentence abo
 are not a live region, so a screen reader is not interrupted every second; Escape does not close the
 dialog, because the page behind it does nothing until the connection is back. Opening moves the focus
 to the dialog, which is announced by its heading and that line; closing returns it to the element that
-had it. The panel's edge is a hairline, not a shadow, so it keeps it in forced colours. Reconnecting
-keeps the session; a page that had to reload or start a new circuit is signed out, since the session
-lived in the circuit, and the failed sentence says so. Nothing moves, and nothing in it has a fixed
-width.
+had it. The panel's edge is a hairline, not a shadow, so it keeps it in forced colours. Reconnecting,
+resuming and reloading all keep the session, which the browser's cookie names; a session that ended
+meanwhile is gone, as every session is after a restart of the web host, and the failed sentence says
+so. Nothing moves, and nothing in it has a fixed width.
 
 ### Focus
 
@@ -511,8 +511,9 @@ written as `data-theme`; System removes both, and the page follows the system ag
   (which rewrites `<html>`'s attributes), and exposes one global, `window.appTheme`, with `get()`
   (`"light"`, `"dark"` or `"system"`) and `set(value)`. It is a file, not an inline script, because the
   web host's Content-Security-Policy is `script-src 'self'` (`UiConventionTests` refuses an inline
-  `<script>` in any `.razor` file); it is one of the two scripts besides Blazor's, the other being the
-  [reconnect dialog](#reconnect-dialog)'s.
+  `<script>` in any `.razor` file); it is one of the three scripts besides Blazor's: the
+  [reconnect dialog](#reconnect-dialog)'s and the web host's session form's
+  (`Authentication/SessionForm.razor.js`, which posts the form a sign-in ends in) are the others.
 - **`Layout/ThemeToggle.razor`**, the select, placed in `MainLayout`'s nav after the `AuthorizeView`.
   It reads the kept choice through `IJSRuntime` after its first render and writes a new one when the
   select changes, never during a render (a prerender has no browser to call). A host that does not load

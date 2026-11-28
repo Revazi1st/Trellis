@@ -5,6 +5,7 @@
 - **Amended**: 2026-10-11 — decision 6: `Cache-Control: no-store` on every `/api/` response unless the endpoint sets its own; decision 4 reaches the 401s a Result produces; decision 1's test pins each endpoint's permission (see *Amendment (2026-10-11)* below)
 <!--#if (IncludeUI) -->
 - **Amended**: 2026-11-28 — the web host's Content-Security-Policy is recorded, and it gains `style-src 'self'` (see *Amendment (2026-11-28)* below)
+- **Amended**: 2026-11-29 — the web host answers no request that names another origin; the sign-in ceiling stands under the cookie session (see *Amendment (2026-11-29): the web host's same-origin rule* below)
 - **Prior art**: the Blazor Web App project template of [ASP.NET Core](https://github.com/dotnet/aspnetcore) by Microsoft (MIT): the reconnect dialog as a static `<dialog>` under the id Blazor looks for, and the steps of its script, rewritten (the 2026-11-28 amendment)
 <!--#endif -->
 
@@ -212,3 +213,37 @@ entry with its reason in the check's table of admitted sources, and a changed ro
 
 <!--#endif -->
 
+<!--#if (IncludeUI) -->
+
+## Amendment (2026-11-29): the web host's same-origin rule, and the sign-in ceiling under a cookie session
+
+**The rule.** UI.Web keeps each browser's session behind a cookie (ADR-0007's amendment on the web
+session), so a request a browser makes on another site's behalf matters where it did not. The host
+answers 403 to any request whose `Origin` header names an origin that is not the request's own scheme,
+host and port (`UseSameOrigin`, ahead of everything that reads a cookie). `Origin: null` and a repeated
+header count as another origin. A request without the header passes: a browser sends one on every
+cross-origin request that could borrow the cookie's authority (a form post, a fetch, a WebSocket
+handshake). The circuit's negotiate request and its WebSocket are under the rule, since CORS does not
+apply to a WebSocket, and so is the one endpoint that writes the cookie, which also requires an
+antiforgery token. The cookie is `SameSite=Lax`, so a cross-site subrequest carries none in the first
+place; the rule is what holds against another origin of the same site. No GET on the host changes state.
+
+**Behind a proxy.** The comparison uses the scheme and the host the request arrives with. The scheme is
+the forwarded one; the host is right when the proxy passes the browser's `Host` on. A proxy that
+rewrites it turns every post and every circuit into a 403: list the public origin in
+`Session:PublicOrigins` (`docs/deployment.md`, *The web session*). `Session:PublicOrigins` does not stand
+in for `X-Forwarded-Proto`: without the forwarded scheme the web host takes `http://<host>` for its own
+origin, sends no `Strict-Transport-Security` and sets its antiforgery cookie without `Secure`; fix the
+proxy.
+
+**The ceiling stands.** Decision 3 named "the BFF shape" as one of two ways past the per-web-host
+ceiling of ten sign-ins a minute. The cookie session is that shape in the small, and it does not lift
+the ceiling: the web host still signs every user in from its own address. What changed is how often a
+sign-in is needed: a reload, a new tab and a refused reconnect each used to cost one. Refreshes and
+logouts from the web host remain calls without a caller's identity from one address, under the global
+limit of 100 a minute.
+
+**What holds it.** `WebSessionTests`: another origin on the negotiate request, the session endpoint and
+a page; the check's own rows; every endpoint that changes state requiring an antiforgery token.
+
+<!--#endif -->

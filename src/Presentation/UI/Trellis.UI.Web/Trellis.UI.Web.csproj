@@ -5,6 +5,12 @@
     <ProjectReference Include="..\..\..\Shared\Trellis.ServiceDefaults\Trellis.ServiceDefaults.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The session's types are internal: its facts start a session and attach a circuit's scope by hand
+         (ApiTests/Ui/WebSessionTests), without a browser. -->
+    <InternalsVisibleTo Include="Trellis.ApiTests" />
+  </ItemGroup>
+
   <!--#if (UseSerilog) -->
   <ItemGroup>
     <PackageReference Include="Serilog.AspNetCore" />

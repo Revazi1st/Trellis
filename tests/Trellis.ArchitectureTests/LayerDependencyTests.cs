@@ -179,6 +179,7 @@ public sealed partial class LayerDependencyTests
                 Architecture.Infrastructure,
                 Architecture.Persistence,
                 Architecture.Presentation + ".Common",   // Api.Common is host plumbing, not a UI dependency
+                Architecture.AspNetCore + ".Http",   // the request, its cookies and HttpContext are a host's (ADR-0015)
                 Architecture.EntityFramework)
             .GetResult()
             .ShouldBeCompliant();

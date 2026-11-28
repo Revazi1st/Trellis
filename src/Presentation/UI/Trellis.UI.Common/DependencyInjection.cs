@@ -22,7 +22,8 @@ public static class DependencyInjection
     /// <summary>
     /// Registers the shared UI service layer (typed API clients, bearer handler, auth state, notifications).
     /// The host supplies <paramref name="configureApiClient"/> (base address — e.g. service discovery)
-    /// and must register its own <see cref="ITokenStore"/> for the platform.
+    /// and must register its own <see cref="ITokenStore"/> for the platform; it may register its own
+    /// <see cref="ISessionHost"/>, before or after this call.
     /// </summary>
     // Deliberately not named after the project: the template substitutes the project name into
     // identifiers, and a name containing a dot (e.g. "Acme.Shop") would emit invalid C#.
@@ -50,6 +51,10 @@ public static class DependencyInjection
             CreateApiClient(sp, configureApiClient, withBearer: false), sp.GetRequiredService<TimeProvider>()));
 
         services.AddScoped<INotificationService, NotificationService>();
+
+        // What "start a session" and "end it" mean is the host's to say (ISessionHost). A host that has
+        // registered its own keeps it; every other gets the one that stores the pair and navigates in place.
+        services.TryAddScoped<ISessionHost, InProcessSessionHost>();
 
         services.AddAuthorizationCore();
         services.AddScoped<TokenAuthenticationStateProvider>();

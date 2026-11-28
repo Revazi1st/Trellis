@@ -43,6 +43,13 @@ machine you deploy from. Each step names the section further down that explains 
    prints the API's host port; `curl http://localhost:<port>/health` answers `Healthy`, and
    `POST /api/v1/auth/login` with `admin@example.com` and your `SEED_ADMIN_PASSWORD` answers with a
    token.
+<!--#if (IncludeUI) -->
+
+Outside development the web UI keeps a sign-in only over HTTPS: its session cookie is `Secure`, so at a
+plain-HTTP address a sign-in succeeds and the next page is signed out. Put the proxy in front before you
+try it from another machine ([The web session](#the-web-session)).
+
+<!--#endif -->
 <!--#if (UseRedis) -->
 
 With `--use-redis`, the compose file has a `cache` service too: Valkey (`valkey/valkey:9`,
@@ -101,7 +108,7 @@ model `aspire run` uses. What the publish step writes, and what it leaves to you
 | `postgres` | `postgres:18`, a named data volume, port 5432 on the internal `aspire` network only (`expose:`), password from `POSTGRES_PASSWORD` in `.env`, `restart: unless-stopped` | Set a strong `POSTGRES_PASSWORD`; plan backups of the volume. Keep the major version pinned: a data volume does not survive a major upgrade |
 | `migrations` | `${MIGRATIONS_IMAGE}`, no ports, starts once PostgreSQL has *started* (not once it is ready; the job's retrying execution strategy rides out a normal start-up), `Seed__AdminPassword` from `SEED_ADMIN_PASSWORD` in `.env` | Fill `SEED_ADMIN_PASSWORD` (the job refuses the default outside Development); consider `Seed__AdminEmail`. No restart policy: it is a one-shot job, and rerunning `docker compose up` reruns it safely |
 | `api` | `${API_IMAGE}`, published as `"${API_PORT}"` (the container port on an **ephemeral host port**), starts only after `migrations` exited 0, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, `Authentication__SigningKey` from `SIGNING_KEY` in `.env`, `restart: unless-stopped` | Fill `SIGNING_KEY` (the API refuses to boot without it); add `Email__Provider` and the `Email__Smtp__*` relay (there is no Mailpit service: the AppHost starts the catcher in run mode only), `Registration__Mode` if wanted and the `ForwardedHeaders__*` lists (below); publish a fixed host port or none (behind the proxy) |
-| `web` (with the UI) | `${WEB_IMAGE}`, `"${WEB_PORT}"` on an ephemeral host port, service discovery pointed at `http://api:${API_PORT}`, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, `restart: unless-stopped` | Reach it only through the proxy (below) |
+| `web` (with the UI) | `${WEB_IMAGE}`, `"${WEB_PORT}"` on an ephemeral host port, service discovery pointed at `http://api:${API_PORT}`, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, `restart: unless-stopped` | Reach it only through the proxy (below); it keeps its users' sessions in memory (with the UI: *The web session*, below) |
 | `compose-dashboard` | The Aspire dashboard (`mcr.microsoft.com/dotnet/nightly/aspire-dashboard`), its UI published on the host's loopback only (`127.0.0.1:18888`), OTLP on 18889/18890 internal, `restart: always`; every .NET service exports its logs, metrics and traces to it | Reach it over an SSH tunnel, or replace it with your own collector (below) |
 
 `.env` holds the parameters: the three image names, the two container ports, the PostgreSQL
@@ -141,6 +148,53 @@ internal network. Then:
   `X-Forwarded-Proto` so both see the original scheme; the web host then sends
   `Strict-Transport-Security` on HTTPS requests outside Development.
 
+<!--#if (IncludeUI) -->
+
+### The web session
+
+The web host signs a user in at the API and keeps the session on its own side: the API's token pair in
+its memory, and in the browser a cookie (`web-session`) that names it. Its pages also set the framework's
+antiforgery cookie (`.AspNetCore.Antiforgery.*`), which the sign-in's form post needs, so an edge that
+filters cookies passes both. What that asks of a deployment:
+
+- **HTTPS at the edge.** Outside development the cookie is `Secure`, and a browser keeps a `Secure`
+  cookie from an HTTPS page, not from a plain-HTTP address: without TLS in front, a sign-in succeeds and
+  the next page is signed out. Only a Development host reached over plain HTTP sets it without `Secure`,
+  so that any browser keeps a session during local work.
+- **The proxy passes the scheme and the host on.** The web host answers 403 to a request that names
+  another origin, and it knows its own from the request: the scheme from `X-Forwarded-Proto` (above),
+  the host from the `Host` header. Caddy and Traefik pass `Host` on; nginx does with
+  `proxy_set_header Host $host;`. When the proxy cannot, list what the browser calls the host:
+  `Session__PublicOrigins__0=https://app.example.com`. `Session__PublicOrigins` does not stand in for
+  `X-Forwarded-Proto`: without the forwarded scheme the web host takes `http://<host>` for its own
+  origin, sends no `Strict-Transport-Security` and sets its antiforgery cookie without `Secure`; fix the
+  proxy. The proxy also leaves the web host's
+  `Referrer-Policy: same-origin` alone: replaced by `no-referrer`, a browser sends `Origin: null` on the
+  app's own posts, and they are refused. A wrong setting shows at once: no page becomes interactive, a
+  sign-in ends in a 403, and the web host logs event 1404.
+- **One instance, and a restart signs everybody out.** Sessions are in the web host's memory. Recreating
+  the container (a deploy, a crash, a reboot) ends them all and the users sign in again; the refresh
+  tokens of those sessions are never used again and run out (`Authentication__RefreshTokenDays`). Run
+  one `web` instance. Behind sticky sessions, which Blazor Server needs with several instances anyway,
+  each instance keeps its own users' sessions and a restart of one signs its users out. A store the
+  instances share is not a cache away (`docs/threat-model.md`, *Known gaps*).
+- **The Data Protection key ring is the framework's default.** It protects the cookie, the antiforgery
+  tokens and what Blazor writes into a page. In the container it lives in the container's file system
+  and goes with it, which the framework says at start-up (a Warning, event 60: "Storing keys in a
+  directory … that may not be persisted outside of the container"). Nothing is lost by that today:
+  whatever recreates the container also empties the sessions. Before you add a store that outlives the
+  process, or run instances that must read each other's cookies, persist and share the key ring
+  (`AddDataProtection().PersistKeysToFileSystem(…)` on a mounted volume, with `SetApplicationName`):
+  both calls are in the framework, and a key store in a database or a cache is a package.
+- **Limits.** A session ends after `Session__IdleTimeoutHours` without use (168; longer than
+  `Authentication__RefreshTokenDays` has no effect) and `Session__AbsoluteLifetimeDays` after it started
+  (30). A value out of range stops the web host at boot, naming the key.
+- **The cookie's name.** Served under one host name over HTTPS, set
+  `Session__CookieName=__Host-web-session`: a browser then refuses a cookie of that name set for a
+  parent domain or over plain HTTP. The default has no prefix because the development host is plain HTTP.
+
+<!--#endif -->
+
 ## Migrations: a one-shot pre-deploy job
 
 `Trellis.MigrationService` applies EF migrations, seeds roles/permissions and the admin user,
@@ -177,6 +231,7 @@ fails the rollout, not the first request.
 | `Email__Provider` / `Email__Smtp__*` | yes, in effect | `Smtp`: each message goes, through MailKit, to the relay in `Email__Smtp__Host`, `__Port` (587), `__FromAddress` and, both or neither, `__UserName` / `__Password` (a secret), upgraded with STARTTLS — a relay that does not offer it fails the send. Checked at API boot only while `Smtp` is selected. A failed send is retried by the outbox, whose error never holds the relay's reply or a full address: when the relay refused a command or broke the conversation, or MailKit refused an address, it is the adapter's own account (the masked recipient and the relay's host and port, with the status code, the broken conversation, the setting the relay refused or wants, or the masked address MailKit refused, named by its setting when it is the sender's), and any other fault (a connection, TLS, a relay that offers no STARTTLS, or no AUTH that MailKit can use while credentials are set) stays in MailKit's or the runtime's words, which name no recipient; delivery is at least once, so a crash after the relay accepted can send a message twice. Not supported: implicit TLS (port 465 stops the API at boot) and OAuth2 (XOAUTH2) — either is a new adapter (`Infrastructure/Email`). `__UseStartTls=false` sends in clear, for a local mail catcher: refused with credentials, a startup warning outside Development. `Logging` (shipped): e-mail is **not sent** — each message becomes one log line (masked recipient, subject, length) and the API logs a startup warning outside Development. `None`: discard on purpose. Any other value stops the API at boot. |
 | `ExternalApis__ExchangeRates__BaseUrl` / `__TimeoutSeconds` / `__MaxRetries` | no | The reference integration: Frankfurter v2 (`https://api.frankfurter.dev/v2/`), 10 s per attempt, 2 retries. Validated at API boot only — the migration job does not register outbound integrations. |
 | `ForwardedHeaders__KnownProxies__0…` / `ForwardedHeaders__KnownNetworks__0…` | behind ingress | IPs / CIDR ranges of trusted proxies. Without them `X-Forwarded-For` is ignored (loopback-only default — spoof-safe) and every caller shares the ingress IP's rate-limit bucket. `aspire publish` output sets `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`; that switch cannot widen trust — with no list configured the API keeps the loopback-only default and logs a startup warning naming these settings (ADR-0021). A Blazor Server web host signs everyone in from one address: 10 logins/min per web host, by design. |
+| `Session__IdleTimeoutHours` / `Session__AbsoluteLifetimeDays` / `Session__CookieName` / `Session__PublicOrigins__0…` | no (the web host, with the UI) | The web session, with the UI (*The web session*, above): 168 hours without use, 30 days in all, the cookie `web-session`, and the origins a browser calls the host by when the proxy does not pass `Host` on. A value out of range stops the web host at boot, naming the key. |
 | `Kestrel__Limits__MaxRequestBodySize` / `Kestrel__Limits__MaxRequestHeadersTotalSize` | no | Request caps in bytes: 1 MB body (larger → 413) and 32 KB of headers by default. Raise per endpoint for a real upload, not globally. |
 | `Cors__AllowedOrigins__0…` | if browsers call cross-origin | Allowed origins; **none by default** (same-origin only). |
 | `Telemetry__IncludeErrorDetail` | no — Development only | `true` appends `Error.Description` to the use-case outcome line of a failure (event 1004 instead of 1002). Only `appsettings.Development.json` sets it; leave it unset elsewhere, because a description can repeat what a user typed or what a third party wrote, and the line is written at Information for every request. The error type and code identify the failure without it, and the response carries the text. |
@@ -339,6 +394,13 @@ Every signal's resource carries `service.version` and `deployment.environment.na
 | 11xx | the security events (`SecurityEventLog`) | 1101–1108, listed in [features/auth.md](features/auth.md) under *Security events* |
 | 12xx | e-mail (`Infrastructure/Email`) | 1201 not sent, the `Logging` stand-in (Information); 1202 discarded, `None` (Debug); 1203 the stand-in runs outside Development (Warning); 1204 e-mail switched off (Information); 1205 sent through the relay (Information, masked recipient); 1206 SMTP in clear outside Development (Warning) |
 | 13xx | the outbox processor (`OutboxLog`); a message's lines inside the `OutboxMessage {MessageId} {EventType}` scope | 1301–1309, listed under [Outbox operations](#outbox-operations) |
+
+<!--#if (IncludeUI) -->
+
+| Range | Written by | Events |
+|---|---|---|
+| 14xx | the web host's session (`SessionLog`, UI.Web; no line carries a session id, a token or anything a caller typed) | 1401 session started (Information); 1402 session ended (Information), with `Reason`: `Closed` (signed out, or the API refused its refresh token), `Replaced` (the browser started another), `Idle` or `Expired`; 1403 session start refused (Information), with `Reason`: `Antiforgery` or `Ticket`; 1404 a request that names another origin refused (Information). Outside `SessionLog`, one Warning without an id, with the exception: a circuit threw as it was told that its session ended (`WebSession.End`; the other circuits are told all the same) |
+<!--#endif -->
 
 **Log scopes** — every line written inside the API's pipeline carries `CorrelationId` (the response's
 `X-Correlation-ID`), and every line written past authentication in a signed-in caller's request carries

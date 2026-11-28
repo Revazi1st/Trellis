@@ -257,8 +257,8 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
 
     /// <summary>
     /// Brings the page to the address and waits until it shows its content, the way LoginFlowTests waits. The
-    /// protected pages are reached through the app's links: a full page load would start a signed-out circuit
-    /// (ADR-0007). <paramref name="customer"/> names the draft the invoice page's case creates.
+    /// protected pages are reached through the app's links, as a user moves, on the class's one signed-in page.
+    /// <paramref name="customer"/> names the draft the invoice page's case creates.
     /// </summary>
     private async Task OpenAsync(IPage page, string address, string customer)
     {

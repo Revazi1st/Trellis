@@ -25,14 +25,26 @@ internal sealed class UiHarness : IAsyncDisposable
 
     /// <param name="clientTimeout">Overrides the typed clients' <see cref="HttpClient.Timeout"/>, as a host may.</param>
     /// <param name="configureServices">Host registrations made before <c>AddSharedUi</c>, such as a resilience handler.</param>
-    public UiHarness(TimeSpan? clientTimeout = null, Action<IServiceCollection>? configureServices = null)
+    /// <param name="tokens">
+    /// The token store this circuit reads and writes; a fresh <see cref="InMemoryTokenStore"/> when none is given.
+    /// Two harnesses given the same instance are two circuits of one session.
+    /// </param>
+    public UiHarness(TimeSpan? clientTimeout = null, Action<IServiceCollection>? configureServices = null, ITokenStore? tokens = null)
     {
         var services = new ServiceCollection();
         // Every named client's primary handler, so the test needs no knowledge of the client's name.
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => Api));
         services.AddSingleton<TimeProvider>(Clock);
         configureServices?.Invoke(services);
-        services.AddScoped<ITokenStore, InMemoryTokenStore>();
+        if (tokens is null)
+        {
+            services.AddScoped<ITokenStore, InMemoryTokenStore>();
+        }
+        else
+        {
+            services.AddScoped(_ => tokens);
+        }
+
         services.AddSharedUi((_, client) =>
         {
             client.BaseAddress = new Uri("http://api.test/");
@@ -150,9 +162,13 @@ internal sealed class ManualClock(DateTimeOffset now) : TimeProvider
     public void Advance(TimeSpan by) => _now += by;
 }
 
-/// <summary>Per-circuit token storage, as UI.Web's CircuitTokenStore keeps it.</summary>
+/// <summary>
+/// Token storage in one object, as a device host keeps it; two harnesses given the same instance are two
+/// circuits of one session.
+/// </summary>
 internal sealed class InMemoryTokenStore : ITokenStore
 {
+    private readonly TokenGate _gate = new();
     private string? _accessToken;
     private string? _refreshToken;
 
@@ -173,6 +189,8 @@ internal sealed class InMemoryTokenStore : ITokenStore
         _refreshToken = null;
         return ValueTask.CompletedTask;
     }
+
+    public ValueTask<IDisposable> LockAsync(CancellationToken cancellationToken = default) => _gate.EnterAsync(cancellationToken);
 }
 
 /// <summary>Unsigned JWTs: the UI reads <c>exp</c> and the claims, and never validates a signature (the API does).</summary>

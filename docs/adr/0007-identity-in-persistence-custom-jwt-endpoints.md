@@ -7,6 +7,10 @@
 - **Amended**: 2026-10-18 — a missing user id never broke auditing; what it does to the audit columns now (see *Amendment (2026-10-18)* below)
 - **Amended**: 2026-11-09 — the role-to-permission map is `Roles.Permissions`, not this record (see *Amendment (2026-11-09)* below)
 - **Amended**: 2026-11-29 — a revoked refresh token has a marker of its own and is no longer taken for a replay (see *Amendment (2026-11-29): a revoked refresh token is not a consumed one* below)
+- **Amended**: 2026-11-29 — the reason given against `MapIdentityApi` is corrected; the decision stands (see *Amendment (2026-11-29): the reason against `MapIdentityApi`* below)
+<!--#if (IncludeUI) -->
+- **Amended**: 2026-11-29 — the web UI keeps its session on the server behind a cookie; "demo-grade" no longer describes it (see *Amendment (2026-11-29): the web session* below)
+<!--#endif -->
 
 ## Context
 
@@ -153,3 +157,76 @@ rotated before a sign-out everywhere is still a replay, a rotation in flight kee
 `AuthFlowTests` (over HTTP: a logged-out token and one revoked by a sign-out everywhere refused without
 a replay, a token rotated before the sign-out everywhere still one, and the two events),
 `DataRetentionJanitorTests` (ADR-0027's amendment on revoked tokens).
+
+## Amendment (2026-11-29): the reason against `MapIdentityApi`
+
+The Decision says `MapIdentityApi` "issues opaque bearer tokens with no room for permission claims".
+That reason is wrong. Identity's bearer-token handler protects the whole `ClaimsPrincipal` into the
+token, and with roles registered its claims factory adds the role claims, so a permission claim would
+travel in such a token as it does in ours. The decision stands, on the differences that are real:
+
+- **A token anyone holding the key can validate.** Ours is a signed JWT with one pinned algorithm
+  (ADR-0021, decision 5). Identity's bearer token is read with the Data Protection keys of the
+  application that issued it, so a second service, or a web host in another process, could not check one
+  without sharing a key ring.
+- **Single-use refresh tokens with replay detection, and sign-out everywhere**: rotation on every
+  refresh, a consumed token presented again revoking every token of the user (`IRefreshTokenStore`),
+  and `auth/revoke-all`.
+- **Our problem contract.** Every auth failure is an RFC 9457 problem with a stable code (ADR-0024).
+- **Each use case closed, limited and logged on its own**: registration closed unless configured, the
+  rate-limit policy on the two endpoints that take a guessable credential (ADR-0021, decision 3), the
+  security events.
+
+"Hides the flow" stands as written: the use cases in `Features/Auth` are read, changed and tested like
+every other use case.
+
+<!--#if (IncludeUI) -->
+
+## Amendment (2026-11-29): the web session
+
+The last consequence above called the Blazor UI's sign-in "demo-grade (a bearer token held per circuit)"
+and named "BFF/cookies" as the production shape. UI.Web now has that shape, in the small.
+
+**What it is.** The API is unchanged and stays JWT-only. UI.Web is a confidential client of it: it signs
+a user in with `POST /auth/login`, keeps the access and the refresh token on its own side, in memory, as
+one session, and gives the browser a cookie that holds that session's id, protected with Data
+Protection: `HttpOnly`, `SameSite=Lax`, host-only, with no lifetime of its own, and `Secure` everywhere
+but on a Development host reached over plain HTTP, so that any browser keeps a session during local work
+(`WebHostTests` holds the flag on a Production host). The tokens never reach the browser. A reload, a
+new tab, a refused reconnect and a resumed circuit read the cookie and find the session; before, each of
+them started signed out.
+
+**Why not the framework's cookie authentication.** The web host authenticates nobody: the API does, and
+every authorization decision is the API's on the access token, or a component's on its claims. A cookie
+authentication scheme would make the request's user "authenticated" with no person behind it, bind
+every antiforgery token to it (so that a sign-in page left open in a second tab fails its post), reuse
+a session key when a signed-in browser signs in again, and carry a second expiry clock. So the cookie is
+the host's own (`Authentication/SessionCookie.cs`), a few lines over Data Protection, and the request's
+user carries the session id on an identity that is *not* authenticated: the one channel by which a
+circuit learns its session, and one on which an endpoint `[Authorize]` fails closed (ADR-0015's amendment
+of the same date).
+
+**What a single-use refresh token asks of it.** A refresh token presented twice revokes every token of
+the user (`IRefreshTokenStore`). Once every circuit of a browser shares one pair, two of them must never
+rotate it at the same moment, and a closing circuit must never revoke or forget it. So the rotation lock
+moved from the circuit to the session (`ITokenStore.LockAsync`), and `RevokeSessionOnCircuitClose` is
+gone. A session ends by sign-out (every open tab at once, the refresh token revoked), by the API
+refusing its refresh token, after 7 idle days or 30 days in all (`Session:IdleTimeoutHours`,
+`Session:AbsoluteLifetimeDays`), or when the browser starts another.
+
+**Sign-in.** A circuit cannot write a cookie. The sign-in page calls the API in its circuit as before;
+the pair is parked on the server under a ticket that works once and for a minute, and a hidden form of
+the host posts the ticket with an antiforgery token to `POST /session/start`, which mints a new session
+id every time, writes the cookie and redirects. A page asked for with a live session is rendered by its
+circuit alone, so no HTTP response carries anything of a signed-in user.
+
+**What it does not do.** Sessions live in the web host's memory: a restart signs everybody out, and the
+host is one instance. A shared store needs a lock across instances, or a session id on the API's refresh
+tokens so that a replay revokes one session and not all of a user's: a decision of its own. The cookie
+has no `__Host-` prefix by default (`Session:CookieName` sets one). The ceiling of ten sign-ins a minute
+per web host stands (ADR-0021).
+
+**What holds it.** `WebHostTests` and `WebSessionTests` (the cookie's flags, the antiforgery
+requirement, one refresh per session, sign-out reaching every circuit, the same-origin rule, the return
+address), `docs/threat-model.md`, and the browser tests where the solution has them.
+<!--#endif -->
