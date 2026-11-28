@@ -87,6 +87,9 @@ internal sealed class PageHost : IAsyncDisposable
             return root.ToHtmlString();
         });
 
+    /// <summary>Runs <paramref name="work"/> on the page's dispatcher, where the framework runs what a browser's event starts.</summary>
+    public Task InvokeAsync(Func<Task> work) => _renderer.Dispatcher.InvokeAsync(work);
+
     public async ValueTask DisposeAsync()
     {
         await _renderer.DisposeAsync();
