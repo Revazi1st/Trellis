@@ -47,18 +47,25 @@ public sealed class DataRetentionJanitorTests(DatabaseFixture database) : Integr
         IdempotencyKey keyExpired = Key(createdAt: keyCutoff - OneSecond);
         IdempotencyKey keyKept = Key(createdAt: keyCutoff + OneSecond);
 
+        // A refresh token is dead from the earliest instant it carries: consumed, revoked or expired.
         RefreshToken consumedExpired = Token(userId, expiresAt: now + TimeSpan.FromDays(1), consumedAt: tokenCutoff - OneSecond);
-        RefreshToken consumedKept = Token(userId, expiresAt: tokenCutoff - TimeSpan.FromDays(1), consumedAt: tokenCutoff + OneSecond);
+        RefreshToken consumedKept = Token(userId, expiresAt: tokenCutoff + TimeSpan.FromDays(1), consumedAt: tokenCutoff + OneSecond);
         RefreshToken unconsumedExpired = Token(userId, expiresAt: tokenCutoff - OneSecond);
         RefreshToken unconsumedKept = Token(userId, expiresAt: tokenCutoff + OneSecond);
         RefreshToken live = Token(userId, expiresAt: now + TimeSpan.FromDays(7));
+        RefreshToken revokedExpired = Token(userId, expiresAt: now + TimeSpan.FromDays(1), revokedAt: tokenCutoff - OneSecond);
+        RefreshToken revokedKept = Token(userId, expiresAt: tokenCutoff + TimeSpan.FromDays(1), revokedAt: tokenCutoff + OneSecond);
+
+        // A sign-out everywhere also stamps a token that was rotated or had run out: the earlier instant decides.
+        RefreshToken consumedThenRevoked = Token(userId, expiresAt: now + TimeSpan.FromDays(1), consumedAt: tokenCutoff - OneSecond, revokedAt: tokenCutoff + OneSecond);
+        RefreshToken expiredThenRevoked = Token(userId, expiresAt: tokenCutoff - OneSecond, revokedAt: tokenCutoff + OneSecond);
 
         using (IServiceScope scope = CreateScope())
         {
             AppDbContext context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             context.Set<OutboxMessage>().AddRange(processedExpired, processedKept, deadLetteredExpired, deadLetteredKept, pendingAncient, pendingWithStaleProcessedAt);
             context.Set<IdempotencyKey>().AddRange(keyExpired, keyKept);
-            context.Set<RefreshToken>().AddRange(consumedExpired, consumedKept, unconsumedExpired, unconsumedKept, live);
+            context.Set<RefreshToken>().AddRange(consumedExpired, consumedKept, unconsumedExpired, unconsumedKept, live, revokedExpired, revokedKept, consumedThenRevoked, expiredThenRevoked);
             await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
@@ -75,7 +82,7 @@ public sealed class DataRetentionJanitorTests(DatabaseFixture database) : Integr
                 .ShouldBe([keyKept.Key]);
 
             (await context.Set<RefreshToken>().Select(static t => t.Id).ToListAsync(TestContext.Current.CancellationToken))
-                .ShouldBe([consumedKept.Id, unconsumedKept.Id, live.Id], ignoreOrder: true);
+                .ShouldBe([consumedKept.Id, unconsumedKept.Id, live.Id, revokedKept.Id], ignoreOrder: true);
         }
     }
 
@@ -183,7 +190,7 @@ public sealed class DataRetentionJanitorTests(DatabaseFixture database) : Integr
     private static IdempotencyKey Key(DateTimeOffset createdAt)
         => new() { Key = $"janitor-{Guid.CreateVersion7():N}", CreatedAtUtc = createdAt };
 
-    private static RefreshToken Token(Guid userId, DateTimeOffset expiresAt, DateTimeOffset? consumedAt = null)
+    private static RefreshToken Token(Guid userId, DateTimeOffset expiresAt, DateTimeOffset? consumedAt = null, DateTimeOffset? revokedAt = null)
         => new()
         {
             Id = Guid.CreateVersion7(),
@@ -191,6 +198,7 @@ public sealed class DataRetentionJanitorTests(DatabaseFixture database) : Integr
             TokenHash = Guid.CreateVersion7().ToString("N") + Guid.CreateVersion7().ToString("N"),
             ExpiresAtUtc = expiresAt,
             ConsumedAtUtc = consumedAt,
+            RevokedAtUtc = revokedAt,
         };
 
     /// <summary>

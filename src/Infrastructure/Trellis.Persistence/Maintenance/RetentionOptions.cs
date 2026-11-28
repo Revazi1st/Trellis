@@ -43,7 +43,8 @@ public sealed class RetentionOptions
     public TimeSpan IdempotencyKeyAge { get; init; } = TimeSpan.FromDays(2);
 
     /// <summary>
-    /// Consumed/expired refresh tokens, kept a while for incident forensics. A consumed token is also
+    /// Consumed, revoked and expired refresh tokens, kept a while for incident forensics, each counted from
+    /// the earliest of those instants it carries. A consumed token is also
     /// what makes a replay detectable (the replay revokes the whole family): keep this at least as long
     /// as <c>Authentication:RefreshTokenDays</c>.
     /// </summary>

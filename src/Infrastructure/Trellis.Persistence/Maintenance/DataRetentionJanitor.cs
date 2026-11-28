@@ -89,9 +89,12 @@ internal sealed class DataRetentionJanitor(
             .ExecuteDeleteAsync(cancellationToken);
 
         DateTimeOffset tokenCutoff = now - options.DeadRefreshTokenAge;
+        // A dead token goes DeadRefreshTokenAge after the instant it died, the earliest it carries: consumed,
+        // revoked or expired (a sign-out everywhere also marks a token that was rotated or had run out).
         int tokens = await context.Set<RefreshToken>()
             .Where(t => (t.ConsumedAtUtc != null && t.ConsumedAtUtc < tokenCutoff)
-                        || (t.ConsumedAtUtc == null && t.ExpiresAtUtc < tokenCutoff))
+                        || (t.RevokedAtUtc != null && t.RevokedAtUtc < tokenCutoff)
+                        || t.ExpiresAtUtc < tokenCutoff)
             .ExecuteDeleteAsync(cancellationToken);
 
         if (outbox + deadLettered + keys + tokens > 0 && logger.IsEnabled(LogLevel.Information))

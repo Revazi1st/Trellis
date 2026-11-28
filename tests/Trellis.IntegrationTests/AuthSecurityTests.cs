@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 using Trellis.Application.Abstractions;
 using Trellis.Application.Authorization;
 using Trellis.Application.Features.Auth;
+using Trellis.Persistence;
 using Trellis.Persistence.Identity;
 using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Results;
@@ -19,6 +22,12 @@ namespace Trellis.IntegrationTests;
 public sealed class AuthSecurityTests(DatabaseFixture database) : IntegrationTestBase(database)
 {
     private const string Password = "Sup3r-secret!";
+
+    private readonly StoreLog _storeLog = new();
+
+    /// <summary>The store's security events (1107, 1108) reach this log; every other category stays silent.</summary>
+    protected override void ConfigureServices(IServiceCollection services)
+        => services.AddSingleton<ILogger<RefreshTokenStore>>(_storeLog);
 
     private async Task CommitAsync(CancellationToken ct)
         => (await Services.GetRequiredService<IUnitOfWork>().CommitAsync(ct)).ShouldBeSuccess();
@@ -102,6 +111,45 @@ public sealed class AuthSecurityTests(DatabaseFixture database) : IntegrationTes
     }
 
     [Fact]
+    public async Task A_replay_revokes_the_family_once_and_the_replayed_token_is_then_only_revoked()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = Services.GetRequiredService<IRefreshTokenStore>();
+        Guid userId = await RegisterUserAsync("replay-once@test.dev", ct);
+
+        DateTimeOffset expires = Now.AddDays(7);
+        await store.StoreAsync(userId, "hash-s1", expires, ct);
+        await store.StoreAsync(userId, "hash-s2", expires, ct);
+        await CommitAsync(ct);
+
+        // s1 is rotated, then presented again: the replay, which revokes s2 and retires s1 itself.
+        (await store.ConsumeAsync("hash-s1", ct)).ShouldBeSuccess().ShouldBe(userId);
+        (await store.ConsumeAsync("hash-s1", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+
+        // A token stored after the replay outlives both old ones turning up again.
+        await store.StoreAsync(userId, "hash-s3", expires, ct);
+        await CommitAsync(ct);
+        (await store.ConsumeAsync("hash-s2", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-s1", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-s3", ct)).ShouldBeSuccess().ShouldBe(userId);
+
+        // One replay, then two revoked tokens presented: s2, and s1 a second time.
+        _storeLog.Entries.Where(static e => e.EventId.Name == "RefreshTokenReplayDetected").ShouldHaveSingleItem()
+            .Level.ShouldBe(LogLevel.Warning);
+        _storeLog.Entries.Count(static e => e.EventId.Name == "RevokedRefreshTokenPresented" && e.Level == LogLevel.Information)
+            .ShouldBe(2);
+
+        // Read past the change tracker, which still holds the rows as this scope stored them.
+        var markers = await Services.GetRequiredService<AppDbContext>().Set<RefreshToken>().AsNoTracking()
+            .Where(static t => t.TokenHash == "hash-s1" || t.TokenHash == "hash-s2")
+            .ToDictionaryAsync(static t => t.TokenHash, static t => (Consumed: t.ConsumedAtUtc, Revoked: t.RevokedAtUtc), StringComparer.Ordinal, ct);
+        markers["hash-s1"].Consumed.ShouldNotBeNull();
+        markers["hash-s1"].Revoked.ShouldNotBeNull();
+        markers["hash-s2"].Consumed.ShouldBeNull();
+        markers["hash-s2"].Revoked.ShouldNotBeNull();
+    }
+
+    [Fact]
     public async Task A_stored_refresh_token_is_saved_by_the_unit_of_work_not_by_the_store()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -139,15 +187,149 @@ public sealed class AuthSecurityTests(DatabaseFixture database) : IntegrationTes
         await store.RevokeAsync("hash-logout", ct);
         await store.RevokeAsync("hash-logout", ct);   // double logout — no error, no side effects
 
-        (await store.ConsumeAsync("hash-logout", ct)).IsFailure.ShouldBeTrue();
+        // The logged-out token is refused, and is no replay: the user's other session goes on.
+        (await store.ConsumeAsync("hash-logout", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-other", ct)).ShouldBeSuccess().ShouldBe(userId);
+    }
 
-        // Note the consume above counts as a replay signal and kills hash-other too, so RevokeAll
-        // semantics are verified on a fresh pair.
+    [Fact]
+    public async Task A_revoked_token_presented_again_is_refused_and_revokes_nothing_else()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = Services.GetRequiredService<IRefreshTokenStore>();
+        Guid userId = await RegisterUserAsync("revoked@test.dev", ct);
+
+        DateTimeOffset expires = Now.AddDays(7);
+        await store.StoreAsync(userId, "hash-revoked", expires, ct);
+        await store.StoreAsync(userId, "hash-alive", expires, ct);
+        await CommitAsync(ct);
+
+        await store.RevokeAsync("hash-revoked", ct);
+
+        // A token its owner gave up is refused like an expired one, so the user's other token still rotates.
+        (await store.ConsumeAsync("hash-revoked", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-alive", ct)).ShouldBeSuccess().ShouldBe(userId);
+    }
+
+    [Fact]
+    public async Task A_pair_stored_after_a_revoke_all_survives_the_revoked_tokens_being_presented()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = Services.GetRequiredService<IRefreshTokenStore>();
+        Guid userId = await RegisterUserAsync("revoke-all@test.dev", ct);
+
+        DateTimeOffset expires = Now.AddDays(7);
         await store.StoreAsync(userId, "hash-a", expires, ct);
         await store.StoreAsync(userId, "hash-b", expires, ct);
         await CommitAsync(ct);
-        int revoked = await store.RevokeAllAsync(userId, ct);
-        revoked.ShouldBe(2);
-        (await store.ConsumeAsync("hash-a", ct)).IsFailure.ShouldBeTrue();
+
+        (await store.RevokeAllAsync(userId, ct)).ShouldBe(2);
+
+        // The token a sign-in stores after the sign-out everywhere…
+        await store.StoreAsync(userId, "hash-c", expires, ct);
+        await CommitAsync(ct);
+
+        // …outlives both old ones turning up: each is refused, and neither is taken for a replay.
+        (await store.ConsumeAsync("hash-a", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-b", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-c", ct)).ShouldBeSuccess().ShouldBe(userId);
+    }
+
+    [Fact]
+    public async Task A_token_rotated_before_a_revocation_is_no_replay_afterwards()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = Services.GetRequiredService<IRefreshTokenStore>();
+        Guid userId = await RegisterUserAsync("rotated@test.dev", ct);
+
+        DateTimeOffset expires = Now.AddDays(7);
+        await store.StoreAsync(userId, "hash-t1", expires, ct);
+        await CommitAsync(ct);
+
+        // A refresh rotates t1 to t2.
+        (await store.ConsumeAsync("hash-t1", ct)).ShouldBeSuccess().ShouldBe(userId);
+        await store.StoreAsync(userId, "hash-t2", expires, ct);
+        await CommitAsync(ct);
+
+        // Sign out everywhere, then sign in again.
+        (await store.RevokeAllAsync(userId, ct)).ShouldBe(1);
+        await store.StoreAsync(userId, "hash-n1", expires, ct);
+        await CommitAsync(ct);
+
+        // An old copy of t1 turning up is refused, and is no replay: the revocation retired it as well.
+        (await store.ConsumeAsync("hash-t1", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-n1", ct)).ShouldBeSuccess().ShouldBe(userId);
+    }
+
+    /// <summary>
+    /// Logout is anonymous: whoever holds a token may revoke it. A token that was already rotated is not live, so a
+    /// logout leaves it as it is, and it stays a replay. Were it marked revoked, whoever stole it and rotated it first
+    /// could log it out and so keep its owner's next presentation of it from revoking the stolen chain.
+    /// </summary>
+    [Fact]
+    public async Task A_logout_with_a_token_already_rotated_leaves_it_a_replay()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = Services.GetRequiredService<IRefreshTokenStore>();
+        Guid userId = await RegisterUserAsync("rotated-logout@test.dev", ct);
+
+        DateTimeOffset expires = Now.AddDays(7);
+        await store.StoreAsync(userId, "hash-rotated", expires, ct);
+        await store.StoreAsync(userId, "hash-live", expires, ct);
+        await CommitAsync(ct);
+
+        (await store.ConsumeAsync("hash-rotated", ct)).ShouldBeSuccess().ShouldBe(userId);
+        await store.RevokeAsync("hash-rotated", ct);
+
+        // Presented again, the rotated token is the stolen-token signal still, and the live one dies with it.
+        (await store.ConsumeAsync("hash-rotated", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+        (await store.ConsumeAsync("hash-live", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+    }
+
+    /// <summary>
+    /// Pins the gap <c>docs/threat-model.md</c> names (<i>A refresh in flight escapes a revocation</i>): a rotation
+    /// marks the old token at once and its successor is saved when the refresh commits, so a revocation that runs
+    /// between the two cannot see the successor. Whoever closes the gap changes this fact and that bullet together.
+    /// </summary>
+    [Fact]
+    public async Task A_rotation_in_flight_when_a_revocation_runs_keeps_its_new_token()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        var store = Services.GetRequiredService<IRefreshTokenStore>();
+        Guid userId = await RegisterUserAsync("in-flight@test.dev", ct);
+
+        DateTimeOffset expires = Now.AddDays(7);
+        await store.StoreAsync(userId, "hash-t1", expires, ct);
+        await CommitAsync(ct);
+
+        // The refresh: t1 is consumed at once, and t2 waits for the command's commit…
+        (await store.ConsumeAsync("hash-t1", ct)).ShouldBeSuccess().ShouldBe(userId);
+        await store.StoreAsync(userId, "hash-t2", expires, ct);
+
+        // …while a sign-out everywhere runs in another request and finds nothing live to revoke…
+        using (IServiceScope revoking = CreateScope())
+        {
+            (await revoking.ServiceProvider.GetRequiredService<IRefreshTokenStore>().RevokeAllAsync(userId, ct)).ShouldBe(0);
+        }
+
+        // …so the successor, committed afterwards, still rotates.
+        await CommitAsync(ct);
+        (await store.ConsumeAsync("hash-t2", ct)).ShouldBeSuccess().ShouldBe(userId);
+    }
+
+    private sealed record StoreLogEntry(LogLevel Level, EventId EventId, string Message);
+
+    private sealed class StoreLog : ILogger<RefreshTokenStore>
+    {
+        public List<StoreLogEntry> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Entries.Add(new StoreLogEntry(logLevel, eventId, formatter(state, exception)));
     }
 }

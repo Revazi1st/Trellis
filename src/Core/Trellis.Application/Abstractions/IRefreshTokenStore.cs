@@ -19,13 +19,20 @@ public interface IRefreshTokenStore
     /// <summary>
     /// Atomically validates and consumes a refresh token (single-use rotation); returns the owning
     /// user id. Presenting an already-consumed token is treated as a stolen-token replay and revokes
-    /// every outstanding token of that user (OAuth security BCP).
+    /// every token of that user (OAuth security BCP), the presented one included, so it is a replay
+    /// once. A revoked token is refused like an expired one: it is not a replay and revokes nothing.
     /// </summary>
     Task<Result<Guid>> ConsumeAsync(string tokenHash, CancellationToken cancellationToken);
 
-    /// <summary>Invalidates one token if it is still live. Idempotent; never triggers replay detection (logout).</summary>
+    /// <summary>
+    /// Revokes one token if it is still unconsumed (logout). Idempotent; a revoked token presented later
+    /// is refused and never counts as a replay. A token already rotated is left as it is, a replay still.
+    /// </summary>
     Task RevokeAsync(string tokenHash, CancellationToken cancellationToken);
 
-    /// <summary>Invalidates every live token of the user (sign out everywhere); returns how many were revoked.</summary>
+    /// <summary>
+    /// Revokes every token of the user (sign out everywhere), the ones already rotated included, so none of
+    /// them presented later counts as a replay; returns how many unconsumed tokens it revoked.
+    /// </summary>
     Task<int> RevokeAllAsync(Guid userId, CancellationToken cancellationToken);
 }
