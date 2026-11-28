@@ -182,15 +182,18 @@ public sealed partial class InvoicePagesTests
         CellLabels(html).ShouldBe(["Description", "Amount"]);
     }
 
-    [Fact]
-    public async Task An_invoice_without_lines_says_so_instead_of_showing_an_empty_table()
+    /// <summary>A draft can still get a line, so it says "yet"; a draft voided before it had one never will.</summary>
+    [Theory]
+    [InlineData(InvoiceStatus.Draft, "<p>No lines yet.</p>")]
+    [InlineData(InvoiceStatus.Voided, "<p>No lines.</p>")]
+    public async Task An_invoice_without_lines_says_so_instead_of_showing_an_empty_table(InvoiceStatus status, string sentence)
     {
-        InvoiceDto invoice = Invoice("Ada Lovelace", InvoiceStatus.Draft, lines: []);
+        InvoiceDto invoice = Invoice("Ada Lovelace", status, lines: []);
         await using PageHost host = await PageHost.OpenAsync($"invoices/{invoice.Id}", _ => Responses.Json(invoice));
 
         string html = await host.RenderAsync<InvoiceDetail>(new Dictionary<string, object?>(StringComparer.Ordinal) { [nameof(InvoiceDetail.Id)] = invoice.Id });
 
-        html.ShouldContain("<p>No lines yet.</p>");
+        html.ShouldContain(sentence);
         html.ShouldNotContain("<table");
     }
 

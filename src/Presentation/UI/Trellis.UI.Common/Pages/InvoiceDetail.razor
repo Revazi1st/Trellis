@@ -36,7 +36,7 @@ else
     <h2>Lines</h2>
     @if (_invoice.Lines.Count == 0)
     {
-        <p>No lines yet.</p>
+        <p>@(_invoice.Status == InvoiceStatus.Draft ? "No lines yet." : "No lines.")</p>
     }
     else
     {
