@@ -8,6 +8,7 @@ namespace Trellis.UI.Web;
 /// </summary>
 internal sealed class CircuitTokenStore : ITokenStore
 {
+    private readonly TokenGate _gate = new();
     private string? _accessToken;
     private string? _refreshToken;
 
@@ -28,4 +29,7 @@ internal sealed class CircuitTokenStore : ITokenStore
         _refreshToken = null;
         return ValueTask.CompletedTask;
     }
+
+    /// <summary>The circuit's own gate: nothing else shares its pair.</summary>
+    public ValueTask<IDisposable> LockAsync(CancellationToken cancellationToken = default) => _gate.EnterAsync(cancellationToken);
 }

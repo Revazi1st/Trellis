@@ -6,8 +6,9 @@ namespace Trellis.UI.Common.Auth;
 
 /// <summary>
 /// Base for pages that require authentication. Guards at the COMPONENT level (not endpoint [Authorize]),
-/// which is the correct model for client-token Blazor Server: endpoint authorization would try to
-/// challenge a server auth scheme that doesn't exist here (ADR-0007). Anonymous users are redirected
+/// which keeps this library render-mode-agnostic and is the only guard there is: the web host's cookie
+/// names a session and authenticates nobody, so an endpoint <c>[Authorize]</c> would refuse everyone
+/// (ADR-0015's amendment on why the guard stays in the component). Anonymous users are redirected
 /// to login, carrying this page as the <c>returnUrl</c> (<see cref="LoginRedirect"/>); users lacking
 /// <see cref="RequiredPermission"/> are sent back to the invoice list.
 /// <para>

@@ -38,8 +38,7 @@
 </div>
 
 @code {
-    [Inject] private TokenAuthenticationStateProvider AuthState { get; set; } = default!;
-    [Inject] private NavigationManager Navigation { get; set; } = default!;
+    [Inject] private ISessionHost Session { get; set; } = default!;
 
     private ErrorBoundary? _errorBoundary;
 
@@ -48,11 +47,7 @@
 
     private void Recover() => _errorBoundary?.Recover();
 
-    // The local sign-out is immediate (a protected page reacts by redirecting itself) and the API revoke
-    // follows, best-effort. Then sign-in without a return address: signing out is not a detour.
-    private async Task SignOutAsync()
-    {
-        await AuthState.SignOutAsync();
-        Navigation.NavigateTo("login");
-    }
+    // The host ends the session and takes the user to sign-in (ISessionHost): at once here, at the API
+    // best-effort.
+    private Task SignOutAsync() => Session.EndSessionAsync();
 }
