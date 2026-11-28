@@ -49,6 +49,11 @@
 
     private async Task SubmitAsync()
     {
+        if (_busy)
+        {
+            return;
+        }
+
         _busy = true;
         _error = null;
 
