@@ -25,6 +25,9 @@ internal sealed class WebSessionStore(TimeProvider time, IOptions<WebSessionOpti
     /// <summary>The sessions that have not ended (for the facts).</summary>
     public IReadOnlyList<WebSession> Live => [.. _sessions.Values];
 
+    /// <summary>How many pairs wait for their form post (for the facts).</summary>
+    public int Parked => _parked.Count;
+
     /// <summary>Parks a pair the API has just issued and returns the ticket that starts its session.</summary>
     public string Park(string accessToken, string refreshToken)
     {

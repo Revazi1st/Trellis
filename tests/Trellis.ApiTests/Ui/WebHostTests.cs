@@ -229,19 +229,28 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
     }
 
     /// <summary>
-    /// The one cookie a sign-in sets, as the browser receives it from <c>POST /session/start</c>: Secure on a
-    /// Production host whatever the request's scheme (a proxy that forwards no scheme costs nothing), and on a
-    /// Development host only over HTTPS, so that any browser keeps a session from a plain-HTTP development
-    /// host; HttpOnly, SameSite=Lax, on the path <c>/</c>, host-only and without a lifetime everywhere.
+    /// The one cookie a sign-in sets, as the browser receives it from <c>POST /session/start</c>: Secure outside
+    /// Development whatever the request's scheme (a Production host and a Staging one; a proxy that forwards no
+    /// scheme costs nothing), and on a Development host only over HTTPS, so that any browser keeps a session from
+    /// a plain-HTTP development host; HttpOnly, SameSite=Lax, on the path <c>/</c>, host-only and without a
+    /// lifetime everywhere.
     /// </summary>
     [Theory]
     [InlineData("Production", "http", true)]
     [InlineData("Production", "https", true)]
     [InlineData("Development", "http", false)]
     [InlineData("Development", "https", true)]
+    [InlineData("Staging", "http", true)]
     public async Task The_session_cookie_is_Secure_HttpOnly_SameSite_Lax_and_host_only(string environment, string scheme, bool secure)
     {
-        WebApplicationFactory<webhost::Program> fixture = environment == Environments.Production ? host : development;
+        // A third environment is the Production fixture booted in it: disposed with the class fixture.
+        WebApplicationFactory<webhost::Program> fixture = environment switch
+        {
+            "Production" => host,
+            "Development" => development,
+            _ => host.WithWebHostBuilder(builder => builder.UseEnvironment(environment)),
+        };
+        fixture.Services.GetRequiredService<IHostEnvironment>().EnvironmentName.ShouldBe(environment, "the row's host runs in the environment it names");
         using HttpClient browser = fixture.CreateClient(new() { BaseAddress = new Uri($"{scheme}://localhost"), AllowAutoRedirect = false, HandleCookies = true });
         string token = await WebSessionTests.AntiforgeryTokenAsync(browser);
         string ticket = fixture.Services.GetRequiredService<WebSessionStore>().Park("opaque-access-token", "refresh-1");
@@ -297,6 +306,14 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
         script.ShouldContain($"namedItem(\"{SessionEndpoints.TicketField}\")", Case.Sensitive, "the field the endpoint reads the ticket from (SessionEndpoints.TicketField)");
         script.ShouldContain($"namedItem(\"{SessionEndpoints.ReturnUrlField}\")", Case.Sensitive, "the field the endpoint reads the return address from (SessionEndpoints.ReturnUrlField)");
     }
+
+    /// <summary>
+    /// The minute sweep that ends the sessions that ran out and drops the pairs nobody came for runs in the host
+    /// as it ships (WebSessionTests' host removes it and sweeps by hand, against its manual clock).
+    /// </summary>
+    [Fact]
+    public void The_host_runs_the_minute_sweep()
+        => host.Services.GetServices<IHostedService>().OfType<SessionSweeper>().Count().ShouldBe(1, "the host registers the minute sweep once");
 
     /// <summary>
     /// Every page that gets a circuit carries the static form a sign-in ends in, outside the interactive root

@@ -92,8 +92,8 @@ public sealed partial class WebSessionTests
 
     /// <summary>
     /// Positive control for the endpoint check: a POST without the requirement and an endpoint that declares no
-    /// method (it accepts every one) are flagged; the requirement, a GET, the framework's hub under
-    /// <c>/_blazor</c> and an allowlisted probe pass.
+    /// method or an empty list (either accepts every one) are flagged; the requirement, a GET, the framework's
+    /// hub under <c>/_blazor</c> and an allowlisted probe pass.
     /// </summary>
     [Theory]
     [InlineData("/planted", "POST", false, true)]
@@ -101,13 +101,15 @@ public sealed partial class WebSessionTests
     [InlineData("/planted", "GET", false, false)]
     [InlineData("/_blazor/planted", "POST", false, false)]
     [InlineData("/planted", null, false, true)]
+    [InlineData("/planted", "", false, true)]
     [InlineData("/health", null, false, false)]
     public void The_endpoint_check_flags_a_post_without_the_requirement(string path, string? method, bool requiresToken, bool flagged)
     {
         List<object> metadata = [];
         if (method is not null)
         {
-            metadata.Add(new HttpMethodMetadata([method]));
+            string[] listed = method.Length == 0 ? [] : [method];
+            metadata.Add(new HttpMethodMetadata(listed));
         }
 
         if (requiresToken)
@@ -350,6 +352,12 @@ public sealed partial class WebSessionTests
         (await secondProvider.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated.ShouldBe(false);
         firstAnnounced.Count.ShouldBe(1, "the circuit that signed out announces its own change, once");
         host.AuthApi.Logouts.ShouldBe(["refresh-1"], Case.Sensitive, "the session's refresh token is revoked at the API, once");
+
+        // Before the page request below, which deletes the cookie from the browser.
+        using HttpResponseMessage stylesheet = await signedIn.Browser.GetAsync(new Uri("/_content/Trellis.UI.Common/app.css", UriKind.Relative), Ct);
+        stylesheet.StatusCode.ShouldBe(HttpStatusCode.OK);
+        SetCookiesFor(stylesheet, SessionCookieName).Count.ShouldBe(0,
+            "a static file asked for with the cookie of a session that is gone deletes nothing: a cache may keep the file");
 
         using HttpResponseMessage login = await signedIn.Browser.GetAsync(new Uri("/login", UriKind.Relative), Ct);
         login.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -724,6 +732,14 @@ public sealed partial class WebSessionTests
         string ticket = host.Sessions.Park(Valid(host), "refresh-3");
         host.Clock.Advance(TimeSpan.FromSeconds(61));
         host.Sessions.Start(ticket).ShouldBeNull("a ticket parked 61 seconds ago starts nothing");
+
+        // A ticket of its own: Start takes a ticket out before it checks its age, so the one above is gone already.
+        _ = host.Sessions.Park(Valid(host), "refresh-4");
+        host.Sessions.Sweep().ShouldBe(0);
+        host.Sessions.Parked.ShouldBe(1, "a sweep keeps a pair parked a moment ago");
+        host.Clock.Advance(TimeSpan.FromSeconds(61));
+        host.Sessions.Sweep().ShouldBe(0);
+        host.Sessions.Parked.ShouldBe(0, "a sweep drops the pair nobody came for within a minute");
     }
 
     // ---- a new session per sign-in ----
@@ -759,6 +775,38 @@ public sealed partial class WebSessionTests
 
         using SignedInBrowser other = await SignedInAsync(host, Valid(host), "refresh-3");
         (other.Session.Id != current.Id).ShouldBeTrue("two starts in two browsers have two ids");
+    }
+
+    [Fact]
+    public async Task Starting_a_session_while_the_held_one_rotates_revokes_the_rotated_token()
+    {
+        await using var host = new SessionWebHost();
+        using HttpClient browser = host.CreateBrowser();
+        string token = await AntiforgeryTokenAsync(browser);
+        using HttpResponseMessage first = await PostStartAsync(browser, token, host.Sessions.Park(Expired(host), "refresh-1"), returnUrl: null);
+        first.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
+        WebSession held = host.Sessions.Live.ShouldHaveSingleItem();
+        string rotated = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
+        Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
+        await using AsyncServiceScope circuit = CircuitOf(host, held);
+        Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
+        await Within(hold.Arrived);
+
+        // A second sign-in in the same browser while the held session's refresh is at the API. The refresh is
+        // released only once the new session has started (event 1401), so the replace has to wait at the held
+        // session's lock to revoke the token the rotation stores.
+        Task started = host.Events.Next(1401);
+        Task<HttpResponseMessage> second = PostStartAsync(browser, token, host.Sessions.Park(Valid(host), "refresh-3"), returnUrl: null);
+        await Within(started);
+        hold.Release();
+        using HttpResponseMessage answered = await Within(second);
+        _ = await Within(rotation); // what the rotation hands out is not this fact's subject
+
+        answered.StatusCode.ShouldBe(HttpStatusCode.SeeOther);
+        host.AuthApi.Logouts.ShouldBe(["refresh-2"], Case.Sensitive,
+            "the replaced session's current token is revoked, the one its rotation stored: revoking the consumed one would leave the rotated one live");
+        held.Tokens.ShouldBeNull("the replaced session is over");
+        host.Sessions.Live.Count.ShouldBe(1, "the new session is the only one");
     }
 
     // ---- the options ----
@@ -815,8 +863,9 @@ public sealed partial class WebSessionTests
     [InlineData("of a session started on another instance that shares the key ring")]
     public async Task A_cookie_the_host_cannot_read_is_left_alone_and_one_that_names_no_session_is_deleted(string cookie)
     {
-        await using var host = new SessionWebHost();
-        await using var otherInstance = new SessionWebHost();
+        var sharedRing = new EphemeralDataProtectionProvider();
+        await using var host = new SessionWebHost { KeyRing = sharedRing };
+        await using var otherInstance = new SessionWebHost { KeyRing = sharedRing };
         string value = cookie switch
         {
             "garbage" => "garbage",
@@ -928,13 +977,15 @@ public sealed partial class WebSessionTests
     internal static string? LocationOf(HttpResponseMessage response)
         => response.Headers.NonValidated.TryGetValues("Location", out HeaderStringValues values) ? values.ToString() : null;
 
+    // An empty method list is every method to routing, as no metadata is.
     private static bool ChangesState(RouteEndpoint endpoint)
-        => endpoint.Metadata.GetMetadata<IHttpMethodMetadata>() is not { } methods || methods.HttpMethods.Any(static method => !SafeMethods.Contains(method));
+        => endpoint.Metadata.GetMetadata<IHttpMethodMetadata>() is not { HttpMethods.Count: > 0 } methods
+           || methods.HttpMethods.Any(static method => !SafeMethods.Contains(method));
 
     /// <summary>
-    /// Every endpoint that has no method metadata (it accepts every method) or lists a method that may change
-    /// state, carries no antiforgery requirement, is not the framework's hub under <c>/_blazor</c> and has no
-    /// allowlist row: as "METHODS route".
+    /// Every endpoint that has no method metadata or an empty list (it accepts every method) or lists a method
+    /// that may change state, carries no antiforgery requirement, is not the framework's hub under
+    /// <c>/_blazor</c> and has no allowlist row: as "METHODS route", every method written <c>*</c>.
     /// </summary>
     private static IEnumerable<string> EndpointsWithoutTheRequirement(IEnumerable<RouteEndpoint> endpoints)
         => endpoints
@@ -942,7 +993,10 @@ public sealed partial class WebSessionTests
             .Where(static endpoint => endpoint.Metadata.GetMetadata<IAntiforgeryMetadata>() is not { RequiresValidation: true })
             .Where(static endpoint => endpoint.RoutePattern.RawText?.StartsWith("/_blazor", StringComparison.Ordinal) != true)
             .Where(static endpoint => !AntiforgeryAllowlist.ContainsKey(endpoint.RoutePattern.RawText ?? string.Empty))
-            .Select(static endpoint => $"{string.Join(',', endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["*"])} {endpoint.RoutePattern.RawText}");
+            .Select(static endpoint => $"{MethodsOf(endpoint)} {endpoint.RoutePattern.RawText}");
+
+    private static string MethodsOf(RouteEndpoint endpoint)
+        => endpoint.Metadata.GetMetadata<IHttpMethodMetadata>() is { HttpMethods.Count: > 0 } methods ? string.Join(',', methods.HttpMethods) : "*";
 
     private static IEnumerable<string> StaleAllowlistRows(List<RouteEndpoint> endpoints)
         => AntiforgeryAllowlist.Keys.Where(route => !endpoints.Exists(endpoint =>
@@ -1117,6 +1171,17 @@ internal sealed class SessionWebHost(params (string Key, string Value)[] setting
 
     public RecordingAuthApi AuthApi { get; } = new();
 
+    /// <summary>Tells a fact when the host logs an event (a session started, say), to order a race without a clock.</summary>
+    public SessionEvents Events { get; } = new();
+
+    /// <summary>
+    /// The host's Data Protection key ring, a fresh one unless a fact hands two hosts the same (two instances
+    /// that share a ring). The facts' cookies then never rest on the machine's profile directory; the hosts
+    /// still open the ring there at start, as every host the suite boots does, so this frees the facts from
+    /// that directory, not the run.
+    /// </summary>
+    public IDataProtectionProvider KeyRing { get; init; } = new EphemeralDataProtectionProvider();
+
     public WebSessionStore Sessions => Services.GetRequiredService<WebSessionStore>();
 
     /// <summary>A browser: it keeps cookies and follows no redirect, so a fact reads each answer.</summary>
@@ -1136,6 +1201,8 @@ internal sealed class SessionWebHost(params (string Key, string Value)[] setting
         {
             services.AddSingleton<TimeProvider>(Clock);
             services.AddScoped<IAuthApiClient>(_ => AuthApi);
+            services.AddSingleton<ILoggerProvider>(Events);
+            services.AddSingleton(KeyRing);
             // The facts call Sweep() themselves: the minute sweep would run on the machine's timer, between a
             // fact's clock move and its own sweep.
             foreach (ServiceDescriptor sweeper in services.Where(static descriptor => descriptor.ImplementationType == typeof(SessionSweeper)).ToList())
@@ -1143,6 +1210,38 @@ internal sealed class SessionWebHost(params (string Key, string Value)[] setting
                 services.Remove(sweeper);
             }
         });
+    }
+}
+
+/// <summary>Completes a task the next time the host logs an event with a given id; reads nothing else of the line.</summary>
+internal sealed class SessionEvents : ILoggerProvider
+{
+    private readonly ConcurrentDictionary<int, TaskCompletionSource> _waiting = new();
+
+    /// <summary>A task that completes when the event is logged next.</summary>
+    public Task Next(int eventId)
+        => _waiting.GetOrAdd(eventId, static _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+
+    public ILogger CreateLogger(string categoryName) => new Listener(this);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Listener(SessionEvents owner) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (owner._waiting.TryRemove(eventId.Id, out TaskCompletionSource? waiting))
+            {
+                waiting.TrySetResult();
+            }
+        }
     }
 }
 
