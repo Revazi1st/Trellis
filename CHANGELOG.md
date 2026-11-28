@@ -176,6 +176,8 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   with a script beside it; its rules are in `app.css` (*Reconnect dialog* in `docs/design-system.md`).
   Two targets grew to the 24 px WCAG 2.2 asks for: a notification's dismiss button and a table row's
   link.
+- **An invoice without lines says so** (with the UI). The invoice page reads "No lines yet." where it
+  showed a table with headers and no rows (`Pages/InvoiceDetail.razor`).
 
 ### Fixed
 
