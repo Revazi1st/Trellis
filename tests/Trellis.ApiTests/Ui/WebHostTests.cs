@@ -308,11 +308,11 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
     }
 
     /// <summary>
-    /// The minute sweep that ends the sessions that ran out and drops the pairs nobody came for runs in the host
-    /// as it ships (WebSessionTests' host removes it and sweeps by hand, against its manual clock).
+    /// The minute sweep that ends the sessions that ran out and drops the pairs nobody came for is registered in
+    /// the host as it ships (WebSessionTests' host removes it and sweeps by hand, against its manual clock).
     /// </summary>
     [Fact]
-    public void The_host_runs_the_minute_sweep()
+    public void The_host_registers_the_minute_sweep_once()
         => host.Services.GetServices<IHostedService>().OfType<SessionSweeper>().Count().ShouldBe(1, "the host registers the minute sweep once");
 
     /// <summary>

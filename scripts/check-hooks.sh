@@ -558,23 +558,37 @@ JSON
     fail "docs-drift.sh: the UI's session code changed with both docs still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
   fi
   # The UI's lock and its seams sit in UI.Common's Services/ (TokenGate, ITokenStore, ISessionHost): the threat
-  # model's rows rest on them as on Auth/, and no feature's doc owns that folder.
-  repo="$work/drift-ui-lock"
-  mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Common/Services" "$repo/docs"
-  git init -q --template= "$repo"
-  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
-  printf 'namespace Acme;\n' > "$repo/src/Presentation/UI/Acme.UI.Common/Services/TokenGate.cs"
-  project="$repo"
-  payload <<JSON
-{"session_id":"session-ui-lock","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Common/Services/TokenGate.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_ui_lock"}
+  # model's rows rest on them as on Auth/, and no feature's doc owns that folder. Each of the three names asks
+  # for the threat model (a misspelt name in the pattern fails its case), and another file of the folder does
+  # not (a pattern widened to the whole folder fails that case).
+  for seam in TokenGate ITokenStore ISessionHost; do
+    repo="$work/drift-ui-lock-$seam"
+    mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Common/Services" "$repo/docs"
+    git init -q --template= "$repo"
+    cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+    printf 'namespace Acme;\n' > "$repo/src/Presentation/UI/Acme.UI.Common/Services/$seam.cs"
+    project="$repo"
+    payload <<JSON
+{"session_id":"session-ui-lock-$seam","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Common/Services/$seam.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_ui_lock_$seam"}
 JSON
-  expect "the UI's session lock changed without the threat model" docs-drift.sh remind "docs/threat-model.md"
+    expect "the UI's session lock changed without the threat model ($seam.cs)" docs-drift.sh remind "docs/threat-model.md"
+  done
   printf '# Threat model\n' > "$repo/docs/threat-model.md"
   expect "the UI's session lock changed with the threat model" docs-drift.sh silent
   cases=$((cases + 1))
   if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
     fail "docs-drift.sh: the UI's session lock changed with the threat model still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
   fi
+  repo="$work/drift-ui-services"
+  mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Common/Services" "$repo/docs"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf 'namespace Acme;\n' > "$repo/src/Presentation/UI/Acme.UI.Common/Services/ApiCall.cs"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-ui-services","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Common/Services/ApiCall.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_ui_services"}
+JSON
+  expect "another file of the UI's Services/ changed without the threat model" docs-drift.sh silent
   repo="$work/drift-web-session"
   mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Web/Authentication" "$repo/docs/features"
   git init -q --template= "$repo"
