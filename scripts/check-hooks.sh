@@ -538,6 +538,42 @@ JSON
   if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
     fail "docs-drift.sh: the web host's layout changed with the design system still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
   fi
+  # The UI's session code: UI.Common's Auth/ answers to docs/threat-model.md (UI.Web's Authentication/
+  # already did, by its name), and both folders are the Auth feature's, whose doc says where the session lives.
+  repo="$work/drift-ui-session"
+  mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Common/Auth" "$repo/docs/features"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf 'namespace Acme;\n' > "$repo/src/Presentation/UI/Acme.UI.Common/Auth/SessionHost.cs"
+  printf '# Auth\n' > "$repo/docs/features/auth.md"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-ui-session","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Common/Auth/SessionHost.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_ui_session"}
+JSON
+  expect "the UI's session code changed without the threat model" docs-drift.sh remind "docs/threat-model.md"
+  printf '# Threat model\n' > "$repo/docs/threat-model.md"
+  expect "the UI's session code changed with the threat model and the Auth feature's doc" docs-drift.sh silent
+  cases=$((cases + 1))
+  if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
+    fail "docs-drift.sh: the UI's session code changed with both docs still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
+  fi
+  repo="$work/drift-web-session"
+  mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Web/Authentication" "$repo/docs/features"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf 'namespace Acme;\n' > "$repo/src/Presentation/UI/Acme.UI.Web/Authentication/SessionCookie.cs"
+  printf '# Threat model\n' > "$repo/docs/threat-model.md"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-web-session","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/UI/Acme.UI.Web/Authentication/SessionCookie.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_web_session"}
+JSON
+  expect "the web host's session code changed without the Auth feature's doc" docs-drift.sh remind "docs/features/auth.md"
+  printf '# Auth\n' > "$repo/docs/features/auth.md"
+  expect "the web host's session code changed with the Auth feature's doc" docs-drift.sh silent
+  cases=$((cases + 1))
+  if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
+    fail "docs-drift.sh: the web host's session code changed with the Auth feature's doc still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
+  fi
   # A feature with an aggregate (a Domain/<Feature>/ folder) keeps the headings the add-feature skill
   # names: a copy of invoices.md without its closing table's heading is reported, naming it. A project
   # that removed the reference slice has no invoices.md, and the headings alone stand in for it.
