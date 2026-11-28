@@ -386,7 +386,7 @@ public sealed partial class WebSessionTests
             await circuit.DisposeAsync();
 
             host.Sessions.Live.ShouldBe([session], "a closing circuit ends nothing: the tab may have been reloaded");
-            session.Tokens?.RefreshToken.ShouldBe("refresh-1");
+            session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-1");
             host.AuthApi.Refreshes.ShouldBeEmpty();
             host.AuthApi.Logouts.ShouldBeEmpty("a closing circuit revokes nothing");
             host.Sessions.End(session, SessionEndReason.Closed).ShouldBeTrue();
@@ -411,7 +411,7 @@ public sealed partial class WebSessionTests
             hold.Release();
             await Within(rotation);
 
-            session.Tokens?.RefreshToken.ShouldBe("refresh-2", "a rotation that outlives its circuit still stores the pair it was issued");
+            session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-2", "a rotation that outlives its circuit still stores the pair it was issued");
             host.Clock.Advance(TimeSpan.FromMinutes(16));
             await using AsyncServiceScope next = CircuitOf(host, session);
             await next.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct);
@@ -439,8 +439,8 @@ public sealed partial class WebSessionTests
         string?[] tokens = await Within(Task.WhenAll(held, asking));
         tokens.All(token => token == rotated).ShouldBeTrue("both circuits hand out the rotated access token");
         host.AuthApi.Refreshes.ShouldBe(["refresh-1"], Case.Sensitive, "the session's refresh token is presented once: twice is a replay, and the API revokes every token of the user");
-        session.Tokens?.RefreshToken.ShouldBe("refresh-2");
-        (session.Tokens?.AccessToken == rotated).ShouldBeTrue("the session holds the rotated pair");
+        session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-2");
+        (session.Tokens.ShouldNotBeNull().AccessToken == rotated).ShouldBeTrue("the session holds the rotated pair");
     }
 
     [Fact]
@@ -459,7 +459,7 @@ public sealed partial class WebSessionTests
         hold.Release();
         await Within(rotation);
 
-        session.Tokens?.RefreshToken.ShouldBe("refresh-2", "the rotated pair is stored, though its scope has gone");
+        session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-2", "the rotated pair is stored, though its scope has gone");
         await using AsyncServiceScope next = CircuitOf(host, session);
         string? token = await next.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct);
         (token == rotated).ShouldBeTrue("the next circuit finds the rotated access token");
@@ -483,7 +483,7 @@ public sealed partial class WebSessionTests
         await Within(rotation);
 
         host.Sessions.Live.ShouldContain(session, "nothing ended the session");
-        session.Tokens?.RefreshToken.ShouldBe("refresh-2",
+        session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-2",
             "the session whose lock the rotation took stores the pair the API issued: kept, the consumed token would be presented again, and the API revokes every token of the user");
     }
 
@@ -504,8 +504,8 @@ public sealed partial class WebSessionTests
         hold.Release();
         await Within(rotation);
 
-        other.Tokens?.RefreshToken.ShouldBe("other-refresh", "a rotation of one session never writes into another");
-        session.Tokens?.RefreshToken.ShouldBe("refresh-2", "it stores into the session whose lock it took");
+        other.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("other-refresh", "a rotation of one session never writes into another");
+        session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-2", "it stores into the session whose lock it took");
     }
 
     [Fact]
@@ -551,7 +551,7 @@ public sealed partial class WebSessionTests
         hold.Release();
 
         (await Within(rotation) is null).ShouldBeTrue("a rotation that finishes after its session ended hands out nothing, the other session's token included");
-        other.Tokens?.RefreshToken.ShouldBe("other-refresh", "the pair of a session that ran out is never written into another");
+        other.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("other-refresh", "the pair of a session that ran out is never written into another");
         session.Tokens.ShouldBeNull();
     }
 
@@ -603,7 +603,7 @@ public sealed partial class WebSessionTests
 
         host.Sessions.Live.ShouldBe([other], $"{meanwhile}: the sign-out ends the session it was asked about, and only that one");
         session.Tokens.ShouldBeNull($"{meanwhile}: the session signed out of is over");
-        other.Tokens?.RefreshToken.ShouldBe("other-refresh", $"{meanwhile}: the other session keeps its pair");
+        other.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("other-refresh", $"{meanwhile}: the other session keeps its pair");
         host.AuthApi.Logouts.ShouldBe(["refresh-2"], Case.Sensitive,
             $"{meanwhile}: the token revoked is that session's current one, which the rotation stored while the sign-out waited");
     }
