@@ -116,9 +116,10 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
 - **Web sessions live in the web host's memory, on one instance** — *open*. A restart or a redeploy of
   the web host signs everybody out, and a second instance does not know the first one's sessions. A
   shared store takes more than a cache: two instances must not rotate one refresh token at the same
-  moment, or the API revokes every token of the user (ADR-0007's amendment on the web session). The Data
-  Protection key ring is left at the framework's default for the same reason: in a container it goes
-  with the container, and so do the sessions it would protect (`docs/deployment.md`, *The web session*).
+  moment, or the API revokes every token of the user (with the UI: ADR-0007's amendment on the web
+  session). The Data Protection key ring is left at the framework's default for the same reason: in a
+  container it goes with the container, and so do the sessions it would protect (with the UI:
+  `docs/deployment.md`, *The web session*).
   Nothing caps how many sessions one account starts: at the API's ceiling of ten sign-ins a minute a
   web host can be made to hold up to 10 × 60 × `Session:IdleTimeoutHours` sessions nobody uses
   (100,800 at the defaults, a few kilobytes each) before the idle limit clears them. Size the container

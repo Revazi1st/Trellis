@@ -2,7 +2,9 @@
 
 - **Status**: accepted
 - **Date**: 2026-07-15
+<!--#if (IncludeUI) -->
 - **Amended**: 2026-11-29 — two seams (`ITokenStore` with a lock, `ISessionHost`); the component-level guard's reason; "demo-grade" superseded (see *Amendment (2026-11-29)* below)
+<!--#endif -->
 
 ## Context
 
@@ -25,6 +27,8 @@ A MAUI mobile head is **not** part of the template (it needs the `maui` workload
 - Screens are written once in a reusable library; the web host is thin.
 - The render-mode-agnostic constraint is a real discipline (a candidate arch/analyzer check for host-only namespaces in `UI.Common`).
 - Blazor Server auth here is demo-grade (per-circuit token); production guidance is BFF/cookies (ADR-0007).
+
+<!--#if (IncludeUI) -->
 
 ## Amendment (2026-11-29): two seams, and why the guard stays in the component
 
@@ -56,3 +60,5 @@ itself instead of going through `ISessionHost`.
 
 **The last consequence** ("demo-grade (per-circuit token)") no longer describes UI.Web: ADR-0007's
 amendment on the web session says what the session is and what it still does not do.
+
+<!--#endif -->
