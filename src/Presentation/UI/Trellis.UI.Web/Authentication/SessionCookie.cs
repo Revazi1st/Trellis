@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 namespace Trellis.UI.Web.Authentication;
 
 /// <summary>
-/// The one cookie the web host gives a browser: a session id, protected, and nothing else. Secure
+/// The session cookie: a session id, protected, and nothing else. Secure
 /// everywhere but on a Development host reached over plain HTTP, so that any browser keeps a session
 /// during local work (<c>WebHostTests</c> holds the flag on a Production host, whatever the request's
 /// scheme); never readable by script; sent on same-site requests and on a top-level navigation from
