@@ -56,8 +56,8 @@ public sealed class DataRetentionJanitorTests(DatabaseFixture database) : Integr
         RefreshToken revokedExpired = Token(userId, expiresAt: now + TimeSpan.FromDays(1), revokedAt: tokenCutoff - OneSecond);
         RefreshToken revokedKept = Token(userId, expiresAt: tokenCutoff + TimeSpan.FromDays(1), revokedAt: tokenCutoff + OneSecond);
 
-        // A sign-out everywhere also stamps a token that was rotated or had run out: the earlier instant decides.
-        RefreshToken consumedThenRevoked = Token(userId, expiresAt: now + TimeSpan.FromDays(1), consumedAt: tokenCutoff - OneSecond, revokedAt: tokenCutoff + OneSecond);
+        // A logout or a sign-out everywhere also revokes a token that had run out unused: the earlier instant decides.
+        // (Nothing revokes a rotated token, so no row carries both a consumed and a revoked instant.)
         RefreshToken expiredThenRevoked = Token(userId, expiresAt: tokenCutoff - OneSecond, revokedAt: tokenCutoff + OneSecond);
 
         using (IServiceScope scope = CreateScope())
@@ -65,7 +65,7 @@ public sealed class DataRetentionJanitorTests(DatabaseFixture database) : Integr
             AppDbContext context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             context.Set<OutboxMessage>().AddRange(processedExpired, processedKept, deadLetteredExpired, deadLetteredKept, pendingAncient, pendingWithStaleProcessedAt);
             context.Set<IdempotencyKey>().AddRange(keyExpired, keyKept);
-            context.Set<RefreshToken>().AddRange(consumedExpired, consumedKept, unconsumedExpired, unconsumedKept, live, revokedExpired, revokedKept, consumedThenRevoked, expiredThenRevoked);
+            context.Set<RefreshToken>().AddRange(consumedExpired, consumedKept, unconsumedExpired, unconsumedKept, live, revokedExpired, revokedKept, expiredThenRevoked);
             await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 

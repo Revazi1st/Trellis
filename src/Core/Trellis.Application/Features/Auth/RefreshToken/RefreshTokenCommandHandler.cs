@@ -17,9 +17,9 @@ internal sealed class RefreshTokenCommandHandler(
         string tokenHash = tokenProvider.HashRefreshToken(command.RefreshToken);
 
         // Single-use rotation: consuming invalidates the presented token before a new pair is minted.
-        // Every failure before minting (an unknown, expired or consumed token, a user deleted since) is
-        // the same opaque Auth.InvalidRefreshToken; MapOnFailure sits before the issuing step so a
-        // failure while minting keeps its own error.
+        // Every failure before minting (an unknown, expired, consumed or revoked token, a user deleted
+        // since) is the same opaque Auth.InvalidRefreshToken; MapOnFailure sits before the issuing step
+        // so a failure while minting keeps its own error.
         return await refreshTokenStore.ConsumeAsync(tokenHash, cancellationToken)
             .Bind(userId => identityService.GetUserAsync(userId, cancellationToken))
             .MapOnFailure(static _ => AuthErrors.InvalidRefreshToken)

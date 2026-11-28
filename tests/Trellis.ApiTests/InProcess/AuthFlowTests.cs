@@ -219,8 +219,12 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         (await RefreshAsync(laptop, fresh.RefreshToken, ct)).RefreshToken.ShouldNotBe(fresh.RefreshToken, StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// Pins the gap <c>docs/threat-model.md</c> names (<i>A rotated token stays a replay trigger after a sign-out
+    /// everywhere</i>) over HTTP: whoever closes it changes this fact and that bullet together.
+    /// </summary>
     [Fact]
-    public async Task RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsNoReplayAndTheNewSessionSurvives()
+    public async Task RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewSession()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         HttpClient laptop = factory.CreateClient();
@@ -238,11 +242,18 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         old.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         (await ProblemCodeAsync(old, ct)).ShouldBe("Auth.InvalidRefreshToken");
 
-        // The sign-out everywhere retired the rotated token too: it is noted as revoked, not taken for a replay.
-        (await RefreshAsync(laptop, fresh.RefreshToken, ct)).RefreshToken.ShouldNotBe(fresh.RefreshToken, StringComparer.Ordinal);
+        // The sign-out everywhere left the rotated token a replay: it revoked the pair the laptop signed in with since.
+        HttpResponseMessage laptopRefresh = await laptop.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(fresh.RefreshToken), ct);
+        laptopRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(laptopRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        // One replay (the phone's old copy), then the laptop's token, which the replay revoked.
         IReadOnlyList<CapturedLog> events = factory.Logs.ForUser(userId);
-        events.Count(static e => e.EventName == "RevokedRefreshTokenPresented" && e.Level == LogLevel.Information).ShouldBe(1);
-        events.Count(static e => e.EventName == "RefreshTokenReplayDetected").ShouldBe(0);
+        CapturedLog replay = events.Where(static e => e.EventName == "RefreshTokenReplayDetected").ShouldHaveSingleItem();
+        replay.Level.ShouldBe(LogLevel.Warning);
+        replay.Message.ShouldContain("revoked 1 outstanding", Case.Sensitive);
+        events.Where(static e => e.EventName == "RevokedRefreshTokenPresented").ShouldHaveSingleItem()
+            .Level.ShouldBe(LogLevel.Information);
     }
 
     [Fact]
