@@ -49,8 +49,8 @@ button:disabled { opacity: .6; cursor: default; }
 .grid { width: 100%; border-collapse: collapse; margin: var(--space-4) 0; }
 .grid th, .grid td { text-align: left; padding: var(--space-2); border-bottom: var(--hairline); }
 .grid .num, td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-/* A link alone in a cell is a target of its own: an inline block at least 24 px high. */
-.grid td a { display: inline-block; min-height: var(--space-6); }
+/* A link alone in a cell is a target of its own: an inline block at least 24 px in both directions. */
+.grid td a { display: inline-block; min-width: var(--space-6); min-height: var(--space-6); }
 
 /* Below the breakpoint each row reads as a block: the header row stays for screen readers only, and each
    cell is a line led by its header's label (data-th), the value at the end. The label keeps its width and

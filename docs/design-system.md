@@ -231,7 +231,7 @@ readers only: `.visually-hidden`. Every other cell carries `data-th` with its he
 
 A repeated link names its target in an `aria-label`; like every link without a class of its own, it is
 accent text by the stylesheet's base `a` rule. Alone in its cell it is an inline block at least 24 px
-high (`.grid td a`). Below the breakpoint the rows read as blocks: the
+in both directions (`.grid td a`). Below the breakpoint the rows read as blocks: the
 header row is left to screen readers, each row sits under a hairline, and each cell is a line led by
 its `data-th` in the label strip with its value at the end; the label keeps its width and a long value
 wraps beside it, so a phone never scrolls sideways and no label breaks. A cell under a
