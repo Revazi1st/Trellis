@@ -221,7 +221,9 @@ Keycloak, Auth0) in front of it, beside the local sign-in or instead of it, is n
 - **UI.Web needs a sign-in of its own.** The Blazor pages post a password to `/auth/login`; an external
   user signs in through an OpenID Connect authorization-code flow, whose handler is a new package: ask
   first. The web host already keeps a session for the browser (*UI*, below), which is where such a flow
-  hands over what it obtained (`ISessionHost.StartSessionAsync`).
+  hands over what it obtained: its callback is an HTTP request, so it starts the session the way
+  `POST /session/start` does (`Authentication/SessionEndpoints.cs`), not through
+  `ISessionHost.StartSessionAsync`, which needs a circuit.
 <!--#endif -->
 - **Test the scheme without the provider**: sign an RS256 token with a key the test generates, point the
   external scheme's issuer and signing key at it, and assert a permission policy's 200 and 403 and the
