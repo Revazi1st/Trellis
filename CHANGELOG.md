@@ -185,14 +185,18 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   schema change of yours (the same step). ADR-0019, ADR-0022 and ADR-0033 carry dated amendments.
 - **A lost connection shows the application's own dialog** (with the UI). When a page's connection to
   the server drops, the web host now shows a dialog of the design system instead of Blazor's built-in
-  overlay: "Reconnecting…", a countdown between attempts, and after the last attempt a sentence with a
-  Retry button; when the server no longer has the session's circuit the page reloads, and it starts
-  signed out, as a reload always did. The dialog is `Components/Layout/ReconnectModal.razor` in UI.Web
-  with a script beside it; its rules are in `app.css` (*Reconnect dialog* in `docs/design-system.md`).
-  Two targets grew to the 24 px WCAG 2.2 asks for: a notification's dismiss button and a table row's
-  link.
-- **An invoice without lines says so** (with the UI). The invoice page reads "No lines yet." where it
-  showed a table with headers and no rows (`Pages/InvoiceDetail.razor`).
+  overlay: "Reconnecting…", "Seconds to the next attempt: N." between attempts, and after the last
+  attempt a sentence with a Retry button, which reads "Retrying…" while its attempt runs; when the
+  server no longer has the session's circuit the page reloads, and it starts signed out, as a reload
+  always did. The dialog is `Components/Layout/ReconnectModal.razor` in UI.Web with a script beside it;
+  its rules are in `app.css` (*Reconnect dialog* in `docs/design-system.md`).
+  `scripts/check-docs-drift.sh` now also asks for `docs/design-system.md` when a file under UI.Web's
+  `Components/Layout/` changes (the reconnect dialog and `ErrorLayout.razor`), in CI's Docs drift job
+  and in the edit hook's reminder. Two targets grew to the 24 px WCAG 2.2 asks for: a notification's
+  dismiss button and a table row's link.
+- **An invoice without lines says so** (with the UI). The invoice page reads "No lines yet." on a
+  draft and "No lines." otherwise, where it showed a table with headers and no rows
+  (`Pages/InvoiceDetail.razor`).
 
 ### Fixed
 
