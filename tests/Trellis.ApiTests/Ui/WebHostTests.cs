@@ -58,6 +58,16 @@ public sealed class WebHostTests(WebHostTests.ProductionWebHost host, WebHostTes
         string policy = response.Headers.GetValues("Content-Security-Policy").ShouldHaveSingleItem();
         StyleProblemsIn(policy).ShouldBeEmpty($"the Content-Security-Policy on {path}: {policy}");
         policy.ShouldBe(Policy, StringComparer.Ordinal, $"the Content-Security-Policy on {path} (UI.Web Program.cs; ADR-0021's amendment)");
+        foreach (string admitted in StyleSourcesBeyondSelf.Keys)
+        {
+            string[] directiveAndSource = admitted.Split(' ', 2);
+            policy.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(static directive => directive.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .Any(directive => string.Equals(directive[0], directiveAndSource[0], StringComparison.OrdinalIgnoreCase)
+                    && directive.Skip(1).Contains(directiveAndSource[1], StringComparer.Ordinal))
+                .ShouldBeTrue($"StyleSourcesBeyondSelf admits '{admitted}', which the policy no longer names: remove the row");
+        }
+
         response.Headers.GetValues("X-Frame-Options").ShouldHaveSingleItem().ShouldBe("DENY");
         response.Headers.GetValues("X-Content-Type-Options").ShouldHaveSingleItem().ShouldBe("nosniff");
         response.Headers.GetValues("Referrer-Policy").ShouldHaveSingleItem().ShouldBe("same-origin");
