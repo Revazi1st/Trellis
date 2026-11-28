@@ -424,6 +424,127 @@ public sealed partial class WebSessionTests
         host.AuthApi.Refreshes.ShouldBe(["refresh-1"], Case.Sensitive, "and calls nothing: the consumed token is never presented again");
     }
 
+    [Fact]
+    public async Task A_reconnect_without_the_session_cookie_during_a_rotation_keeps_the_rotated_pair_in_the_session()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Expired(host), "refresh-1");
+        string rotated = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
+        Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
+        await Within(hold.Arrived);
+
+        // A reconnect whose handshake carried no session cookie (cleared in the browser) while the refresh is at the API.
+        Reconnect(circuit, new ClaimsPrincipal(new ClaimsIdentity()));
+        hold.Release();
+        await Within(rotation);
+
+        host.Sessions.Live.ShouldContain(session, "nothing ended the session");
+        session.Tokens?.RefreshToken.ShouldBe("refresh-2",
+            "the session whose lock the rotation took stores the pair the API issued: kept, the consumed token would be presented again, and the API revokes every token of the user");
+    }
+
+    [Fact]
+    public async Task A_reconnect_under_another_session_during_a_rotation_writes_nothing_into_that_session()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Expired(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        string rotated = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
+        Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
+        await Within(hold.Arrived);
+
+        // A reconnect whose handshake carried the cookie of another live session.
+        Reconnect(circuit, UserOf(other));
+        hold.Release();
+        await Within(rotation);
+
+        other.Tokens?.RefreshToken.ShouldBe("other-refresh", "a rotation of one session never writes into another");
+        session.Tokens?.RefreshToken.ShouldBe("refresh-2", "it stores into the session whose lock it took");
+    }
+
+    [Fact]
+    public async Task A_refused_refresh_after_a_reconnect_under_another_session_ends_the_session_it_was_presented_for()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Expired(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        var hold = new Hold();
+        host.AuthApi.OnRefresh = async (_, cancellationToken) =>
+        {
+            await hold.WaitAsync(cancellationToken);
+            return ApiResult.Failure<TokenResponse>("rejected", StatusCodes.Status401Unauthorized);
+        };
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
+        await Within(hold.Arrived);
+
+        Reconnect(circuit, UserOf(other));
+        hold.Release();
+        await Within(rotation);
+
+        other.Tokens.ShouldNotBeNull("a refusal of one session's refresh token never ends another session");
+        session.Tokens.ShouldBeNull("the session whose refresh token the API refused is over");
+        host.Sessions.Live.ShouldBe([other]);
+    }
+
+    [Fact]
+    public async Task A_rotation_whose_session_ran_out_while_its_scope_moved_to_another_session_stores_nothing()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Expired(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        string rotated = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
+        Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
+        await Within(hold.Arrived);
+
+        // The session runs out without its lock (as the sweep ends one), then a reconnect hands the circuit the other session.
+        host.Sessions.End(session, SessionEndReason.Expired).ShouldBeTrue();
+        Reconnect(circuit, UserOf(other));
+        hold.Release();
+
+        (await Within(rotation) is null).ShouldBeTrue("a rotation that finishes after its session ended hands out nothing, the other session's token included");
+        other.Tokens?.RefreshToken.ShouldBe("other-refresh", "the pair of a session that ran out is never written into another");
+        session.Tokens.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("on the same connection")]
+    [InlineData("after a reconnect under another session")]
+    public async Task A_sign_out_queued_behind_a_rotation_ends_and_revokes_the_session_it_was_asked_about(string meanwhile)
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Expired(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        string rotated = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
+        Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        TokenAuthenticationStateProvider provider = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>();
+        Task<string?> rotation = provider.GetValidAccessTokenAsync(Ct).AsTask();
+        await Within(hold.Arrived);
+
+        // Signed out while the refresh is at the API: the sign-out waits at the session's lock.
+        Task signOut = provider.SignOutAsync(Ct);
+        if (meanwhile == "after a reconnect under another session")
+        {
+            Reconnect(circuit, UserOf(other));
+        }
+
+        hold.Release();
+        await Within(Task.WhenAll(rotation, signOut));
+
+        host.Sessions.Live.ShouldBe([other], $"{meanwhile}: the sign-out ends the session it was asked about, and only that one");
+        session.Tokens.ShouldBeNull($"{meanwhile}: the session signed out of is over");
+        other.Tokens?.RefreshToken.ShouldBe("other-refresh", $"{meanwhile}: the other session keeps its pair");
+        host.AuthApi.Logouts.ShouldBe(["refresh-2"], Case.Sensitive,
+            $"{meanwhile}: the token revoked is that session's current one, which the rotation stored while the sign-out waited");
+    }
+
     // ---- the same-origin rule ----
 
     [Theory]
@@ -808,6 +929,11 @@ public sealed partial class WebSessionTests
             .SetAuthenticationState(StateOf(UserOf(session)));
         return scope;
     }
+
+    /// <summary>A reconnect of a circuit: the framework hands its scope the user of the new connection (<c>ComponentHub.ConnectCircuit</c>).</summary>
+    private static void Reconnect(AsyncServiceScope circuit, ClaimsPrincipal user)
+        => ((IHostEnvironmentAuthenticationStateProvider)circuit.ServiceProvider.GetRequiredService<AuthenticationStateProvider>())
+            .SetAuthenticationState(StateOf(user));
 
     private static async Task<HttpResponseMessage> SendAsync(
         HttpClient browser, HttpMethod method, string path, string? origin, Action<HttpRequestMessage>? shape = null)

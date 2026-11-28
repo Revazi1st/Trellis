@@ -21,7 +21,10 @@ public interface ITokenStore
     /// it (dispose it). One holder at a time among everything that shares the pair: a refresh token is
     /// single-use, and the API answers a second presentation by revoking every token of the user, so two
     /// holders of one pair must never present it at the same moment. A store whose pair is shared returns
-    /// the shared gate (<see cref="TokenGate"/>); a store with nothing to guard returns at once.
+    /// the shared gate (<see cref="TokenGate"/>); a store with nothing to guard returns at once. A store may
+    /// bind what the caller does under the lock to the flow that entered it (UI.Web binds it to the session
+    /// whose gate it entered), so a caller awaits this method itself and calls the store inside the lock: an
+    /// async helper that awaits it and hands the lock back loses that binding when it returns.
     /// </summary>
     ValueTask<IDisposable> LockAsync(CancellationToken cancellationToken = default);
 }

@@ -7,12 +7,16 @@ namespace Trellis.UI.Web.Authentication;
 /// <see cref="WebSession"/> the connection's cookie named (SessionAuthenticationStateProvider attaches
 /// it). Every circuit of one session reads and writes the same pair and takes the same lock; a scope
 /// with no session holds nothing. A pair never starts a session here: that takes the form post
-/// (ISessionHost.StartSessionAsync).
+/// (ISessionHost.StartSessionAsync). What runs under the lock acts on the session whose gate it entered,
+/// even when a reconnect re-attaches the scope meanwhile: a rotation stores into that session, and a
+/// refusal or a sign-out ends that one.
 /// </summary>
 internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore, IDisposable
 {
-    private static readonly IDisposable Nothing = new NoLock();
     private readonly Lock _sync = new();
+
+    /// <summary>The session the caller's flow holds the lock of, from LockAsync until it leaves the lock.</summary>
+    private readonly AsyncLocal<Bound?> _bound = new();
     private WebSession? _session;
     private bool _hadSession;
 
@@ -46,9 +50,9 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
     public ValueTask<string?> GetRefreshTokenAsync() => ValueTask.FromResult(Pair()?.RefreshToken);
 
     /// <summary>
-    /// Stores a rotated pair in the session. A pair that arrives after the session ended is dropped (a rotation
-    /// that finished after a sign-out or an expiry); a scope that never had a session throws, because a pair
-    /// never starts one here.
+    /// Stores a rotated pair in the session (under the lock, the session whose gate the rotation entered). A pair
+    /// that arrives after the session ended is dropped (a rotation that finished after a sign-out or an expiry);
+    /// a scope that never had a session throws, because a pair never starts one here.
     /// </summary>
     public ValueTask SetTokensAsync(string accessToken, string refreshToken)
     {
@@ -58,6 +62,11 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         {
             session = _session;
             hadSession = _hadSession;
+        }
+
+        if (_bound.Value is { } bound)
+        {
+            session = bound.Session;
         }
 
         if (session is not null)
@@ -75,9 +84,23 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
             "This scope has no web session to store a token pair in. A web session starts with ISessionHost.StartSessionAsync, never by storing a pair.");
     }
 
-    /// <summary>Ends the session for every circuit: this scope lets go first, so only the others are told.</summary>
+    /// <summary>
+    /// Ends the session for every circuit: this scope lets go first, so only the others are told. Under the
+    /// lock it ends the session whose gate the caller entered, and lets go of it only if it still holds it.
+    /// </summary>
     public ValueTask ClearAsync()
     {
+        if (_bound.Value is { } bound)
+        {
+            if (bound.Session is { } locked)
+            {
+                DetachFrom(locked);
+                sessions.End(locked, SessionEndReason.Closed);
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
         if (Detach() is { } session)
         {
             sessions.End(session, SessionEndReason.Closed);
@@ -86,8 +109,22 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>
+    /// Enters the gate of the session attached now and binds the caller's flow to that session until it leaves:
+    /// the reads, SetTokensAsync and ClearAsync made under the lock act on it, wherever a reconnect re-attaches
+    /// the scope meanwhile. The binding lives in the async flow of the method that awaits this call, so a caller
+    /// awaits LockAsync itself: an async helper that awaits it and hands the lock back loses the binding when it
+    /// returns, and what runs under the lock then acts on whatever the scope holds at each call.
+    /// </summary>
     public ValueTask<IDisposable> LockAsync(CancellationToken cancellationToken = default)
-        => Current() is { } session ? session.Gate.EnterAsync(cancellationToken) : ValueTask.FromResult(Nothing);
+    {
+        // Not an async method, on purpose: a value an async method gives an AsyncLocal is gone when it returns,
+        // and the caller's flow must keep this one until it leaves the lock.
+        WebSession? session = Current();
+        var bound = new Bound(this, session);
+        _bound.Value = bound;
+        return session is null ? ValueTask.FromResult<IDisposable>(bound) : EnterAsync(session, bound, cancellationToken);
+    }
 
     /// <summary>
     /// A closing scope stops listening and ends nothing. It keeps its session: a rotation still in flight must
@@ -110,7 +147,30 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         }
     }
 
-    private TokenPair? Pair() => Current() is { } session ? sessions.Read(session) : null;
+    /// <summary>Waits at the session's gate; touches no AsyncLocal, since what an async method sets there is gone when it returns.</summary>
+    private static async ValueTask<IDisposable> EnterAsync(WebSession session, Bound bound, CancellationToken cancellationToken)
+    {
+        bound.Exit = await session.Gate.EnterAsync(cancellationToken);
+        return bound;
+    }
+
+    private TokenPair? Pair()
+    {
+        WebSession? session = _bound.Value is { } bound ? bound.Session : Current();
+        return session is null ? null : sessions.Read(session);
+    }
+
+    private void DetachFrom(WebSession session)
+    {
+        lock (_sync)
+        {
+            if (ReferenceEquals(_session, session))
+            {
+                session.Ended -= OnEnded;
+                _session = null;
+            }
+        }
+    }
 
     private WebSession? Detach()
     {
@@ -131,10 +191,21 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         }
     }
 
-    private sealed class NoLock : IDisposable
+    /// <summary>A flow's hold on the lock: the session it entered (none when the scope held none), and the gate's exit.</summary>
+    private sealed class Bound(SessionTokenStore store, WebSession? session) : IDisposable
     {
+        public WebSession? Session { get; } = session;
+
+        public IDisposable? Exit { get; set; }
+
         public void Dispose()
         {
+            if (ReferenceEquals(store._bound.Value, this))
+            {
+                store._bound.Value = null;
+            }
+
+            Exit?.Dispose();
         }
     }
 }
