@@ -191,7 +191,7 @@ check beside it refuses a policy whose `style-src` is missing, repeated, names a
 is overridden by `style-src-elem` or `style-src-attr`; the same class holds the dialog and its script to
 the page. `UiConventionTests` refuses a style written outside a stylesheet in the UI's `.razor`, C# and
 script files, and `<Virtualize>` (and `QuickGrid` with `Virtualize`), which writes `style` attributes
-until .NET 11. Where the solution has the browser tests, the proof checks that each page it opens signed
+until .NET 11. Where the solution has the browser tests, the proof checks that each page it keeps signed
 out was served under that policy, its step fails a page on which the browser refused anything under it,
 two cases bring the dialog up by closing the connection, and a scan refuses a test that switches the
 policy off.

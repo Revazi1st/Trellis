@@ -7,6 +7,8 @@
    so the dialog is there. */
 const dialog = document.getElementById("components-reconnect-modal");
 const retryButton = document.getElementById("components-reconnect-button");
+// The button's word as the markup wrote it: put back after an attempt, so the markup stays its one home.
+const retryLabel = retryButton.textContent;
 
 // True from the moment the connection is reported down until it is back: while it is, the dialog stays open.
 let down = false;
@@ -74,7 +76,7 @@ async function retry() {
     document.addEventListener("visibilitychange", retryWhenVisible);
   } finally {
     retrying = false;
-    retryButton.textContent = "Retry";
+    retryButton.textContent = retryLabel;
   }
 }
 

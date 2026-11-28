@@ -197,6 +197,8 @@ public sealed class WebHostTests(WebHostTests.ProductionWebHost host, WebHostTes
         html.LastIndexOf("id=\"components-reconnect-modal\"", StringComparison.Ordinal).ShouldBe(dialog, "one element carries the id");
         int element = html.IndexOf("<dialog id=\"components-reconnect-modal\"", StringComparison.Ordinal);
         element.ShouldBe(dialog - "<dialog ".Length, "the element with the id is the host's <dialog>, the id its first attribute");
+        html[element..html.IndexOf('>', element)].ShouldContain("closedby=\"none\"", Case.Sensitive,
+            "Escape must not dismiss the dialog while the connection is down: the browser is told so on the element (the script's reopen is the path of a browser that does not know the attribute)");
         // Outside the interactive root: after the last of its markers, so it is there when the circuit is not,
         // and before blazor.web.js, so it is in the document when the framework starts.
         element.ShouldBeGreaterThan(html.LastIndexOf("<!--Blazor:", StringComparison.Ordinal), "the dialog sits after the interactive root, never in it");
