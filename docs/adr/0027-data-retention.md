@@ -3,7 +3,7 @@
 - **Status**: accepted
 - **Date**: 2026-10-08
 - **Amended**: 2026-10-18 — the audit columns hold the acting user's id, not their e-mail (see *Amendment (2026-10-18)* below)
-- **Amended**: 2026-11-29 — a revoked refresh token is swept by when it was revoked (see *Amendment (2026-11-29): a revoked refresh token is swept by when it was revoked* below)
+- **Amended**: 2026-11-29 — a dead refresh token is swept by the earliest instant it carries, its revocation included (see *Amendment (2026-11-29): a dead refresh token is swept by the earliest instant it carries, its revocation included* below)
 - **Prior art**: [CleanArchitecture](https://github.com/jasontaylordev/CleanArchitecture) by Jason Taylor (MIT): stamping audit columns with the user's id rather than a display name (the 2026-10-18 amendment)
 
 ## Context
@@ -62,15 +62,17 @@ e-mail they were stamped with until a project rewrites them. An id is still pers
 rather than anonymous, so the decision above stands: an erasure or export path, and how long the columns
 are kept, remain each project's (`docs/threat-model.md`).
 
-## Amendment (2026-11-29): a revoked refresh token is swept by when it was revoked
+## Amendment (2026-11-29): a dead refresh token is swept by the earliest instant it carries, its revocation included
 
 The Decision says refresh tokens are swept "by `ConsumedAtUtc` once consumed, by `ExpiresAtUtc`
 otherwise". A refresh token now dies in three ways, each with its own instant (ADR-0007's amendment on
 revoked tokens): consumed by a rotation (`ConsumedAtUtc`), revoked by a logout, a sign-out everywhere or
-a replay (`RevokedAtUtc`), or expired unused (`ExpiresAtUtc`). A row can carry two of them, because a
-sign-out everywhere also marks the user's tokens that were rotated or had run out. The sweep removes a
-row `DeadRefreshTokenAge` after the instant it died, the earliest it carries: a token revoked while live
-goes by its revocation, one rotated and revoked later by its rotation, one that expired and was revoked
-later by its expiry. The window's advice stands: keep it at least `Authentication:RefreshTokenDays`,
-because a consumed token is what makes a replay detectable. `DataRetentionJanitorTests` seeds a revoked
-row either side of the cutoff, and a rotated and an expired row revoked after it.
+a replay (`RevokedAtUtc`), or expired unused (`ExpiresAtUtc`). A row carries at most one of the first
+two, since a token is consumed or revoked only while it carries neither, but a revoked row may have run
+out first: a logout or a sign-out everywhere revokes a token whether or not it had expired. The sweep
+removes a row `DeadRefreshTokenAge` after the instant it died, the earliest it carries: a token revoked
+before it expired goes by its revocation, one that expired and was revoked later by its expiry, a
+rotated one by its rotation. The window's advice stands: keep it at least `Authentication:RefreshTokenDays`, because a consumed token
+is what makes a replay detectable; it is also how long a copy of a rotated token can still revoke its
+user's sessions (`docs/threat-model.md`, *Known gaps*). `DataRetentionJanitorTests` seeds a revoked row
+either side of the cutoff, and an expired row revoked after it.
