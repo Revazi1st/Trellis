@@ -399,7 +399,7 @@ Every signal's resource carries `service.version` and `deployment.environment.na
 
 | Range | Written by | Events |
 |---|---|---|
-| 14xx | the web host's session (`SessionLog`, UI.Web; no line carries a session id, a token or anything a caller typed) | 1401 session started (Information); 1402 session ended (Information), with `Reason`: `Closed` (signed out, or the API refused its refresh token), `Replaced` (the browser started another), `Idle` or `Expired`; 1403 session start refused (Information), with `Reason`: `Antiforgery` or `Ticket`; 1404 a request that names another origin refused (Information) |
+| 14xx | the web host's session (`SessionLog`, UI.Web; no line carries a session id, a token or anything a caller typed) | 1401 session started (Information); 1402 session ended (Information), with `Reason`: `Closed` (signed out, or the API refused its refresh token), `Replaced` (the browser started another), `Idle` or `Expired`; 1403 session start refused (Information), with `Reason`: `Antiforgery` or `Ticket`; 1404 a request that names another origin refused (Information). Outside `SessionLog`, one Warning without an id, with the exception: a circuit threw as it was told that its session ended (`WebSession.End`; the other circuits are told all the same) |
 <!--#endif -->
 
 **Log scopes** — every line written inside the API's pipeline carries `CorrelationId` (the response's

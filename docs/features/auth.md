@@ -247,7 +247,9 @@ and redirects to the page the user wanted. The pages also set the framework's an
 (`.AspNetCore.Antiforgery.*`: `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS), which that form post
 needs. A refused start (no valid antiforgery token, a body that is not a form it can read, or a ticket
 that is unknown, used or older than a minute) returns the browser to the sign-in page and says nothing;
-event 1403 is its trace. The web UI needs cookies: a browser that refuses them returns to sign-in after
+event 1403 is its trace. A sign-in whose form the browser never loads (a connection that dropped after
+the API's answer) ends at the circuit's call timeout, a minute by default, in the layout's error panel,
+whose Retry gives a fresh sign-in form. The web UI needs cookies: a browser that refuses them returns to sign-in after
 every attempt. Once the session has started, every page load, tab and circuit of that browser finds it
 through the cookie (`SessionAuthenticationStateProvider`, `SessionTokenStore`), so a reload keeps the
 user signed in. A page asked for with a live session is rendered by its circuit, not into the HTTP
@@ -272,10 +274,11 @@ on, so after a reload follow a link. Signing in there a second time starts anoth
 first tab to sign-in. The web host answers no request that names another origin, the circuit's WebSocket
 included (`UseSameOrigin`).
 
-The web host writes four log events, all at Information and none with a session id, a token or anything
-a caller typed: 1401 session started, 1402 session ended (`Reason`: `Closed`, `Replaced`, `Idle` or
-`Expired`), 1403 session start refused (`Antiforgery` or `Ticket`), 1404 a request that names another
-origin refused. `Closed` is a sign-out or a refresh token the API refused alike: a refused token is told
+The web host writes four numbered log events, all at Information and none with a session id, a token or
+anything a caller typed: 1401 session started, 1402 session ended (`Reason`: `Closed`, `Replaced`, `Idle`
+or `Expired`), 1403 session start refused (`Antiforgery` or `Ticket`), 1404 a request that names another
+origin refused; and one Warning without an id, with the exception, when a circuit throws as it is told
+that its session ended (`WebSession.End`: the other circuits are told all the same). `Closed` is a sign-out or a refresh token the API refused alike: a refused token is told
 apart at the API (its replay warning), not here.
 
 The clients show what the API said rather than a guess: the lockout 403, a password-policy 400 and

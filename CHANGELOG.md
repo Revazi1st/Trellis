@@ -213,7 +213,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   asked for by a signed-in browser is rendered by its circuit, not prerendered. `UiConventionTests`
   refuses a page or a layout that holds the token pair itself and session state in persisted component
   state, and `scripts/check-docs-drift.sh` now asks for `docs/threat-model.md` and
-  `docs/features/auth.md` when UI.Common's `Auth/` or UI.Web's `Authentication/` changes. **In a project
+  `docs/features/auth.md` when UI.Common's `Auth/` or UI.Web's `Authentication/` changes, and for the
+  threat model also when UI.Common's `Services/TokenGate.cs`, `ITokenStore.cs` or `ISessionHost.cs`
+  changes. **In a project
   generated earlier**, when you take this change over: an `ITokenStore` of your own implements
   `LockAsync` (return `TokenGate.EnterAsync` from one `TokenGate` per place the pair lives); a page of
   your own that called `SignInAsync` or `SignOutAsync` on the provider and then navigated calls
