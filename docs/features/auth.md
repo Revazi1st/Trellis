@@ -20,13 +20,21 @@ handler each. `TokenIssuer` mints the access+refresh pair (shared by login/refre
   Validation accepts HS256 only (`ValidAlgorithms`): a token naming another algorithm is rejected.
 - **Refresh tokens**: opaque 256-bit values; only their SHA-256 hash is stored (`RefreshTokens`
   table, FK → `AspNetUsers` with cascade delete). **Single-use rotation**: consuming is one atomic
-  conditional `UPDATE`, so a concurrent double-spend loses. **Replay detection**: presenting an
-  already-consumed token revokes *all* of that user's outstanding tokens (OAuth security BCP) and
-  logs a warning. A newly minted token is saved by the login/refresh command's unit of work — the
-  store never commits on its own — so a command that fails after minting leaves no orphan row.
-  Every refresh failure before minting (an unknown, expired or consumed token, or a user deleted
-  since) answers the same 401 `Auth.InvalidRefreshToken`, so the answer never says which
-  (`MapOnFailure` ahead of the issuing step in `RefreshTokenCommandHandler`).
+  conditional `UPDATE`, so a concurrent double-spend loses. **Replay detection**: presenting a token
+  that was already *consumed* (rotated) revokes *all* of that user's tokens (OAuth security BCP), the
+  presented one included, and writes security event 1107: a rotated token is a replay once.
+  **Revoked is not consumed**: a revoked token carries a marker of its own, `RevokedAtUtc`, which a
+  refusal reads first, so a revoked token presented again is refused, written as event 1108, and
+  revokes nothing. A logout marks the one token it is given, unless that token was rotated already (a
+  rotated token stays a replay); a sign-out everywhere and the revocation a replay causes mark every
+  token of the user, the rotated ones too. So a token revoked on purpose or by a replay, or rotated
+  before a revocation, can turn up later without signing the user out of a session started since. A
+  newly minted token is saved by the login/refresh command's unit of work — the store never commits on
+  its own — so a command that fails after minting leaves no orphan row. Every refresh failure before
+  minting (an unknown, expired, consumed or revoked token, or a user deleted since) answers the same
+  401 `Auth.InvalidRefreshToken`, so the answer never says which (`MapOnFailure` ahead of the issuing
+  step in `RefreshTokenCommandHandler`). A refresh in flight while a revocation runs keeps its new
+  token (docs/threat-model.md, *Known gaps*).
 - **Account lockout**: 5 failed password attempts lock the account for 15 minutes
   (`Auth.AccountLockedOut` → 403). A successful login resets the counter. This is per-account
   defense; the `auth` rate-limit policy (10/min per user/IP) is the per-source layer.
@@ -49,15 +57,17 @@ handler each. `TokenIssuer` mints the access+refresh pair (shared by login/refre
   accepted address can always be stored), a password over 128 (login and registration alike) and a
   refresh token over 512 (issued tokens are 43) with 400, before Identity, the password hasher or the
   token hash run.
-- **Security events** (`SecurityEventLog`, `[LoggerMessage]`, written by `IdentityService`): 1101
+- **Security events** (`SecurityEventLog`, `[LoggerMessage]`, written by `IdentityService` and `RefreshTokenStore`): 1101
   `LoginFailed` (Information, user id), 1102 `LoginFailedUnknownAccount` (Information, masked
   e-mail such as `j***@example.com`, every line ending and every other control character in it a space:
   sign-in checks no e-mail format, so a line break typed into the address stays on the 1102 line instead of
   starting a forged one, and an escape sequence never reaches a terminal), 1103 `AccountLockedOut` (Warning,
   user id — the counter just tripped), 1104 `LoginRejectedLockedOut` (Information, user id), 1105
   `FailedSignInNotCounted` and 1106 `FailedSignInCountNotReset` (Warning, user id and Identity error
-  codes — the lockout counter's writes report failure as an `IdentityResult`, never discarded). Never the
-  password, never the e-mail as typed.
+  codes — the lockout counter's writes report failure as an `IdentityResult`, never discarded). 1107
+  `RefreshTokenReplayDetected` (Warning, user id and how many unconsumed tokens the replay revoked) and
+  1108 `RevokedRefreshTokenPresented` (Information, user id: a revoked token was presented, which a browser
+  signed out elsewhere does in normal use). Never the password, never the e-mail as typed, never a token.
 - **The caller on every signal**: right after authentication, `UserTelemetryMiddleware` (Api.Common)
   puts the signed-in caller's user id in the log scope (`CallerUserId`; not `UserId`, which the security
   events above use for the account an event is about) and on the request span (`enduser.id`), so the
@@ -67,7 +77,10 @@ handler each. `TokenIssuer` mints the access+refresh pair (shared by login/refre
   e-mail; a request without a valid access token (a sign-in, a registration) carries neither.
   `docs/deployment.md` lists both in its *Telemetry reference*.
 - **Logout** revokes the presented refresh token (idempotent, anonymous — possession of the token is
-  the authorization; never trips replay detection). **Revoke-all** signs the caller out everywhere.
+  the authorization; the token is marked revoked, not consumed, so it never trips replay detection, when
+  it is revoked or when it turns up later; a token already rotated is left a replay, so whoever rotated a
+  stolen one cannot defuse it by logging it out). **Revoke-all** signs the caller out everywhere: every
+  refresh token of theirs is marked revoked, the rotated ones too.
 - **Tenant (multi-tenancy toggle)**: every user has exactly one `TenantId` (`AspNetUsers`, required,
   indexed), minted into the access token as the `tenant` claim (`ITenantContext.ClaimType`); the API
   trusts only that claim — no header — and rejects a token without it (401, `invalid_token`).
@@ -268,12 +281,18 @@ endpoint sets, as is every other `/api/` response unless its endpoint chose its 
 `Application.UnitTests/Auth` (login/refresh/register/logout/revoke-all handlers with faked ports,
 the validators, and the convention that every command with string input has a validator) ·
 `IntegrationTests/AuthSecurityTests` (lockout thresholds + reset, replay revocation, revoke
-idempotency — real Identity + PostgreSQL) · `ApiTests/InProcess/AuthRateLimitTests` (login 429 with
+idempotency, a revoked token refused without a replay, a pair stored after a revocation surviving the
+old tokens, a replay revoking once, a token rotated before a revocation no replay afterwards, a logout
+leaving a rotated token a replay, a rotation in flight keeping its new token (the named gap) — real
+Identity + PostgreSQL) · `IntegrationTests/DataRetentionJanitorTests` (a dead refresh token swept by the
+earliest of its consumed, revoked and expiry instants) · `ApiTests/InProcess/AuthRateLimitTests` (login 429 with
 `Retry-After`, refresh chains and twelve sessions through one host never throttled) ·
 `EndpointMetadataTests` (anonymous allowlist, each endpoint's one permission and its wire-level 403,
 challenge header, algorithm pin) ·
 `ApiTests/InProcess/AuthFlowTests` (open and closed registration, an unknown mode failing the
-boot; rotation, replay killing the family, logout twice, revoke-all; lockout 4×401 → 403 → 403
+boot; rotation, replay killing the family, logout twice, revoke-all; a session started after a
+revoke-all, or beside a logout, surviving the old token, a token rotated before the revoke-all included;
+the replay and revoked-token events; lockout 4×401 → 403 → 403
 with its security events; equal hash work for an unknown e-mail; an e-mail holding U+FFFE an unknown
 account at sign-in and a 400 at registration; refresh-token expiry on an
 adjustable clock; 400 for missing fields) ·

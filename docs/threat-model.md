@@ -24,9 +24,9 @@ you build on top.
 | Account enumeration through login timing | An unknown e-mail costs the same password-hash verification as a wrong password, and both answer 401 `Auth.InvalidCredentials` | `IdentityService`, `DummyPasswordHash` |
 | Anyone on the internet self-registering into read access | Registration is closed unless configured (`Registration:Mode`, default `Closed`; Development opts in); closed answers 403 `Auth.RegistrationClosed` and creates nothing | `RegistrationOptions`, `RegisterCommandHandler` |
 | Missing or oversized auth input reaching Identity or the hasher | Validators bound e-mail (254, the Domain's `EmailAddress.MaxLength`, which also fits Identity's 256-character columns), password (128) and refresh token (512) and reject missing fields with 400 before any lookup, hash or token hash runs | `Features/Auth/*/*Validator` |
-| Brute force going unnoticed | Structured security events with stable ids: 1101 sign-in failed, 1102 no such account (masked e-mail: the first character as a reader sees it, then the domain, `j***@example.com`), 1103 account locked out (Warning), 1104 rejected while locked, 1105 a failed sign-in the lockout could not count and 1106 a count not reset after a good sign-in (both Warning, Identity error codes only). User id or masked e-mail only, never a password | `SecurityEventLog` |
+| Brute force going unnoticed | Structured security events with stable ids: 1101 sign-in failed, 1102 no such account (masked e-mail: the first character as a reader sees it, then the domain, `j***@example.com`), 1103 account locked out (Warning), 1104 rejected while locked, 1105 a failed sign-in the lockout could not count and 1106 a count not reset after a good sign-in (both Warning, Identity error codes only); 1107 a rotated refresh token presented again (Warning, with how many tokens that revoked) and 1108 a revoked one presented (Information). User id or masked e-mail only, never a password | `SecurityEventLog` |
 | A development signing key shared by every project | `dotnet new` writes a fresh random Development key into each generated project (`dev-only-` + 64 hex characters); no other environment has a committed key, and the API refuses to boot without one | `appsettings.Development.json`, `RequireValidTokenOptions` |
-| Stolen refresh token replayed | Refresh tokens are single-use; presenting a consumed one revokes every outstanding token for that user (OAuth security BCP); every rejection is the same 401 `Auth.InvalidRefreshToken` (one `AuthErrors` member, returned by the store and the handler alike), whether the token was unknown, consumed or its user deleted | `IRefreshTokenStore.ConsumeAsync`, `RefreshTokenCommandHandler` |
+| Stolen refresh token replayed | Refresh tokens are single-use; presenting one that was already rotated revokes every token of that user (OAuth security BCP), the presented one included, and writes event 1107: a rotated token signs its user out once. A revoked token carries a marker of its own, which a refusal reads first: presenting one is refused and noted (event 1108) and revokes nothing. A sign-out everywhere and a replay's own revocation mark every token of the user revoked, the rotated ones too, so whoever turns up with a token its owner gave up, or with an old copy of one rotated before the revocation, cannot sign the owner out of a session started since; a logout marks only a token not yet rotated, so whoever rotated a stolen token first cannot defuse it by logging it out. Every rejection is the same 401 `Auth.InvalidRefreshToken` (one `AuthErrors` member, returned by the store and the handler alike), whether the token was unknown, expired, consumed, revoked or its user deleted | `IRefreshTokenStore.ConsumeAsync`, `RefreshTokenCommandHandler`, `AuthSecurityTests` |
 | SMTP relay credentials leaked from configuration or logs (mail sent as your domain: phishing, a burnt sender reputation) | User-secrets in Development, the platform's secret store in production (`Email__Smtp__UserName` / `__Password`), never appsettings: the shipped `appsettings.json` has no `UserName` or `Password` key to fill in. While `Email:Provider` is `Smtp`, boot refuses half a credential pair and credentials without STARTTLS; the sender logs neither them nor the relay's reply | `SmtpOptions`, `SmtpOptionsValidator`, `SmtpEmailSender` |
 | Tokens forged with a weak or absent key | Signing key must be ≥ 32 chars; the API refuses to boot otherwise | `RequireValidTokenOptions`, `AuthTokenOptions` |
 | Refresh tokens readable from a database dump | Only SHA-256 hashes are persisted | `JwtTokenProvider.HashRefreshToken` |
@@ -135,9 +135,24 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
 - **Access tokens cannot be revoked before expiry** — *open*. Revocation applies to refresh tokens;
   an access token stays valid for its (short) lifetime. Shorten `AccessTokenMinutes` if that window
   matters.
-- **No absolute session lifetime, and logout shares the replay marker** — *open*. A refresh chain
-  can rotate indefinitely (each token lives `RefreshTokenDays`), and presenting a logged-out token
-  counts as a replay, which revokes the user's other sessions.
+- **No absolute session lifetime** — *open*. A refresh chain can rotate indefinitely (each token
+  lives `RefreshTokenDays`).
+- **Logout shared the replay marker** — *addressed*. A revoked token has a marker of its own
+  (`RevokedAtUtc`): presenting one is refused and revokes nothing, and a sign-out everywhere marks the
+  user's rotated tokens revoked too, so none of them turns up later as a replay. A database deployed
+  before this change keeps the tokens revoked earlier marked as consumed only: the first of a user's
+  presented again after the upgrade still counts as a replay, once (its revocation then marks every
+  token of that user revoked), and a sign-out everywhere after the upgrade retires them all.
+- **A refresh in flight escapes a revocation** — *open*. Rotation marks the old token at once and saves
+  the new one when its request commits. A sign-out everywhere, or a replay's revocation, that runs
+  between the two cannot see the new token, which stays live and rotates on; the caller of `revoke-all`
+  cannot tell that it happened. Signing out everywhere again ends such a chain, unless that revocation
+  lands in such a window too: whoever holds a stolen refresh token and rotates it without pause is inside
+  one for much of every request, so a sign-out everywhere is not proof that a thief's chain ended.
+  Closing it takes a per-user "no session older than" instant that every refresh is checked against,
+  with each token carrying when its chain signed in.
+  `AuthSecurityTests.A_rotation_in_flight_when_a_revocation_runs_keeps_its_new_token` pins the gap:
+  whoever closes it changes that fact and this bullet together.
 - **Rate limiting is per-instance, in-memory** — *open*. Behind N replicas the effective limit is
   N×. Move to a shared store if the limit is a security control rather than a politeness control.
 - **`/health` and `/alive` are anonymous** so orchestrators can reach them — *open*. Readiness
@@ -146,8 +161,8 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   default*. The compose file `aspire publish` writes binds its UI to the server's loopback
   (`127.0.0.1:18888`), so it is reached over an SSH tunnel with the token it prints at start-up; the
   signing key and the seed password come from `.env` as parameters, never from the YAML.
-- **The security-event log is partial** — *open*. Sign-in failures and lockouts are structured
-  events (1101–1106); registration, revocation, refresh-token replay (an unstructured warning) and
+- **The security-event log is partial** — *open*. Sign-in failures, lockouts, a refresh-token replay
+  and a revoked token presented are structured events (1101–1108); registration, revocation itself and
   role or permission changes are ordinary application logs, and nothing ships them to a
   tamper-evident store. A signed-in caller's lines carry their id (the `CallerUserId` scope) and their
   request spans `enduser.id`, so a rejected command can at least be traced to an account by its outcome

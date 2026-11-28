@@ -93,8 +93,8 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 ### Changed
 
 - **The shipped `InitialCreate` is regenerated on EF Core 10.0.15**, with the packages' move to the
-  .NET 10.0.15 servicing release (its id is now `20261125094954_InitialCreate`, its `Up` and `Down`
-  unchanged, so your first `migrations add` shows your model change and not a version line). Upgrading
+  .NET 10.0.15 servicing release (its `Up` and `Down` unchanged, so your first `migrations add` shows
+  your model change and not a version line). Upgrading
   a project whose database already applied an earlier one, keep yours (`docs/upgrading.md`, step 5).
   The `Microsoft.OpenApi` pin moves to 2.13.1, the floor `Microsoft.AspNetCore.OpenApi` 10.0.15 asks
   for.
@@ -278,6 +278,31 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   inline styles; nothing else changes. ADR-0021 carries a dated amendment, and
   `scripts/check-docs-drift.sh` now asks for `docs/threat-model.md` when the web host's `Program.cs`
   changes.
+- **A revoked refresh token is no longer taken for a replay.** Logout and sign-out everywhere marked a
+  token the way rotation does, and the replay rule could not tell them apart: a logged-out token
+  presented again, or any old token after `POST /auth/revoke-all`, revoked every session the user had
+  started since. A revoked token now has a marker of its own (`RefreshTokens.RevokedAtUtc`), which a
+  refusal reads first: presenting one answers the same 401 `Auth.InvalidRefreshToken` and revokes
+  nothing. A sign-out everywhere and the revocation a replay causes also mark the user's rotated tokens
+  revoked, so a token revoked on purpose or by a replay is refused without revoking anything again, and
+  a rotated token is a replay once; a logout marks only a token not rotated yet, so a rotated one stays
+  a replay. The replay is security event 1107 (it was an unnumbered warning; the text is the same), a
+  revoked token presented is 1108, and the retention sweep removes a refresh token
+  `DeadRefreshTokenAge` after the earliest instant it carries, its revocation included (ADR-0007 and
+  ADR-0027, amended). A refresh in flight while a revocation runs still keeps its new token
+  (`docs/threat-model.md`, *Known gaps*), now pinned by `AuthSecurityTests`.
+  **The shipped `InitialCreate` is regenerated**: its id is now `20261128181023_InitialCreate`, and with
+  `--use-multitenancy` `20261128181031_InitialCreate`.
+  **Upgrading** a project generated earlier: take `RefreshToken.cs`, `RefreshTokenStore.cs`,
+  `IRefreshTokenStore.cs`, `SecurityEventLog.cs`, `DataRetentionJanitor.cs`, `RetentionOptions.cs` and
+  their tests, then follow `docs/upgrading.md`, step 5. With a deployed database, keep your `Migrations/`
+  and add one on top (`./scripts/ef.sh migrations add RefreshTokenRevokedAt --project src/Infrastructure/<Name>.Persistence`):
+  it adds one nullable column and moves no data. Tokens revoked before the upgrade carry only the
+  consumed marker, so the first of a user's presented again still counts as a replay, once, and a
+  sign-out everywhere after the upgrade retires them all. Apply the migration before the new version
+  serves a request (the migration worker does it at deploy): every refresh, logout and sweep now reads
+  the new column. Then replace every instance of the API at once, or accept that for as long as two
+  versions run side by side an instance of the previous one still rotates a token the new one revoked.
 
 ## [0.2.0] - 2026-11-15
 

@@ -6,6 +6,7 @@
 - **Amended**: 2026-10-11 — adding or swapping the token issuer is not a contained change (see *Amendment (2026-10-11)* below)
 - **Amended**: 2026-10-18 — a missing user id never broke auditing; what it does to the audit columns now (see *Amendment (2026-10-18)* below)
 - **Amended**: 2026-11-09 — the role-to-permission map is `Roles.Permissions`, not this record (see *Amendment (2026-11-09)* below)
+- **Amended**: 2026-11-29 — a revoked refresh token has a marker of its own and is no longer taken for a replay (see *Amendment (2026-11-29): a revoked refresh token is not a consumed one* below)
 
 ## Context
 
@@ -108,3 +109,44 @@ is right and leaves the record wrong.
 ### Consequences
 
 - A feature that adds a read permission for Member leaves this record true.
+
+## Amendment (2026-11-29): a revoked refresh token is not a consumed one
+
+Rotation, logout and sign-out everywhere all stamped one column, `ConsumedAtUtc`, and the replay rule
+reads that column: a token found with it set, presented again, revokes every token of its user. So a
+logged-out token that turned up later, or any old token of a user who had signed out everywhere, counted
+as a replay and revoked the sessions the user had started since. The threat model listed it as a gap.
+
+A revoked token now has its own marker, `RefreshTokens.RevokedAtUtc`, and a refused token's row is read
+for it first. Rotation writes `ConsumedAtUtc`. Logout writes `RevokedAtUtc` on the token it is given,
+unless that token was rotated already. Sign-out everywhere and the revocation a replay causes write it
+on every token of the user that does not carry it yet, the rotated ones included. A revoked token
+presented again is refused with the same 401, noted (security event 1108), and revokes nothing; a
+rotated token not revoked since is a replay (event 1107), and the revocation it causes marks it too. So
+a token revoked on purpose or by a replay is refused without revoking anything again, and a rotated
+token is a replay once. The answer to the caller does not say which it was.
+
+- **Why a column, and not deleting the row or expiring it.** A deleted or expired-looking row cannot be
+  told from a token that never existed or ran out: "someone still holds a token its owner gave up" would
+  leave no trace, and nothing could later show a user their sessions.
+- **Why a revocation marks the rotated tokens too.** A user signs out everywhere because a token may
+  have leaked: an old copy of a token rotated before that must not sign them out of the session they
+  start next, and a replay ends a stolen chain once, not for as long as its row is kept
+  (`Retention:DeadRefreshTokenAge`).
+- **Why a logout does not.** Logout is anonymous: whoever holds a token may revoke it. A token already
+  rotated stays a replay, or whoever stole and rotated it first could log the copy out and so keep its
+  owner's next presentation of it from revoking the stolen chain.
+- **What it does not close.** A refresh in flight while a revocation runs keeps its new token
+  (`docs/threat-model.md`, *Known gaps*): the revocation marks the rows that exist, and the new one is
+  saved when its request commits. Whoever rotates a stolen token without pause sits in that window for
+  much of every request, so a sign-out everywhere is not proof that such a chain ended.
+- **A database deployed before this change** adds the column with a migration of its own
+  (`docs/upgrading.md`, step 5). Tokens revoked before it carry only `ConsumedAtUtc`: the first of a
+  user's presented again counts as a replay, once, and a sign-out everywhere after the upgrade retires
+  them all.
+
+Fitness: `AuthSecurityTests` (a revoked token is refused and revokes nothing; a pair stored after a
+revocation survives the old tokens; a replay revokes once; a token rotated before a revocation is no
+replay afterwards; a logout leaves a rotated token a replay; a rotation in flight keeps its new token),
+`AuthFlowTests` (the same over HTTP, and the two events), `DataRetentionJanitorTests` (ADR-0027's
+amendment on revoked tokens).
