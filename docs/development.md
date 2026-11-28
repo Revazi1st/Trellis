@@ -305,10 +305,10 @@ them for 14 days as the `ui-app-logs` artifact.
 it saves a full-page screenshot of every page at 400 and 1280 px wide in both colour schemes, named
 `<page>-<width>-<scheme>.png` (and `invoices-1280-dark-switch.png`, Dark chosen in the switch over a light
 system; `reconnect-retrying-<width>-<scheme>.png` and `reconnect-failed-<width>-<scheme>.png`, the
-reconnect dialog between attempts and after the last one), and beside each picture the result of an
-accessibility scan of that page, `<the same name>.axe.json`. It fails a page that scrolls sideways, one
-on which the browser refused anything under the Content-Security-Policy, and one that breaks a rule
-axe decides: the failure lists each rule with its impact and help address and each element, and the
+reconnect dialog between attempts and in the failed state, which the test sets itself), and beside
+each picture the result of an accessibility scan of that page, `<the same name>.axe.json`. It fails a
+page that scrolls sideways, one on which the browser refused anything under the
+Content-Security-Policy, and one that breaks a rule axe decides: the failure lists each rule with its impact and help address and each element, and the
 file holds the whole result, with what axe could not decide under `incomplete`. They go to the folder
 `UI_TESTS_SCREENSHOTS` names, by default `TestResults/screenshots` under the test run's working directory,
 which is the build output (`artifacts/bin/Trellis.UiTests/debug/TestResults/screenshots` after the
