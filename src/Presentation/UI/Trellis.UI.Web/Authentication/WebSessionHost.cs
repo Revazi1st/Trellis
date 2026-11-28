@@ -18,7 +18,8 @@ internal sealed class WebSessionHost(
     NavigationManager navigation,
     IJSRuntime js) : ISessionHost
 {
-    private const string FormScript = "./Authentication/SessionForm.razor.js";
+    /// <summary>The session form's script, as the import asks for it (WebHostTests asks the host for the same path).</summary>
+    internal const string FormScript = "./Authentication/SessionForm.razor.js";
 
     public async Task StartSessionAsync(string accessToken, string refreshToken, string? returnUrl, CancellationToken cancellationToken = default)
     {

@@ -30,7 +30,7 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
     : IClassFixture<WebHostTests.ProductionWebHost>, IClassFixture<WebHostTests.DevelopmentWebHost>
 {
     private const string ThemeScript = "<script src=\"_content/Trellis.UI.Common/theme.js\"></script>";
-    private const string SessionFormScriptPath = "Authentication/SessionForm.razor.js";
+    private static readonly string SessionFormScriptPath = WebSessionHost.FormScript.TrimStart('.', '/');
     private const string SessionFormTag = "<form id=\"session-start\" method=\"post\" action=\"session/start\" hidden>";
 
     private const string Policy =
@@ -87,6 +87,7 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
     [Theory]
     [InlineData("/login", "Admin123!")]
     [InlineData("/Components/Layout/ReconnectModal.razor.js", null)]
+    [InlineData("/Authentication/SessionForm.razor.js", null)]
     public async Task The_Development_host_the_browser_proof_drives_sends_the_same_policy_and_serves_the_reconnect_script(
         string path, string? shownInDevelopmentOnly)
     {
@@ -292,6 +293,9 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
         response.ShouldHaveMediaType("text/javascript");
         string script = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         script.ShouldContain("session-start");
+        script.ShouldContain("export function start(", Case.Sensitive, "the function the session host invokes (WebSessionHost.StartSessionAsync)");
+        script.ShouldContain($"namedItem(\"{SessionEndpoints.TicketField}\")", Case.Sensitive, "the field the endpoint reads the ticket from (SessionEndpoints.TicketField)");
+        script.ShouldContain($"namedItem(\"{SessionEndpoints.ReturnUrlField}\")", Case.Sensitive, "the field the endpoint reads the return address from (SessionEndpoints.ReturnUrlField)");
     }
 
     /// <summary>
@@ -318,8 +322,10 @@ public sealed partial class WebHostTests(WebHostTests.ProductionWebHost host, We
         string body = html[form..html.IndexOf("</form>", form, StringComparison.Ordinal)];
         CountOf(body, "name=\"__RequestVerificationToken\"").ShouldBe(1, "the form carries one antiforgery token");
         FilledAntiforgeryField().IsMatch(body).ShouldBeTrue("the antiforgery token has a value, written with the page");
-        body.Contains(EmptyField("ticket"), StringComparison.Ordinal).ShouldBeTrue($"the form carries {EmptyField("ticket")}");
-        body.Contains(EmptyField("returnUrl"), StringComparison.Ordinal).ShouldBeTrue($"the form carries {EmptyField("returnUrl")}");
+        body.Contains(EmptyField(SessionEndpoints.TicketField), StringComparison.Ordinal)
+            .ShouldBeTrue($"the form carries {EmptyField(SessionEndpoints.TicketField)}, the field the endpoint reads the ticket from");
+        body.Contains(EmptyField(SessionEndpoints.ReturnUrlField), StringComparison.Ordinal)
+            .ShouldBeTrue($"the form carries {EmptyField(SessionEndpoints.ReturnUrlField)}, the field the endpoint reads the return address from");
 
         error.StatusCode.ShouldBe(HttpStatusCode.OK);
         string errorPage = await error.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
