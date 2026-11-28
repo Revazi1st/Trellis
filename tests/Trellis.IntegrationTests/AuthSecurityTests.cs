@@ -339,7 +339,7 @@ public sealed class AuthSecurityTests(DatabaseFixture database) : IntegrationTes
 
     /// <summary>
     /// Logout is anonymous: whoever holds a token may revoke it. A token that was already rotated is not live, so a
-    /// logout leaves it as it is, and it stays a replay. Were it marked revoked, whoever holds one copy of it could log
+    /// logout leaves it as it is (one marker per row: the row is read back), and it stays a replay. Were it marked revoked, whoever holds one copy of it could log
     /// it out, and the other copy, presented later, would no longer expose the chain it was rotated into.
     /// </summary>
     [Fact]
@@ -356,6 +356,10 @@ public sealed class AuthSecurityTests(DatabaseFixture database) : IntegrationTes
 
         (await store.ConsumeAsync("hash-rotated", ct)).ShouldBeSuccess().ShouldBe(userId);
         await store.RevokeAsync("hash-rotated", ct);
+
+        (DateTimeOffset? Consumed, DateTimeOffset? Revoked) rotated = (await MarkersAsync(["hash-rotated"], ct))["hash-rotated"];
+        rotated.Consumed.ShouldNotBeNull("the token was rotated");
+        rotated.Revoked.ShouldBeNull("a logout never marks a rotated token revoked: a row carries one marker at most");
 
         // Presented again, the rotated token is the stolen-token signal still, and the live one dies with it.
         (await store.ConsumeAsync("hash-rotated", ct)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);

@@ -49,7 +49,7 @@ internal sealed class RefreshTokenStore(
             .FirstAsync(cancellationToken);
     }
 
-    // Only a live token. Logout is anonymous, and a rotated token marked revoked would no longer be a replay: whoever
+    // Only a token that carries neither marker (one that expired unmarked included). Logout is anonymous, and a rotated token marked revoked would no longer be a replay: whoever
     // holds one copy of it could log it out, and the other copy, presented later, would not expose the chain it was
     // rotated into.
     public async Task RevokeAsync(string tokenHash, CancellationToken cancellationToken)
@@ -59,7 +59,8 @@ internal sealed class RefreshTokenStore(
                 setters => setters.SetProperty(t => t.RevokedAtUtc, timeProvider.GetUtcNow()),
                 cancellationToken);
 
-    // Every live token of the user, and only those: the sessions this ends, and the count it answers. A rotated token
+    // Every token of the user that carries neither marker: the live ones, which are the sessions this ends, and any
+    // that expired unmarked, which the count includes too. A rotated token
     // stays a replay for the reason above, and because a chain that escaped this revocation (a refresh in flight,
     // docs/threat-model.md) is exposed only by a copy of a token rotated before it turning up.
     public async Task<int> RevokeAllAsync(Guid userId, CancellationToken cancellationToken)

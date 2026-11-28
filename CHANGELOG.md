@@ -293,7 +293,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   unnumbered warning; the text is the same), a revoked token presented is 1108, and the retention sweep
   removes a refresh token `DeadRefreshTokenAge` after the earliest instant it carries, its revocation
   included (ADR-0007 and ADR-0027, amended). A refresh in flight while a revocation runs still keeps its
-  new token (the same *Known gaps*); `AuthSecurityTests` now pins both gaps.
+  new token, and the next refresh of a session the revocation ended no longer ends such a chain by
+  accident (it is a plain refusal now, where it counted as a replay): only another sign-out everywhere
+  or a rotated copy does (the same *Known gaps*); `AuthSecurityTests` now pins both gaps.
   **The shipped `InitialCreate` is regenerated**: its id is now `20261128181023_InitialCreate`, and with
   `--use-multitenancy` `20261128181031_InitialCreate`.
   **Upgrading** a project generated earlier: take `RefreshToken.cs`, `RefreshTokenStore.cs`,
@@ -303,13 +305,14 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   identity code changes) and `docs/features/auth.md`, then follow `docs/upgrading.md`, step 5. With a
   deployed database, keep your `Migrations/` and add one on top
   (`./scripts/ef.sh migrations add RefreshTokenRevokedAt --project src/Infrastructure/<Name>.Persistence`):
-  it adds one nullable column and moves no data. Tokens revoked before the upgrade carry only the
-  consumed marker, so each of them presented again still counts as a replay until its row is swept
+  it adds one nullable column and moves no data. Tokens revoked before the upgrade, or by an instance of the
+  previous version while both run, carry the consumed marker, so each of them presented again still
+  counts as a replay until its row is swept
   (at most `Retention:DeadRefreshTokenAge` after it was revoked, 30 days by default). Apply the migration before
   the new version serves a request (the migration worker does it at deploy): every sign-in, refresh,
   logout, sign-out everywhere and sweep now reads or writes the new column. Then replace every instance
   of the API at once, or accept that for as long as two versions run side by side an instance of the
-  previous one still rotates a token the new one revoked.
+  previous one still rotates a token the new one revoked, and marks what it revokes as consumed.
 
 ## [0.2.0] - 2026-11-15
 
