@@ -9,6 +9,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.DataProtection;
@@ -22,6 +23,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.JSInterop;
+using Microsoft.JSInterop.Infrastructure;
 using Shouldly;
 using Trellis.Api.Contracts.Auth;
 using Trellis.ApiTests.InProcess;
@@ -219,6 +222,30 @@ public sealed partial class WebSessionTests
         // TestServer does not check header characters; Kestrel refuses a non-ASCII header value, which is why
         // the endpoint never sends one (the session would start and the answer would be a 500).
         Ascii.IsValid(sent).ShouldBeTrue("the Location is ASCII, as Kestrel requires");
+    }
+
+    [Fact]
+    public async Task A_sign_in_whose_form_script_the_browser_never_loads_fails_at_the_call_timeout()
+    {
+        await using var host = new SessionWebHost();
+        await using AsyncServiceScope circuit = host.Services.CreateAsyncScope();
+        using var browser = new SilentBrowser(callTimeout: TimeSpan.FromMilliseconds(200));
+        var sessionHost = new WebSessionHost(
+            host.Sessions,
+            circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>(),
+            circuit.ServiceProvider.GetRequiredService<NavigationManager>(),
+            browser);
+
+        // No token, as the sign-in page calls it (Login.razor). The browser never answers, as when the connection
+        // drops between the API's answer and the import: the call is not sent again after a reconnect.
+        Task start = sessionHost.StartSessionAsync(Valid(host), "refresh-1", returnUrl: null, CancellationToken.None);
+
+        await Should.ThrowAsync<TimeoutException>(() => Within(start));
+        start.IsFaulted.ShouldBeTrue(
+            "the sign-in ends at the runtime's call timeout instead of waiting for good: the fact's own wait ran out first");
+        start.Exception?.InnerException.ShouldBeOfType<TimeoutException>(
+            "said as a failure, which the page's error boundary shows: a component drops a handler that ends cancelled without a render");
+        browser.Calls.ShouldBe(1, "the form's script was asked for once and nothing was posted");
     }
 
     // ---- the page a session is answered with ----
@@ -1027,6 +1054,24 @@ internal sealed class Hold
     {
         _arrived.TrySetResult();
         await _released.Task.WaitAsync(cancellationToken);
+    }
+}
+
+/// <summary>A browser that never answers a JS call: what a circuit's runtime meets when the connection drops mid-call.</summary>
+internal sealed class SilentBrowser : JSRuntime
+{
+    private int _calls;
+
+    public SilentBrowser(TimeSpan callTimeout) => DefaultAsyncTimeout = callTimeout;
+
+    /// <summary>How many calls were sent to the browser.</summary>
+    public int Calls => Volatile.Read(ref _calls);
+
+    protected override void BeginInvokeJS(long taskId, string identifier, string? argsJson, JSCallResultType resultType, long targetInstanceId)
+        => Interlocked.Increment(ref _calls);
+
+    protected override void EndInvokeDotNet(DotNetInvocationInfo invocationInfo, in DotNetInvocationResult invocationResult)
+    {
     }
 }
 
