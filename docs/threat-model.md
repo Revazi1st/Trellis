@@ -101,9 +101,10 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   per minute (refreshes are unaffected). Widening it means trusting the web host as a proxy, per
   environment, or a BFF (ADR-0021, ADR-0007).
 - **The web UI's Content-Security-Policy restricts scripts, styles, plugins, the base address, form
-  targets and framing, and nothing else** — *open*. It names no `default-src`, so image, font and
-  connection sources are not restricted. Adding one needs a source for the `data:` icon and for the
-  circuit's WebSocket, and a browser run that proves the pages still work (ADR-0021's amendment).
+  targets and who may frame it, and nothing else** — *open*. It names no `default-src`, so image,
+  font, media and connection sources, and what a page may embed in a frame, are not restricted.
+  Adding one needs a source for the `data:` icon and for the circuit's WebSocket, and a browser run
+  that proves the pages still work (ADR-0021's amendment).
 - **Personal data in outbox rows** — *open*. `InvoicePaidDomainEvent` carries the customer e-mail,
   so outbox payloads hold personal data until processed and then for `Retention` windows (3 days
   processed, 30 days dead-lettered), longer in backups. Prefer ids over personal data in event

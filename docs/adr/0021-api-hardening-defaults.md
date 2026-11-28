@@ -170,8 +170,9 @@ decision recorded it; this is that record.
 `Content-Security-Policy: script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`,
 with `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`
 (not the API's `no-referrer`, so the app's own POSTs keep their `Origin`). It names no `default-src`:
-image, font and connection sources are not restricted, and adding one is a decision of its own, since
-the `data:` icon and the circuit's WebSocket would each need a source.
+image, font, media and connection sources, and what a page may embed in a frame, are not restricted;
+adding one is a decision of its own, since the `data:` icon and the circuit's WebSocket would each need
+a source.
 
 **`style-src` is new.** Until this amendment the policy had no `style-src`, so every style source was
 allowed, inline included. The reason was one element: when a circuit's connection drops,
