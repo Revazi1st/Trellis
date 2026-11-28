@@ -122,6 +122,17 @@ environment/secret store (see [deployment.md](deployment.md)).
 ## Running the app
 
 Seeded admin for every option below: `admin@example.com` / `Admin123!`.
+<!--#if (IncludeUI) -->
+
+The web host keeps each browser's session in its memory, so restarting it (a rebuild, a restart of the
+AppHost) signs you out. On a Development host reached over plain HTTP the session cookie is set without
+`Secure`, so every browser keeps it. A cookie ignores the port: every application on `localhost` is sent
+this one, and two of them that use the same cookie name share it, so to stay signed in to two of your
+projects at once, give one of them another `Session__CookieName`. Behind a tunnel or a forwarded port
+that rewrites the host name (a cloud development environment), the web host refuses the browser's posts
+and its circuit with a 403 until `Session__PublicOrigins__0` names the origin in the browser's bar
+(`docs/deployment.md`, *The web session*).
+<!--#endif -->
 
 ### From the IDE, in the dev container (no local SDK)
 
@@ -330,17 +341,11 @@ With `UI_TESTS_BASE_URL` (the dev container), the application you name must be o
 database: the test fails on a list that holds anything but the seed.
 
 A test signs in through `Session.SignInAsAdminAsync`. The web host keeps the session and the browser
-holds a cookie that names it, so a signed-in test may open any address, reload, or open a second page in the
-same browser context; a new context is a new browser, signed out. The API allows ten sign-ins a minute
-from one address and every browser test signs in from the web host's, so a test signs in once and a
-class that visits many protected pages shares what it signed in with (the proof's cases share one
-signed-in page). The tests drive a Development host over plain HTTP on `localhost`; there, and only
-there, the session cookie is set without `Secure`, so every browser keeps it. A cookie ignores the port:
-every application on `localhost` is sent this one, and two of them that use the same cookie name share
-it, so to stay signed in to two of your projects at once, give one of them another `Session__CookieName`.
-Behind a tunnel or a forwarded port that rewrites the host name (a cloud development environment), the
-web host refuses the browser's posts and its circuit with a 403: set `Session__PublicOrigins__0` to the
-origin in the browser's bar (`docs/deployment.md`, *The web session*).
+holds a cookie that names it, so a signed-in test may open any address, reload, or open a second page in
+the same browser context; a new context is a new browser, signed out. The API allows ten sign-ins a
+minute from one address and every browser test signs in from the web host's, so a test signs in once and
+a class that visits many protected pages shares what it signed in with (the proof's cases share one
+signed-in page).
 <!--#endif -->
 
 ## Tests
