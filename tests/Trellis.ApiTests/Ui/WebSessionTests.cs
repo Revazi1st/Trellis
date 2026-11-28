@@ -2,6 +2,7 @@
 extern alias webhost;
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
@@ -123,6 +124,9 @@ public sealed partial class WebSessionTests
     [InlineData("no token field")]
     [InlineData("a token from another browser's page")]
     [InlineData("the token with no antiforgery cookie")]
+    [InlineData(TokenInAHeader + "a JSON body")]
+    [InlineData(TokenInAHeader + "multipart without a boundary")]
+    [InlineData(TokenInAHeader + "1100 form fields")]
     public async Task A_session_start_without_a_valid_antiforgery_token_starts_nothing(string post)
     {
         await using var host = new SessionWebHost();
@@ -138,6 +142,7 @@ public sealed partial class WebSessionTests
         using HttpResponseMessage refused = post switch
         {
             "no token field" => await PostStartAsync(browser, token: null, ticket, "invoices/42"),
+            _ when post.StartsWith(TokenInAHeader, StringComparison.Ordinal) => await PostWithTheTokenInAHeaderAsync(browser, token, post[TokenInAHeader.Length..]),
             _ => await PostStartAsync(other, token, ticket, "invoices/42"),
         };
 
@@ -880,6 +885,36 @@ public sealed partial class WebSessionTests
             Content = new FormUrlEncodedContent(fields),
         };
         request.Headers.Add("Origin", origin ?? browser.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        return await browser.SendAsync(request, Ct);
+    }
+
+    private const string TokenInAHeader = "the token in a header, with ";
+
+    /// <summary>
+    /// A post to <c>/session/start</c> whose valid antiforgery token is in the <c>RequestVerificationToken</c> header,
+    /// which the framework reads before the form, and whose body cannot be read as the form: <paramref name="body"/>.
+    /// </summary>
+    private static async Task<HttpResponseMessage> PostWithTheTokenInAHeaderAsync(HttpClient browser, string token, string body)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(SessionEndpoints.StartPath, UriKind.Relative));
+        switch (body)
+        {
+            case "a JSON body":
+                request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                break;
+            case "multipart without a boundary":
+                request.Content = new StringContent("x", Encoding.UTF8);
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("multipart/form-data");
+                break;
+            default:
+                // More fields than the framework's form limit of 1024.
+                request.Content = new FormUrlEncodedContent(Enumerable.Range(0, 1100)
+                    .Select(static field => new KeyValuePair<string, string>(string.Create(CultureInfo.InvariantCulture, $"field{field}"), "x")));
+                break;
+        }
+
+        request.Headers.Add("Origin", browser.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        request.Headers.Add("RequestVerificationToken", token);
         return await browser.SendAsync(request, Ct);
     }
 

@@ -39,7 +39,15 @@ internal static class SessionEndpoints
             return;
         }
 
-        IFormCollection form = await context.Request.ReadFormAsync(context.RequestAborted);
+        // The token may come in a header, which the framework reads first, and then nothing has read the body yet.
+        IFormCollection? form = await ReadFormAsync(context.Request, context.RequestAborted);
+        if (form is null)
+        {
+            SessionLog.StartRefused(logger, SessionStartRefusal.Antiforgery);
+            SeeOther(context, LoginRedirect.From(null));
+            return;
+        }
+
         string? returnUrl = LoginRedirect.LocalReturnUrl(Single(form[ReturnUrlField]));
         // A header value is ASCII on Kestrel, and an address this application made is percent-encoded already.
         if (returnUrl is not null && !Ascii.IsValid(returnUrl))
@@ -82,6 +90,24 @@ internal static class SessionEndpoints
         {
             // Best-effort, like sign-out: a failure leaves a token nobody holds, which runs out by itself.
             _ = await authApi.LogoutAsync(new LogoutRequest(refreshToken), cancellationToken);
+        }
+    }
+
+    /// <summary>The posted form; null for a body that is not a form, or one the framework will not read (a missing boundary, over the form limits).</summary>
+    private static async Task<IFormCollection?> ReadFormAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!request.HasFormContentType)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await request.ReadFormAsync(cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
         }
     }
 
