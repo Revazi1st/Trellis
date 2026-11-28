@@ -59,7 +59,14 @@ public sealed partial class WebSessionTests
 
     private static readonly HashSet<string> SafeMethods = new(StringComparer.OrdinalIgnoreCase) { "GET", "HEAD", "OPTIONS", "TRACE" };
 
+    /// <summary>How long a fact waits for a refresh it holds or releases: a broken lock fails the fact instead of hanging it.</summary>
+    private static readonly TimeSpan HoldLimit = TimeSpan.FromSeconds(10);
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Task Within(Task task) => task.WaitAsync(HoldLimit, Ct);
+
+    private static Task<T> Within<T>(Task<T> task) => task.WaitAsync(HoldLimit, Ct);
 
     // ---- the one endpoint that writes the cookie ----
 
@@ -356,11 +363,11 @@ public sealed partial class WebSessionTests
             Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
             AsyncServiceScope circuit = CircuitOf(host, session);
             Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
-            await hold.Arrived.WaitAsync(Ct);
+            await Within(hold.Arrived);
 
             await circuit.DisposeAsync();
             hold.Release();
-            await rotation.WaitAsync(Ct);
+            await Within(rotation);
 
             session.Tokens?.RefreshToken.ShouldBe("refresh-2", "a rotation that outlives its circuit still stores the pair it was issued");
             host.Clock.Advance(TimeSpan.FromMinutes(16));
@@ -383,11 +390,11 @@ public sealed partial class WebSessionTests
         await using AsyncServiceScope second = CircuitOf(host, session);
 
         Task<string?> held = first.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
-        await hold.Arrived.WaitAsync(Ct);
+        await Within(hold.Arrived);
         Task<string?> asking = second.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
         hold.Release();
 
-        string?[] tokens = await Task.WhenAll(held, asking);
+        string?[] tokens = await Within(Task.WhenAll(held, asking));
         tokens.All(token => token == rotated).ShouldBeTrue("both circuits hand out the rotated access token");
         host.AuthApi.Refreshes.ShouldBe(["refresh-1"], Case.Sensitive, "the session's refresh token is presented once: twice is a replay, and the API revokes every token of the user");
         session.Tokens?.RefreshToken.ShouldBe("refresh-2");
@@ -403,12 +410,12 @@ public sealed partial class WebSessionTests
         Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
         AsyncServiceScope circuit = CircuitOf(host, session);
         Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
-        await hold.Arrived.WaitAsync(Ct);
+        await Within(hold.Arrived);
 
         // The scope ends first (a page request's scope, or a circuit the page left), then the API answers.
         await circuit.DisposeAsync();
         hold.Release();
-        await rotation.WaitAsync(Ct);
+        await Within(rotation);
 
         session.Tokens?.RefreshToken.ShouldBe("refresh-2", "the rotated pair is stored, though its scope has gone");
         await using AsyncServiceScope next = CircuitOf(host, session);
@@ -522,13 +529,13 @@ public sealed partial class WebSessionTests
             string rotated = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
             Hold hold = host.AuthApi.HoldFirstRefresh(new TokenResponse(rotated, "refresh-2", 900));
             Task<string?> rotation = circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>().GetValidAccessTokenAsync(Ct).AsTask();
-            await hold.Arrived.WaitAsync(Ct);
+            await Within(hold.Arrived);
 
             host.Clock.Advance(TimeSpan.FromDays(30) + TimeSpan.FromSeconds(1));
             host.Sessions.Sweep().ShouldBe(1, "the sweep ends the session while its refresh is in flight");
             hold.Release();
 
-            (await rotation.WaitAsync(Ct)).ShouldBeNull("a rotation that finishes after the end hands out nothing");
+            (await Within(rotation)).ShouldBeNull("a rotation that finishes after the end hands out nothing");
             session.Tokens.ShouldBeNull("and stores nothing");
         }
 
@@ -902,6 +909,12 @@ internal sealed class SessionWebHost(params (string Key, string Value)[] setting
         {
             services.AddSingleton<TimeProvider>(Clock);
             services.AddScoped<IAuthApiClient>(_ => AuthApi);
+            // The facts call Sweep() themselves: the minute sweep would run on the machine's timer, between a
+            // fact's clock move and its own sweep.
+            foreach (ServiceDescriptor sweeper in services.Where(static descriptor => descriptor.ImplementationType == typeof(SessionSweeper)).ToList())
+            {
+                services.Remove(sweeper);
+            }
         });
     }
 }
