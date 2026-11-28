@@ -91,8 +91,8 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   moves the package in a group of its own, and ADR-0011, ADR-0029 and ADR-0032 carry dated amendments.
 - **A sign-in that survives a reload** (with the UI). The web host now keeps a signed-in user's session
   on its own side and gives the browser a cookie that names it, so a reload, a new tab, a typed
-  address and a lost connection keep the user signed in; before, each of them led back to the sign-in
-  page. Signing out in one tab signs out every tab. A session ends after 7 days without use or 30 days in
+  address and a reconnect the server refused keep the user signed in; before, each of them led back to
+  the sign-in page. Signing out in one tab signs out every tab. A session ends after 7 days without use or 30 days in
   all (`Session__IdleTimeoutHours`, `Session__AbsoluteLifetimeDays`), and when the web host restarts:
   sessions are kept in its memory, on one instance (`docs/deployment.md`, *The web session*). The API is
   unchanged. Behind a reverse proxy, the web host needs HTTPS at the edge, `X-Forwarded-Proto`, and the
