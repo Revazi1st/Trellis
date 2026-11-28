@@ -20,6 +20,7 @@ namespace Trellis.ArchitectureTests;
 /// <item>every class a page uses has a rule, every rule has its subsection in the doc, and the doc names
 /// no class the stylesheet lacks;</item>
 /// <item>every <c>var(--x)</c> a stylesheet reads is declared;</item>
+/// <item>nothing in the two stylesheets moves: no animation, no transition, no <c>@keyframes</c>;</item>
 /// <item>the doc's token tables and the token file name the same tokens;</item>
 /// <item>the token export (<c>scripts/export-design-tokens.sh</c>) writes every token in the file's order,
 /// a colour as its light and dark value, with the Role cell of its row in the doc, and stops rather than
@@ -288,6 +289,30 @@ public sealed partial class DesignSystemTests
 
         UndeclaredVariablesIn(sheet, declared).ShouldBe(["app.css:1: var(--inkk)"]);
     }
+
+    [Fact]
+    public void Nothing_in_the_stylesheets_moves()
+    {
+        List<string> violations = [.. new[] { TokenFile.Value, Stylesheet.Value }
+            .SelectMany(static sheet => MotionIn(sheet.Code).Select(hit => $"{sheet.RelativePath}:{sheet.LineOf(hit.Index)}: {hit.Text}"))];
+
+        violations.ShouldBeEmpty(
+            "nothing moves (docs/design-system.md, Scales and rules): a state changes at once, so a picture of a state is the state and "
+            + "nothing is read mid-fade. Show the state with a class and its rule, without an animation, a transition or @keyframes");
+    }
+
+    /// <summary>
+    /// Positive control for the motion scan: an animation, a transition (by its shorthand or a longhand) and
+    /// a keyframes block are found; an opacity and a display, which change at once, are not.
+    /// </summary>
+    [Theory]
+    [InlineData(".a { animation: fade 1s; }", true)]
+    [InlineData(".a { transition-duration: .2s; }", true)]
+    [InlineData("@keyframes fade { from { opacity: 0; } }", true)]
+    [InlineData("button:disabled { opacity: .6; }", false)]
+    [InlineData(".reconnect-wait { display: none; }", false)]
+    public void The_scan_flags_an_animation_a_transition_and_keyframes(string css, bool flagged)
+        => MotionIn(css).Any().ShouldBe(flagged);
 
     [Fact]
     public void The_design_doc_and_the_token_file_name_the_same_tokens()
@@ -645,6 +670,10 @@ public sealed partial class DesignSystemTests
             .Where(static span => WholeToken().IsMatch(span))
             .Select(static span => span[2..]);
 
+    /// <summary>Every animation or transition declaration and every <c>@keyframes</c> block, with where it starts.</summary>
+    private static IEnumerable<Hit> MotionIn(string css)
+        => Motion().Matches(css).Select(static m => new Hit(m.Index, m.Value)).OrderBy(static hit => hit.Index);
+
     private static IEnumerable<string> DeclaredVariablesIn(string css)
         => VariableDeclaration().Matches(css).Select(static m => m.Groups["name"].Value);
 
@@ -836,6 +865,10 @@ public sealed partial class DesignSystemTests
 
     [GeneratedRegex(@"<style\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex StyleElement();
+
+    /// <summary>An animation or a transition declaration, shorthand or longhand, and a keyframes block.</summary>
+    [GeneratedRegex(@"\banimation(?:-[a-z-]+)?\s*:|\btransition(?:-[a-z-]+)?\s*:|@keyframes\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Motion();
 
     /// <summary>A class attribute whose value is static: no <c>@</c> in it.</summary>
     [GeneratedRegex(@"\bclass\s*=\s*""(?<classes>[^""@]*)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
