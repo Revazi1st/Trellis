@@ -32,9 +32,11 @@ A MAUI mobile head is **not** part of the template (it needs the `maui` workload
 now a circuit's view of a session the host keeps for the browser (ADR-0007's amendment on the web
 session), and the seam grew to what that needs, still with no host-specific API in this library:
 
-- `ITokenStore.LockAsync`: the one place a pair is rotated or forgotten. A pair may be shared (every
-  circuit of one browser session), and a refresh token is single-use, so the lock belongs to whoever
-  knows who shares the pair: the host. `TokenGate` is the lock a host hands out.
+- `ITokenStore.LockAsync`: the one place this library rotates a pair or forgets it at a sign-out. A host
+  may also drop a pair by itself when its session runs out, without the lock; a rotation in flight then
+  stores nothing. A pair may be shared (every circuit of one browser session), and a refresh token is
+  single-use, so the lock belongs to whoever knows who shares the pair: the host. `TokenGate` is the lock
+  a host hands out.
 - `ISessionHost`: what "start a session with this pair and go there" and "end it and go to sign-in"
   mean. In a browser the first ends in a form post, because only an HTTP response can write a cookie; in
   a process that holds its own tokens it is "store, announce, navigate", which is the default

@@ -250,7 +250,9 @@ that browser finds the session through the cookie (`SessionAuthenticationStatePr
 `SessionTokenStore`), so a reload keeps the user signed in. A page asked for with a live session is
 rendered by its circuit, not into the HTTP response. Every circuit of a session shares one pair and
 rotates it through one lock (`ITokenStore.LockAsync`): a refresh token is single-use, and the API
-answers a second presentation by revoking every token of the user. A session ends after 7 days without
+answers a second presentation by revoking every token of the user. A rotation and a sign-out act on the
+session whose lock they entered, also when the circuit reconnects under another cookie (or none)
+meanwhile. A session ends after 7 days without
 use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), and with the web
 host's process, since it is kept in memory (`docs/deployment.md`, *The web session*).
 
