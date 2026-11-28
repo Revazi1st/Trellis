@@ -358,7 +358,7 @@ public sealed partial class WebSessionTests
         host.AuthApi.Refreshes.ShouldBeEmpty();
         AuthenticationState state = await provider.GetAuthenticationStateAsync();
         state.User.Identity?.IsAuthenticated.ShouldBe(true, "the first ask reads the session's pair");
-        state.User.FindFirst("sub")?.Value.ShouldBe("circuit-user");
+        state.User.FindFirst("sub").ShouldNotBeNull().Value.ShouldBe("circuit-user");
         state.User.IsInRole("invoices:read").ShouldBeTrue("the token's permissions are the state's roles");
 
         handedTheUser.SetAuthenticationState(StateOf(UserOf(session)));
