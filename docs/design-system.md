@@ -392,7 +392,8 @@ the framework builds an overlay of its own with an inline style, which the host'
 Content-Security-Policy refuses.
 
 The dialog is named by its heading (`aria-labelledby`) and described by its first line
-(`aria-describedby`, a `role="status"` line, as a loading placeholder is); Retry is a `type="button"`
+(`aria-describedby`, a `role="status"` line, as a loading placeholder is), and by the failed sentence
+once that replaces it; Retry is a `type="button"`
 button that takes the focus when it appears and is described by the sentence above it, and it reads
 "Retrying…" while an attempt runs and ignores a second press; the seconds
 are not a live region, so a screen reader is not interrupted every second; Escape does not close the

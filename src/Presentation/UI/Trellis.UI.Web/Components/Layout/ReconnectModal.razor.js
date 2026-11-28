@@ -16,6 +16,7 @@ dialog.addEventListener("components-reconnect-state-changed", (event) => {
   switch (event.detail.state) {
     case "show":
       down = true;
+      dialog.setAttribute("aria-describedby", "reconnect-status");
       if (!dialog.open) dialog.showModal();
       break;
     case "hide":
@@ -28,6 +29,8 @@ dialog.addEventListener("components-reconnect-state-changed", (event) => {
     case "resume-failed":
       // A reconnect loop the framework has already let go of can still report failed after hide.
       if (!down) break;
+      // The first line is hidden now, and a hidden line named by aria-describedby still describes the dialog.
+      dialog.setAttribute("aria-describedby", "reconnect-failed");
       // The automatic attempts are over (or, from .NET 11, the server paused the circuit): Retry is showing.
       retryButton.focus();
       document.addEventListener("visibilitychange", retryWhenVisible);

@@ -157,6 +157,7 @@ public sealed partial class DesignSystemProofTests
 
             await page.EvaluateAsync(ShowTheFailedState);
             await Assertions.Expect(open, "the failed state the case set").ToHaveClassAsync(FailedClass);
+            await Assertions.Expect(open, "the failed state describes the dialog by its sentence").ToHaveAttributeAsync("aria-describedby", "reconnect-failed");
             await Assertions.Expect(open.Locator(".reconnect-trying"), "the failed state replaces the first line").ToBeHiddenAsync();
             await Assertions.Expect(open.Locator("p.reconnect-failed"), "the failed state shows its sentence").ToBeVisibleAsync();
             ILocator retry = open.Locator("button#components-reconnect-button");
