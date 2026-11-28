@@ -169,15 +169,18 @@ public sealed partial class UiConventionTests
     }
 
     /// <summary>
-    /// Positive control for the inline-style scan, one reader per kind of file: a style attribute, a style
-    /// element and Virtualize (alone or through QuickGrid) in a page; an attribute named style and markup
+    /// Positive control for the inline-style scan, one reader per kind of file: a style attribute (its name in
+    /// lower or upper case), a style element, an attribute named style in the page's C# (an @attributes
+    /// dictionary) and Virtualize (alone or through QuickGrid) in a page; an attribute named style and markup
     /// carrying one in C#; setAttribute('style'), a style element created and markup carrying a style in a
     /// script, are found; a class, a variable named style, the style property, a data attribute and a class
     /// switched from script are not.
     /// </summary>
     [Theory]
     [InlineData("Pages/Planted.razor", "<p style=\"margin: 0\">x</p>", true)]
+    [InlineData("Pages/Planted.razor", "<p STYLE=\"margin: 0\">x</p>", true)]
     [InlineData("Pages/Planted.razor", "<style>.a { }</style>", true)]
+    [InlineData("Pages/Planted.razor", "private readonly Dictionary<string, object> _extra = new() { [\"style\"] = \"margin: 0\" };", true)]
     [InlineData("Pages/Planted.razor", "<Virtualize Items=\"_rows\" Context=\"row\">", true)]
     [InlineData("Pages/Planted.razor", "<QuickGrid Items=\"_rows\" Virtualize=\"true\">", true)]
     [InlineData("Pages/Planted.razor", "<p class=\"hint\">x</p>", false)]
@@ -296,10 +299,11 @@ public sealed partial class UiConventionTests
     private static partial Regex InlineScript();
 
     /// <summary>
-    /// In a page: a <c>style</c> attribute, a style element (in any case), <c>&lt;Virtualize&gt;</c>, and
-    /// <c>Virtualize="true"</c> on a grid, which writes the same attributes.
+    /// In a page: a <c>style</c> attribute and a style element (each in any case, as HTML reads them), an attribute
+    /// named <c>"style"</c> in the page's C# (an <c>@attributes</c> dictionary, <c>AddAttribute</c>),
+    /// <c>&lt;Virtualize&gt;</c>, and <c>Virtualize="true"</c> on a grid, which writes the same attributes.
     /// </summary>
-    [GeneratedRegex(@"\bstyle\s*=|(?i:<style\b)|<Virtualize\b|\bVirtualize\s*=\s*""?@?\(?true\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?i:\bstyle\s*=)|""style""|(?i:<style\b)|<Virtualize\b|\bVirtualize\s*=\s*""?@?\(?true\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex RazorInlineStyle();
 
     /// <summary>In C#: an attribute named <c>"style"</c>, a style element in a string, and markup in a string that carries a style attribute.</summary>
