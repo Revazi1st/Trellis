@@ -206,14 +206,14 @@ public sealed partial class DesignSystemProofTests
             {
                 await page.SetViewportSizeAsync(width, ViewportHeight);
                 await page.EmulateMediaAsync(new() { ColorScheme = scheme is Dark ? ColorScheme.Dark : ColorScheme.Light });
+                await KeepAndCheckAsync(page, $"reconnect-{state}-{width}-{scheme}",
+                    $"the reconnect dialog ({state}) over {Login} at {width} px in {scheme}");
                 // A modal dialog is in the top layer and the document behind it cannot scroll: the proof step's
                 // sideways-scroll check cannot see a dialog wider than the window, so its box is held here.
                 LocatorBoundingBoxResult? box = await page.Locator($"{ReconnectDialog}[open]").BoundingBoxAsync();
                 box.ShouldNotBeNull($"the reconnect dialog ({state}) is not on the page at {width} px");
                 box.X.ShouldBeGreaterThanOrEqualTo(0f, $"the reconnect dialog ({state}) starts left of a {width} px window");
                 (box.X + box.Width).ShouldBeLessThanOrEqualTo(width, $"the reconnect dialog ({state}) is wider than a {width} px window");
-                await KeepAndCheckAsync(page, $"reconnect-{state}-{width}-{scheme}",
-                    $"the reconnect dialog ({state}) over {Login} at {width} px in {scheme}");
             }
         }
     }
