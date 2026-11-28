@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Shouldly;
 using Xunit;
 
@@ -16,11 +17,14 @@ namespace Trellis.ApiTests.Ui;
 /// failure: the error page exists and renders statically (no circuit to fail again), pages carry the
 /// circuit-failure bar and the theme switch with its script, and a closing circuit revokes its session.
 /// Every response carries the host's security headers, its Content-Security-Policy taking styles from the
-/// host's own stylesheets alone (ADR-0021's amendment); every page carries the reconnect
+/// host's own stylesheets alone (ADR-0021's amendment), and they are the same in every environment: a
+/// Development host, the one the browser proof drives, sends the same four on a page and on the dialog's
+/// script, which it serves too. Every page carries the reconnect
 /// dialog Blazor looks for when a circuit's connection drops, outside the interactive root, and loads the
 /// dialog's script, which the host serves. No API behind it: these pages make no call.
 /// </summary>
-public sealed class WebHostTests(WebHostTests.ProductionWebHost host) : IClassFixture<WebHostTests.ProductionWebHost>
+public sealed class WebHostTests(WebHostTests.ProductionWebHost host, WebHostTests.DevelopmentWebHost development)
+    : IClassFixture<WebHostTests.ProductionWebHost>, IClassFixture<WebHostTests.DevelopmentWebHost>
 {
     private const string ThemeScript = "<script src=\"_content/Trellis.UI.Common/theme.js\"></script>";
 
@@ -54,6 +58,39 @@ public sealed class WebHostTests(WebHostTests.ProductionWebHost host) : IClassFi
         string policy = response.Headers.GetValues("Content-Security-Policy").ShouldHaveSingleItem();
         StyleProblemsIn(policy).ShouldBeEmpty($"the Content-Security-Policy on {path}: {policy}");
         policy.ShouldBe(Policy, StringComparer.Ordinal, $"the Content-Security-Policy on {path} (UI.Web Program.cs; ADR-0021's amendment)");
+        response.Headers.GetValues("X-Frame-Options").ShouldHaveSingleItem().ShouldBe("DENY");
+        response.Headers.GetValues("X-Content-Type-Options").ShouldHaveSingleItem().ShouldBe("nosniff");
+        response.Headers.GetValues("Referrer-Policy").ShouldHaveSingleItem().ShouldBe("same-origin");
+    }
+
+    /// <summary>
+    /// The browser proof drives a Development host (the AppHost sets the web host's environment), so what it
+    /// proves of the policy holds for production only while Development sends the same: one string, no
+    /// environment branch (ADR-0021's amendment, Development). <paramref name="shownInDevelopmentOnly"/> is
+    /// text the response carries in Development alone, so a row cannot pass on a host that stayed Production.
+    /// </summary>
+    [Theory]
+    [InlineData("/login", "Admin123!")]
+    [InlineData("/Components/Layout/ReconnectModal.razor.js", null)]
+    public async Task The_Development_host_the_browser_proof_drives_sends_the_same_policy_and_serves_the_reconnect_script(
+        string path, string? shownInDevelopmentOnly)
+    {
+        development.Services.GetRequiredService<IHostEnvironment>().EnvironmentName
+            .ShouldBe(Environments.Development, "the fixture boots UI.Web in Development, as the browser proof runs it");
+        using HttpClient client = development.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, $"GET {path} on a Development host");
+        if (shownInDevelopmentOnly is not null)
+        {
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            body.ShouldContain(shownInDevelopmentOnly, customMessage: $"GET {path}: Development for real, the seeded-admin hint shows only there");
+        }
+
+        string policy = response.Headers.GetValues("Content-Security-Policy").ShouldHaveSingleItem();
+        StyleProblemsIn(policy).ShouldBeEmpty($"the Content-Security-Policy of a Development host on {path}: {policy}");
+        policy.ShouldBe(Policy, StringComparer.Ordinal, $"the Content-Security-Policy on {path} is the same in every environment (ADR-0021's amendment, Development)");
         response.Headers.GetValues("X-Frame-Options").ShouldHaveSingleItem().ShouldBe("DENY");
         response.Headers.GetValues("X-Content-Type-Options").ShouldHaveSingleItem().ShouldBe("nosniff");
         response.Headers.GetValues("Referrer-Policy").ShouldHaveSingleItem().ShouldBe("same-origin");
@@ -256,6 +293,12 @@ public sealed class WebHostTests(WebHostTests.ProductionWebHost host) : IClassFi
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
             => builder.UseEnvironment("Production").UseStaticWebAssets();
+    }
+
+    /// <summary>UI.Web booted in Development, as the AppHost runs it for the browser proof.</summary>
+    public sealed class DevelopmentWebHost : WebApplicationFactory<webhost::Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.UseEnvironment("Development");
     }
 }
 #endif

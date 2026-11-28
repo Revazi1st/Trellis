@@ -29,6 +29,13 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
     private const string Light = "light";
     private const string Dark = "dark";
 
+    /// <summary>
+    /// The web host's Content-Security-Policy. It repeats the string of UI.Web's <c>Program.cs</c> because the
+    /// browser tests reference no project of src/; <c>WebHostTests</c> pins the host to the same string.
+    /// </summary>
+    private const string Policy =
+        "script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
     private const int Phone = 400;
     private const int Laptop = 1280;
     private const int ViewportHeight = 900;
@@ -258,7 +265,10 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
         switch (address)
         {
             case Login or Register:
-                await page.GotoAsync($"{await app.WebBaseUrlAsync()}/{address}");
+                IResponse? response = await page.GotoAsync($"{await app.WebBaseUrlAsync()}/{address}");
+                response.ShouldNotBeNull($"no response for /{address}");
+                (await response.HeaderValueAsync("content-security-policy")).ShouldBe(Policy, StringComparer.Ordinal,
+                    $"/{address} was not served under the host's Content-Security-Policy: without it the collector hears nothing and the proof step proves nothing");
                 // Wait for the Blazor Server circuit to attach: the page is the interactive one from here.
                 await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
                 await page.Locator("h1").WaitForAsync(new() { Timeout = 15_000 });
