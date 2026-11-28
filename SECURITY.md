@@ -19,8 +19,12 @@ review these before production:
   per environment (never the sample dev value). Rotate regularly.
 - **Seeded admin** — the `Seed:Admin*` credentials are dev-only; override or disable
   seeding in production.
-- **Blazor Server auth** is demo-grade (per-circuit token); use a BFF / cookie flow
-  for production (see ADR-0007).
+- **The web UI's session** is kept in the web host's memory, on one instance, behind a
+  `Secure`, `HttpOnly` cookie that names it (ADR-0007's amendment on the web session; the
+  cookie drops `Secure` only on a Development host reached over plain HTTP): a restart of
+  the web host signs everybody out, and the cookie has no `__Host-` prefix unless you set
+  one. `docs/threat-model.md` lists both under *Known gaps*, and `docs/deployment.md`,
+  *The web session*, says what a deployment owes it.
 - **Health endpoints** return only overall status; if you add detailed checks, secure
   the endpoints.
 - **Dependency hygiene** — NuGet audit runs on the full graph; the license-ceiling
