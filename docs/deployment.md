@@ -153,7 +153,9 @@ internal network. Then:
 ### The web session
 
 The web host signs a user in at the API and keeps the session on its own side: the API's token pair in
-its memory, and in the browser one cookie (`web-session`) that names it. What that asks of a deployment:
+its memory, and in the browser a cookie (`web-session`) that names it. Its pages also set the framework's
+antiforgery cookie (`.AspNetCore.Antiforgery.*`), which the sign-in's form post needs, so an edge that
+filters cookies passes both. What that asks of a deployment:
 
 - **HTTPS at the edge.** Outside development the cookie is `Secure`, and a browser keeps a `Secure`
   cookie from an HTTPS page, not from a plain-HTTP address: without TLS in front, a sign-in succeeds and

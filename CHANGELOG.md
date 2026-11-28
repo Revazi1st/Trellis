@@ -90,7 +90,7 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   nothing to what you ship. `LicenseCeilingTests` holds the reference to that one project, Dependabot
   moves the package in a group of its own, and ADR-0011, ADR-0029 and ADR-0032 carry dated amendments.
 - **A sign-in that survives a reload** (with the UI). The web host now keeps a signed-in user's session
-  on its own side and gives the browser one cookie that names it, so a reload, a new tab, a typed
+  on its own side and gives the browser a cookie that names it, so a reload, a new tab, a typed
   address and a lost connection keep the user signed in; before, each of them led back to the sign-in
   page. Signing out in one tab signs out every tab. A session ends after 7 days without use or 30 days in
   all (`Session__IdleTimeoutHours`, `Session__AbsoluteLifetimeDays`), and when the web host restarts:
@@ -303,7 +303,7 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 - **The web UI's session moved out of the circuit: a cookie that names a server-side session, a
   same-origin rule, and no revoke when a tab closes** (with the UI). Since 0.1.0 the web host held a
   user's tokens in the page's circuit and revoked the refresh token when the circuit closed. It now
-  keeps them in a session on its own side and gives the browser one cookie holding that session's id,
+  keeps them in a session on its own side and gives the browser a cookie holding that session's id,
   protected with Data Protection and nothing else: `HttpOnly`, `SameSite=Lax`, host-only, and `Secure`
   everywhere but on a Development host reached over plain HTTP. The tokens never reach the browser.
   What comes with a cookie is closed in the same change: a session id is minted only when a sign-in

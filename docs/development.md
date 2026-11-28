@@ -330,7 +330,7 @@ With `UI_TESTS_BASE_URL` (the dev container), the application you name must be o
 database: the test fails on a list that holds anything but the seed.
 
 A test signs in through `Session.SignInAsAdminAsync`. The web host keeps the session and the browser
-holds one cookie for it, so a signed-in test may open any address, reload, or open a second page in the
+holds a cookie that names it, so a signed-in test may open any address, reload, or open a second page in the
 same browser context; a new context is a new browser, signed out. The API allows ten sign-ins a minute
 from one address and every browser test signs in from the web host's, so a test signs in once and a
 class that visits many protected pages shares what it signed in with (the proof's cases share one

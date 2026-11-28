@@ -239,9 +239,11 @@ for 5 s and keeps the user signed in (ADR-0021).
 successful `/auth/login` the page hands the pair to `ISessionHost.StartSessionAsync`. UI.Web parks it
 under a ticket that works once and for a minute, and posts a hidden form of its shell
 (`Authentication/SessionForm.razor`, with an antiforgery token) to `POST /session/start`, which starts
-the session under a new random id, writes the one cookie the browser gets (`web-session`: that id,
-protected; `HttpOnly`, `SameSite=Lax`, and `Secure` everywhere but on a Development host reached over
-plain HTTP) and redirects to the page the user wanted. From then on every page load, tab and circuit of
+the session under a new random id, writes the session cookie (`web-session`: that id, protected;
+`HttpOnly`, `SameSite=Lax`, and `Secure` everywhere but on a Development host reached over plain HTTP)
+and redirects to the page the user wanted. The pages also set the framework's antiforgery cookie
+(`.AspNetCore.Antiforgery.*`: `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS), which that form post
+needs. From then on every page load, tab and circuit of
 that browser finds the session through the cookie (`SessionAuthenticationStateProvider`,
 `SessionTokenStore`), so a reload keeps the user signed in. A page asked for with a live session is
 rendered by its circuit, not into the HTTP response. Every circuit of a session shares one pair and

@@ -144,7 +144,7 @@ and named "BFF/cookies" as the production shape. UI.Web now has that shape, in t
 
 **What it is.** The API is unchanged and stays JWT-only. UI.Web is a confidential client of it: it signs
 a user in with `POST /auth/login`, keeps the access and the refresh token on its own side, in memory, as
-one session, and gives the browser a single cookie that holds that session's id, protected with Data
+one session, and gives the browser a cookie that holds that session's id, protected with Data
 Protection: `HttpOnly`, `SameSite=Lax`, host-only, with no lifetime of its own, and `Secure` everywhere
 but on a Development host reached over plain HTTP, so that any browser keeps a session during local work
 (`WebHostTests` holds the flag on a Production host). The tokens never reach the browser. A reload, a
