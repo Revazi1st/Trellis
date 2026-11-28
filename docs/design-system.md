@@ -393,7 +393,8 @@ Content-Security-Policy refuses.
 
 The dialog is named by its heading (`aria-labelledby`) and described by its first line
 (`aria-describedby`, a `role="status"` line, as a loading placeholder is); Retry is a `type="button"`
-button that takes the focus when it appears and is described by the sentence above it; the seconds
+button that takes the focus when it appears and is described by the sentence above it, and it reads
+"Retrying…" while an attempt runs and ignores a second press; the seconds
 are not a live region, so a screen reader is not interrupted every second; Escape does not close the
 dialog, because the page behind it does nothing until the connection is back. Opening moves the focus
 to the dialog, which is announced by its heading and that line; closing returns it to the element that

@@ -20,6 +20,7 @@ dialog.addEventListener("components-reconnect-state-changed", (event) => {
       break;
     case "hide":
       down = false;
+      document.removeEventListener("visibilitychange", retryWhenVisible);
       dialog.close();
       break;
     case "failed":
@@ -46,7 +47,13 @@ dialog.addEventListener("close", () => {
 
 retryButton.addEventListener("click", retry);
 
+// blazor.web.js does not guard reconnect(), and a second attempt that fails after the first connected stops the first one's connection.
+let retrying = false;
+
 async function retry() {
+  if (retrying) return;
+  retrying = true;
+  retryButton.textContent = "Retrying…";
   document.removeEventListener("visibilitychange", retryWhenVisible);
   try {
     // true: the circuit is back, and the framework reports "hide". false: the server answered and no longer
@@ -62,6 +69,9 @@ async function retry() {
     location.reload();
   } catch {
     document.addEventListener("visibilitychange", retryWhenVisible);
+  } finally {
+    retrying = false;
+    retryButton.textContent = "Retry";
   }
 }
 
