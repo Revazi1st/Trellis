@@ -1,0 +1,18 @@
+@* The host's reconnect dialog (docs/design-system.md, Reconnect dialog; ADR-0021's amendment of 2026-11-28).
+   When a circuit's connection drops, blazor.web.js looks for an element with this id. Finding it, it sets
+   the state as a class on it, writes the seconds to the next attempt into the span below and dispatches
+   components-reconnect-state-changed on it. Finding none, it builds an overlay of its own with an inline
+   style element, which the host's Content-Security-Policy (style-src 'self') refuses. So this element is on
+   every page, outside the interactive root, and it is still there when the circuit is not.
+   The framework never opens the dialog and never reloads the page: the script beside this file does. *@
+<script type="module" src="Components/Layout/ReconnectModal.razor.js"></script>
+
+<dialog id="components-reconnect-modal" aria-labelledby="reconnect-title" aria-describedby="reconnect-status" closedby="none" data-nosnippet>
+    <div class="reconnect">
+        <h2 id="reconnect-title">Connection lost</h2>
+        <p id="reconnect-status" class="reconnect-trying" role="status">Reconnecting…</p>
+        <p class="reconnect-wait">Next attempt in <span id="components-seconds-to-next-attempt"></span> s.</p>
+        <p id="reconnect-failed" class="reconnect-failed">Could not reconnect. Check your connection and retry; you may be asked to sign in again.</p>
+        <button type="button" id="components-reconnect-button" class="reconnect-failed" aria-describedby="reconnect-failed">Retry</button>
+    </div>
+</dialog>

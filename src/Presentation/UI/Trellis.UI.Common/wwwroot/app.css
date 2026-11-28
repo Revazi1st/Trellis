@@ -38,7 +38,7 @@ button { padding: var(--space-2) var(--space-4); border: 0; border-radius: var(-
 button.danger { background: var(--danger); color: var(--on-danger); }
 button.secondary { background: var(--surface); color: var(--ink); border: var(--hairline); }
 button:disabled { opacity: .6; cursor: default; }
-.link-button { background: none; color: var(--accent); padding: 0; font-weight: var(--weight-regular); }
+.link-button { background: none; color: var(--accent); padding: 0; min-width: var(--space-6); min-height: var(--space-6); font-weight: var(--weight-regular); }
 :focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
 /* The label strip: small, uppercase, muted. The filter row's label, a table's headers and, below the
@@ -49,6 +49,8 @@ button:disabled { opacity: .6; cursor: default; }
 .grid { width: 100%; border-collapse: collapse; margin: var(--space-4) 0; }
 .grid th, .grid td { text-align: left; padding: var(--space-2); border-bottom: var(--hairline); }
 .grid .num, td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* A link alone in a cell is a target of its own: an inline block at least 24 px high. */
+.grid td a { display: inline-block; min-height: var(--space-6); }
 
 /* Below the breakpoint each row reads as a block: the header row stays for screen readers only, and each
    cell is a line led by its header's label (data-th), the value at the end. The label keeps its width and
@@ -112,3 +114,16 @@ button:disabled { opacity: .6; cursor: default; }
 #blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000; padding: var(--space-3) var(--space-10) var(--space-3) var(--space-6); background: var(--surface); color: var(--ink); border-top: 2px solid var(--danger); }
 #blazor-error-ui .reload { color: var(--accent); margin-left: var(--space-2); }
 #blazor-error-ui .dismiss { position: absolute; right: var(--space-3); top: var(--space-2); background: none; color: var(--ink); padding: var(--space-1) var(--space-2); }
+
+/* The host's reconnect dialog (UI.Web ReconnectModal.razor): closed until the connection drops. blazor.web.js
+   sets the state as a class on the dialog and the component's script opens it as a modal: the top layer, so
+   no z-index, over a backdrop of the page's own ground that lets the page show through, faded. No display
+   on the dialog itself: a closed dialog stays hidden by the browser's own rule. Nothing moves. */
+#components-reconnect-modal { box-sizing: border-box; width: var(--form-width); max-width: calc(100% - 2 * var(--space-4)); padding: var(--space-6); border: var(--hairline); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); }
+#components-reconnect-modal::backdrop { background: var(--bg); opacity: .8; }
+.reconnect { display: grid; gap: var(--space-3); justify-items: start; }
+.reconnect h2, .reconnect p { margin: 0; }
+.reconnect-wait, .reconnect-failed { display: none; }
+.components-reconnect-retrying .reconnect-wait { display: block; }
+.components-reconnect-failed .reconnect-failed, .components-reconnect-paused .reconnect-failed, .components-reconnect-resume-failed .reconnect-failed { display: block; }
+.components-reconnect-failed .reconnect-trying, .components-reconnect-paused .reconnect-trying, .components-reconnect-resume-failed .reconnect-trying { display: none; }
