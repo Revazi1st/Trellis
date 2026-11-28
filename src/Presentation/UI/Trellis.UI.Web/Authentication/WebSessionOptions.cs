@@ -16,16 +16,17 @@ internal sealed class WebSessionOptions : IValidatableObject
     /// with <c>__Host-</c>: outside development the cookie is always Secure, host-only and on the path
     /// <c>/</c>, which is what that prefix makes a browser insist on.
     /// </summary>
-    [Required]
-    [RegularExpression("^[A-Za-z0-9_.-]{1,64}$", MatchTimeoutInMilliseconds = 1000)]
+    [Required(ErrorMessage = "Session:CookieName is required.")]
+    [RegularExpression("^[A-Za-z0-9_.-]{1,64}$", MatchTimeoutInMilliseconds = 1000,
+        ErrorMessage = "Session:CookieName takes 1 to 64 letters, digits, '_', '.' or '-'.")]
     public string CookieName { get; init; } = "web-session";
 
     /// <summary>A session nobody used for this long ends. Longer than the API's <c>RefreshTokenDays</c> has no effect: the refresh token ends first.</summary>
-    [Range(1, 8760)]
+    [Range(1, 8760, ErrorMessage = "Session:IdleTimeoutHours must be between {1} and {2}.")]
     public int IdleTimeoutHours { get; init; } = 168;
 
     /// <summary>A session ends this long after it started, however much it was used.</summary>
-    [Range(1, 365)]
+    [Range(1, 365, ErrorMessage = "Session:AbsoluteLifetimeDays must be between {1} and {2}.")]
     public int AbsoluteLifetimeDays { get; init; } = 30;
 
     /// <summary>

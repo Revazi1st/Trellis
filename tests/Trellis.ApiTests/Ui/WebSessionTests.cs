@@ -814,9 +814,9 @@ public sealed partial class WebSessionTests
     // ---- the options ----
 
     [Theory]
-    [InlineData("Session:IdleTimeoutHours", "0", null, null, "IdleTimeoutHours")]
-    [InlineData("Session:AbsoluteLifetimeDays", "366", null, null, "AbsoluteLifetimeDays")]
-    [InlineData("Session:CookieName", "bad name", null, null, "CookieName")]
+    [InlineData("Session:IdleTimeoutHours", "0", null, null, "Session:IdleTimeoutHours")]
+    [InlineData("Session:AbsoluteLifetimeDays", "366", null, null, "Session:AbsoluteLifetimeDays")]
+    [InlineData("Session:CookieName", "bad name", null, null, "Session:CookieName")]
     [InlineData("Session:IdleTimeoutHours", "48", "Session:AbsoluteLifetimeDays", "1", "Session:IdleTimeoutHours")]
     [InlineData("Session:PublicOrigins:0", "app.example.com", null, null, "Session:PublicOrigins")]
     [InlineData("Session:PublicOrigins:0", "https://app.example.com/path", null, null, "Session:PublicOrigins")]
