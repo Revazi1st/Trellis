@@ -231,7 +231,10 @@ place; the rule is what holds against another origin of the same site. No GET on
 **Behind a proxy.** The comparison uses the scheme and the host the request arrives with. The scheme is
 the forwarded one; the host is right when the proxy passes the browser's `Host` on. A proxy that
 rewrites it turns every post and every circuit into a 403: list the public origin in
-`Session:PublicOrigins` (`docs/deployment.md`, *The web session*).
+`Session:PublicOrigins` (`docs/deployment.md`, *The web session*). `Session:PublicOrigins` does not stand
+in for `X-Forwarded-Proto`: without the forwarded scheme the web host takes `http://<host>` for its own
+origin, sends no `Strict-Transport-Security` and sets its antiforgery cookie without `Secure`; fix the
+proxy.
 
 **The ceiling stands.** Decision 3 named "the BFF shape" as one of two ways past the per-web-host
 ceiling of ten sign-ins a minute. The cookie session is that shape in the small, and it does not lift

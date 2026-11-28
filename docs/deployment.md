@@ -165,7 +165,10 @@ filters cookies passes both. What that asks of a deployment:
   another origin, and it knows its own from the request: the scheme from `X-Forwarded-Proto` (above),
   the host from the `Host` header. Caddy and Traefik pass `Host` on; nginx does with
   `proxy_set_header Host $host;`. When the proxy cannot, list what the browser calls the host:
-  `Session__PublicOrigins__0=https://app.example.com`. The proxy also leaves the web host's
+  `Session__PublicOrigins__0=https://app.example.com`. `Session__PublicOrigins` does not stand in for
+  `X-Forwarded-Proto`: without the forwarded scheme the web host takes `http://<host>` for its own
+  origin, sends no `Strict-Transport-Security` and sets its antiforgery cookie without `Secure`; fix the
+  proxy. The proxy also leaves the web host's
   `Referrer-Policy: same-origin` alone: replaced by `no-referrer`, a browser sends `Origin: null` on the
   app's own posts, and they are refused. A wrong setting shows at once: no page becomes interactive, a
   sign-in ends in a 403, and the web host logs event 1404.
