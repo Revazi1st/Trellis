@@ -100,4 +100,8 @@ rules, so a bump can turn the browser proof red on a page nobody changed. Alone 
 waits there, red, until someone fixes the page, and the weekly `test` pull request keeps merging. Where
 the browser tests' job is a required check, such a bump never merges on its own while it is red; where
 it is not, read the bump before merging it. If a release ever asks for a newer `Microsoft.Playwright`
-than the pin, restore fails with NU1109 in that pull request and the `test` group's bump goes first.
+than the pin, restore does not say so: the browser tests reference `Microsoft.Playwright` themselves,
+and a direct reference is taken at its central pin without a message (NU1109 is for a pin the project
+does not reference itself). The compiler refuses the tests in that pull request instead, with CS1705
+(the scanner's assembly asks for a newer `Microsoft.Playwright` than the one referenced), and the
+`test` group's bump goes first.
