@@ -11,6 +11,7 @@ you build on top.
 | Asset | Why it matters |
 | --- | --- |
 | User credentials and refresh tokens | Account takeover |
+| A web session's cookie (with the UI) | Whoever holds it acts as that user in the web UI until the session ends |
 | The JWT signing key | Forged tokens for any user, including administrators |
 | Business data (invoices) | Confidentiality and integrity of customer records |
 | The database connection string | Full read/write access to everything above |
@@ -48,8 +49,13 @@ you build on top.
 | Oversized requests | 1 MB body (413) and 32 KB header caps on Kestrel, configurable | `ApiHardeningExtensions` |
 | MIME sniffing, framing, token or per-user responses cached | `nosniff`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors 'none'` on every response; `Cache-Control: no-store` on every `/api/` response (problems included) unless its endpoint sets its own, and always on `/auth/` (ADR-0021 amendment) | `SecurityHeadersMiddleware` |
 | Clickjacking, or script or style injected into the web UI | CSP `script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin` on every UI.Web response, in every environment: only the host's own script and stylesheet files apply, never an inline script, an inline `<style>` or a `style` attribute. The reconnect dialog is the host's own element, so Blazor never builds its overlay, whose inline `<style>` the policy would refuse (ADR-0021's amendment of 2026-11-28). A test pins the headers on a page, the error page and static files, and a scan refuses a style written outside a stylesheet in the UI's markup, C# and scripts | UI.Web `Program.cs`, `ReconnectModal.razor`, `WebHostTests`, `UiConventionTests` |
-| A web session's refresh token used after the user left | Sign-out revokes it at the API (`/auth/logout`, best-effort), and so does a closing circuit | `TokenAuthenticationStateProvider.SignOutAsync`, UI.Web `RevokeSessionOnCircuitClose` |
-| Open redirect through the sign-in `returnUrl` | Only a plain relative path inside the app is followed; schemes, rooted or protocol-relative paths, backslashes, control characters and dot segments are refused | `LoginRedirect` |
+| A web session's refresh token used after the user left | The token never reaches the browser: UI.Web keeps it in a session on its own side. Signing out ends that session for every open tab and revokes the token at the API (`/auth/logout`, best-effort), and so does starting another session in the same browser. A closed tab or circuit ends nothing, so a session also ends after 7 days without use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), its pair dropped unrevoked: nobody else ever held it | `TokenAuthenticationStateProvider.SignOutAsync`, UI.Web `WebSessionStore`, `SessionEndpoints`, `WebSessionTests` |
+| The web session's cookie read by script or carried off | The cookie holds a random session id protected with Data Protection and nothing else, never a token. It is `HttpOnly` (no script reads it), `SameSite=Lax` and host-only, and `Secure` everywhere but on a Development host reached over plain HTTP, so that any browser keeps a session during local work (`WebHostTests` holds the flag on a Production host). It has no lifetime of its own: it is a browser-session cookie (a browser set to restore its tabs keeps it), so the limits that count are the server's, and it means nothing once its session has ended. A cookie taken out of a browser still opens that session until it ends; signing out ends it everywhere. The API's replay detection does not see a copied cookie: thief and user act through the same pair. `HttpOnly` keeps the cookie from a script, not the session: a script running in the page acts as the user through the circuit for as long as it runs, which is what the Content-Security-Policy is for | UI.Web `SessionCookie`, `WebHostTests`, `WebSessionTests` |
+| A session planted in a browser before sign-in (fixation) | A session id is minted on the server at the moment a sign-in completes and at no other time: no session cookie exists before it, the request that writes it ends the session the browser held, and a cookie this host did not protect is not a session | UI.Web `SessionEndpoints`, `WebSessionStore`, `WebSessionTests` |
+| Another site acting through a signed-in browser (CSRF), or opening the circuit's WebSocket | Three layers. The cookie is `SameSite=Lax`, so a cross-site form post, subrequest or WebSocket handshake carries none. UI.Web answers 403 to any request whose `Origin` is not its own (the circuit's negotiate request and its socket included, `Origin: null` too), which also holds against another origin of the same site. The one request that changes state, `POST /session/start`, requires an antiforgery token and a ticket that works once and for a minute; no GET changes state, and signing out is not an HTTP request | UI.Web `SessionPipeline`, `SessionEndpoints`, `WebSessionTests` |
+| Two tabs of one session presenting the same refresh token, which the API answers by revoking every token of the user | Every circuit of a session rotates the pair through the session's one lock and reads the pair again once inside, so two circuits never present the same token at the same moment; a rotation and a sign-out act on the session whose lock they entered, also when the circuit reconnects under another cookie (or none) meanwhile; a closing circuit neither revokes nor forgets anything, and a rotation it had already sent still stores its pair | `ITokenStore.LockAsync`, `TokenAuthenticationStateProvider`, UI.Web `SessionTokenStore`, `WebSessionTests` |
+| A signed-in page kept by a cache, or a session id or token reaching the page | A page asked for with a live session is rendered by its circuit alone: the HTTP response is the shell, `Cache-Control: no-store`, and no request reads or rotates a token (circuits and the session endpoint do). Nothing of the session is put in persisted component state, which is written into the page and, when a circuit is paused, into the browser's storage | UI.Web `App.razor`, `SessionPipeline`, `WebSessionTests`, `UiConventionTests` |
+| Open redirect through the sign-in `returnUrl` | Only a plain relative path inside the app is followed; schemes, rooted or protocol-relative paths, backslashes, control characters and dot segments are refused, at the sign-in page and again at the endpoint that redirects after it, and that endpoint follows no address with a character outside ASCII (a response header carries ASCII only, so such an address would turn a sign-in into a 500) | `LoginRedirect`, UI.Web `SessionEndpoints` |
 | Vulnerable dependency pulled in | `NuGetAudit` over the full graph at `low`, warnings are errors on CI | `Directory.Build.props` |
 | A compromised or broken dependency release merged without a person looking | New versions wait a week before Dependabot proposes them (`cooldown`); only patch and minor updates merge on their own, and only once every required check (build, tests, API contract, container smoke, CodeQL, secret scan, `NuGetAudit`, the licence ceilings) is green; majors, .NET SDK bumps and the GitHub Actions group wait for review; the release runbook starts with a read of the bumps that merged since the last tag | `.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`, `docs/releasing.md` |
 | Secrets committed to the repository | gitleaks scan over full history on every push and PR | `.github/workflows/ci.yml` |
@@ -98,13 +104,32 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   unique index, since PostgreSQL treats NULLs as distinct, so two tenant-less rows may hold the same
   key: give such a flow its tenant before it writes.
 - **A Blazor Server web host is one rate-limit source** — *open*. All of its users share 10 logins
-  per minute (refreshes are unaffected). Widening it means trusting the web host as a proxy, per
-  environment, or a BFF (ADR-0021, ADR-0007).
+  per minute, and their refreshes and logouts, which the web host sends without a caller's identity,
+  share its 100 requests per minute under the global limit. The web session eases the first without
+  changing it: a reload, a new tab and a refused reconnect no longer need a sign-in. Widening either
+  means trusting the web host as a proxy, per environment (ADR-0021).
 - **The web UI's Content-Security-Policy restricts scripts, styles, plugins, the base address, form
   targets and who may frame it, and nothing else** — *open*. It names no `default-src`, so image,
   font, media and connection sources, and what a page may embed in a frame, are not restricted.
   Adding one needs a source for the `data:` icon and for the circuit's WebSocket, and a browser run
   that proves the pages still work (ADR-0021's amendment).
+- **Web sessions live in the web host's memory, on one instance** — *open*. A restart or a redeploy of
+  the web host signs everybody out, and a second instance does not know the first one's sessions. A
+  shared store takes more than a cache: two instances must not rotate one refresh token at the same
+  moment, or the API revokes every token of the user (with the UI: ADR-0007's amendment on the web
+  session). The Data Protection key ring is left at the framework's default for the same reason: in a
+  container it goes with the container, and so do the sessions it would protect (with the UI:
+  `docs/deployment.md`, *The web session*).
+  Nothing caps how many sessions one account starts: at the API's ceiling of ten sign-ins a minute a
+  web host can be made to hold up to 10 × 60 × `Session:IdleTimeoutHours` sessions nobody uses
+  (100,800 at the defaults, a few kilobytes each) before the idle limit clears them. Size the container
+  for it, or cap sessions per user when you move the store.
+- **The session cookie has no `__Host-` prefix by default** — *open*. A page on a sibling host name
+  that can set a cookie for the parent domain could plant the cookie of a session of its own beside
+  the user's; the same-origin rule refuses its requests, but a browser that sends the planted cookie
+  with a page load shows the planter's session. Serve the web host under a host name whose siblings you
+  control, or set `Session__CookieName` to a name that starts with `__Host-`: outside development the
+  cookie already meets that prefix's conditions, and a browser enforces them over HTTPS.
 - **Personal data in outbox rows** — *open*. `InvoicePaidDomainEvent` carries the customer e-mail,
   so outbox payloads hold personal data until processed and then for `Retention` windows (3 days
   processed, 30 days dead-lettered), longer in backups. Prefer ids over personal data in event
@@ -135,9 +160,11 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
 - **Access tokens cannot be revoked before expiry** — *open*. Revocation applies to refresh tokens;
   an access token stays valid for its (short) lifetime. Shorten `AccessTokenMinutes` if that window
   matters.
-- **No absolute session lifetime, and logout shares the replay marker** — *open*. A refresh chain
-  can rotate indefinitely (each token lives `RefreshTokenDays`), and presenting a logged-out token
-  counts as a replay, which revokes the user's other sessions.
+- **No absolute session lifetime at the API, and logout shares the replay marker** — *open*. A refresh
+  chain can rotate indefinitely (each token lives `RefreshTokenDays`). A web session is bounded by the
+  web host (30 days, `Session:AbsoluteLifetimeDays`); any other client of the API is not. Presenting a
+  logged-out token counts as a replay, which revokes the user's other sessions; the web host forgets a
+  session's pair before it revokes the token, so it never presents one.
 - **Rate limiting is per-instance, in-memory** — *open*. Behind N replicas the effective limit is
   N×. Move to a shared store if the limit is a security control rather than a politeness control.
 - **`/health` and `/alive` are anonymous** so orchestrators can reach them — *open*. Readiness

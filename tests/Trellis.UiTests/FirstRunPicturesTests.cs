@@ -58,7 +58,7 @@ public sealed class FirstRunPicturesTests(AppHostFixture app)
 
         await KeepInBothSchemesAsync(page, "first-run-invoices-1280");
 
-        // Through the row's own link: a full page load would start a signed-out circuit (ADR-0007).
+        // Through the row's own link, as a user opens an invoice.
         await page.GetByRole(AriaRole.Link, new() { Name = $"View the invoice for {InvoiceOnThePhone}" }).ClickAsync();
         await page.WaitForURLAsync(
             new Regex("/invoices/[0-9a-fA-F-]{36}$", RegexOptions.None, TimeSpan.FromSeconds(5)),

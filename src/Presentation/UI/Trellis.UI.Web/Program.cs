@@ -1,12 +1,10 @@
-using Microsoft.AspNetCore.Components.Server.Circuits;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 #if (UseSerilog)
 using Serilog;
 #endif
 using Trellis.ServiceDefaults;
 using Trellis.UI.Common;
 using Trellis.UI.Common.Services;
-using Trellis.UI.Web;
+using Trellis.UI.Web.Authentication;
 using Trellis.UI.Web.Components;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -36,15 +34,15 @@ builder.Services.AddSerilog(
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-// Per-circuit token store (Blazor Server) + shared UI services pointing at the API via service discovery.
-builder.Services.AddScoped<ITokenStore, CircuitTokenStore>();
+// The shared UI's services, pointing at the API through service discovery; then the web session: the
+// browser holds one cookie that names a session kept in this host with the API's token pair (ADR-0007's
+// amendment on the web session). After AddSharedUi on purpose: what the session registers replaces the
+// shared defaults.
 builder.Services.AddSharedUi(static (_, client) =>
     // Not a hardcoded URL: "https+http://" plus the API's resource name is an Aspire service-discovery reference,
     // resolved to the API's real endpoint at runtime.
     client.BaseAddress = new Uri($"https+http://{ServiceNames.Api}"));
-
-// A closed circuit takes its tokens with it; this revokes its refresh token at the API as well.
-builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<CircuitHandler, RevokeSessionOnCircuitClose>());
+builder.Services.AddWebSession();
 
 // Only the host knows its environment; the shared UI reads the answer (e.g. the seeded-admin hint on /login).
 bool isDevelopment = builder.Environment.IsDevelopment();
@@ -59,7 +57,8 @@ var app = builder.Build();
 // and a policy relaxed there would leave the production one unproved in a browser.
 // - frame-ancestors 'none' (+ X-Frame-Options for old browsers): no page can be framed (clickjacking).
 // - script-src 'self': only the app's own script files run, never an injected inline script. blazor.web.js,
-//   theme.js, the reconnect dialog's script and the dev-time browser-refresh script are same-origin files.
+//   theme.js, the reconnect dialog's and the session form's scripts and the dev-time browser-refresh script
+//   are same-origin files.
 // - style-src 'self': only the app's own stylesheets apply, never an inline <style> or a style attribute.
 //   Nothing in the UI writes one, and Blazor's reconnect overlay, which did, is never built: the host
 //   carries the element it looks for (Components/Layout/ReconnectModal.razor). A style set from script
@@ -95,8 +94,16 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+// A request that names another origin is refused before anything reads a cookie; then the session cookie
+// becomes the request's user, which is how a circuit learns its session (Authentication/SessionPipeline.cs).
+app.UseSameOrigin();
+app.UseWebSession();
 app.UseAntiforgery();
 app.MapStaticAssets();
+
+// The one request that writes the session cookie (Authentication/SessionEndpoints.cs).
+app.MapSessionEndpoints();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

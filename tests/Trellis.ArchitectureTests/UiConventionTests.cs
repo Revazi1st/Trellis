@@ -6,11 +6,12 @@ using Xunit;
 namespace Trellis.ArchitectureTests;
 
 /// <summary>
-/// Four UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c>, <c>.cs</c> and <c>.js</c>
+/// Six UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c>, <c>.cs</c> and <c>.js</c>
 /// files under <c>src/Presentation/UI</c>, and one about the browser tests under <c>tests/</c>:
 /// <list type="bullet">
-/// <item>no endpoint <c>[Authorize]</c>: client-token Blazor Server has no server scheme to challenge
-/// (ADR-0007), so a page inherits <c>ProtectedPage</c> and gates by permission with <c>AuthorizeView</c>;</item>
+/// <item>no endpoint <c>[Authorize]</c>: the web host's cookie names a session and authenticates nobody, and the
+/// shared library is render-mode-agnostic (ADR-0015), so a page inherits <c>ProtectedPage</c> and gates by
+/// permission with <c>AuthorizeView</c>;</item>
 /// <item>only the typed clients talk to the API: nothing in the UI but <c>AddSharedUi</c> builds an
 /// <c>HttpClient</c>, no component takes one (or the factory that makes one) from the container, and no
 /// page or layout POSTs, which would skip <c>ApiCall</c>'s failure mapping and the fresh
@@ -20,6 +21,13 @@ namespace Trellis.ArchitectureTests;
 /// <item>no style outside a stylesheet: the policy is <c>style-src 'self'</c>, so a <c>style</c> attribute or a
 /// <c>&lt;style&gt;</c> element in markup, built in C# or written from a script is refused by the browser, and
 /// so are the <c>style</c> attributes <c>&lt;Virtualize&gt;</c> writes until .NET 11;</item>
+/// <item>nothing of the session in persisted component state: no file of an <c>Auth/</c>, <c>Authentication/</c> or
+/// <c>Services/</c> folder names <c>[PersistentState]</c>, <c>PersistentComponentState</c> or
+/// <c>RegisterPersistentService</c>, since that state is written into the page, and into the browser's storage when a
+/// circuit is paused;</item>
+/// <item>a page starts and ends a session through <c>ISessionHost</c>: no page or layout names
+/// <c>TokenAuthenticationStateProvider</c> or <c>ITokenStore</c>, or calls <c>SignInAsync</c>, <c>SignOutAsync</c> or
+/// <c>SetTokensAsync</c>, because on the web a session starts with a form post;</item>
 /// <item>no browser test switches the policy off or adds a style element of its own: the proof is of the
 /// policy the host sends.</item>
 /// </list>
@@ -32,7 +40,7 @@ public sealed partial class UiConventionTests
 {
     private const string UiDirectory = "src/Presentation/UI";
 
-    /// <summary>UI files that may carry an endpoint <c>[Authorize]</c>. Empty on purpose: there is no scheme to challenge (ADR-0007).</summary>
+    /// <summary>UI files that may carry an endpoint <c>[Authorize]</c>. Empty on purpose: the guard is the component's (ADR-0015).</summary>
     private static readonly Dictionary<string, string> EndpointAuthorizeAllowlist = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -54,6 +62,12 @@ public sealed partial class UiConventionTests
     /// <summary>Test files that may switch the policy off or add a style element. Empty on purpose: the proof is of the policy.</summary>
     private static readonly Dictionary<string, string> PolicyBypassAllowlist = new(StringComparer.Ordinal);
 
+    /// <summary>Session files that may name persisted component state, each with its reason. Empty on purpose.</summary>
+    private static readonly Dictionary<string, string> PersistedStateAllowlist = new(StringComparer.Ordinal);
+
+    /// <summary>Pages and layouts that may hold the token pair themselves, each with its reason. Empty on purpose: a page goes through ISessionHost.</summary>
+    private static readonly Dictionary<string, string> SessionBypassAllowlist = new(StringComparer.Ordinal);
+
     private static readonly Lazy<List<SourceFile>> UiFiles = new(() =>
     [
         .. RepositorySource.CSharpFiles(UiDirectory),
@@ -74,7 +88,7 @@ public sealed partial class UiConventionTests
         SourceScan.StaleEntries(files, EndpointAuthorizeAllowlist, EndpointAuthorizesIn).ShouldBeEmpty();
         SourceScan.Violations(files, EndpointAuthorizeAllowlist, EndpointAuthorizesIn).ShouldBeEmpty(
             "inherit ProtectedPage and override OnAuthorizedAsync; gate a part of a page with <AuthorizeView Roles=\"permission:…\"> "
-            + "(ui.md, ADR-0007). An endpoint [Authorize] has no server scheme to challenge in client-token Blazor Server");
+            + "(ui.md, ADR-0015). An endpoint [Authorize] would refuse everyone: the web host's cookie names a session, it authenticates nobody");
     }
 
     /// <summary>
@@ -197,6 +211,63 @@ public sealed partial class UiConventionTests
         => InlineStylesIn(new SourceFile($"{UiDirectory}/Trellis.UI.Common/{path}", code)).Any().ShouldBe(flagged);
 
     [Fact]
+    public void Session_state_is_never_persisted_to_the_browser()
+    {
+        List<SourceFile> files = UiFiles.Value;
+
+        files.Where(static file => IsSessionFile(file.RelativePath)).ShouldNotBeEmpty(
+            $"the scan found no .cs or .razor file in an Auth/, Authentication/ or Services/ folder under {UiDirectory}; is the repository root right?");
+        SourceScan.StaleEntries(files, PersistedStateAllowlist, PersistedStateIn).ShouldBeEmpty();
+        SourceScan.Violations(files, PersistedStateAllowlist, PersistedStateIn).ShouldBeEmpty(
+            "a token, a ticket or a session id put in persisted component state is written into the page, and into the browser's "
+            + "storage when a circuit is paused; the session lives on the server (ui.md, Session lifetime)");
+    }
+
+    /// <summary>
+    /// Positive control for the persisted-state scan: the attribute (alone or in a list), the state service and its
+    /// registration in a file of a session folder are found; a page's own persisted state and a comment are not.
+    /// </summary>
+    [Theory]
+    [InlineData("Trellis.UI.Web/Authentication/Planted.cs", "[PersistentState] public string? AccessToken { get; set; }", true)]
+    [InlineData("Trellis.UI.Common/Auth/Planted.cs", "public Planted(PersistentComponentState state) => _state = state;", true)]
+    [InlineData("Trellis.UI.Common/Services/Planted.cs", "services.RegisterPersistentService<SessionTokenStore>(RenderMode.InteractiveServer);", true)]
+    [InlineData("Trellis.UI.Web/Authentication/Planted.cs", "[Parameter, PersistentState] public string? Ticket { get; set; }", true)]
+    [InlineData("Trellis.UI.Common/Pages/Planted.razor", "[PersistentState] public Invoice? Invoice { get; set; }", false)]
+    [InlineData("Trellis.UI.Web/Authentication/Planted.cs", "// persisted on the server", false)]
+    public void The_scan_flags_persisted_state_in_a_session_file(string path, string code, bool flagged)
+        => PersistedStateIn(new SourceFile($"{UiDirectory}/{path}", code)).Any().ShouldBe(flagged);
+
+    [Fact]
+    public void Pages_start_and_end_a_session_through_the_session_host()
+    {
+        List<SourceFile> files = UiFiles.Value;
+
+        files.Where(static file => IsPageOrLayout(file.RelativePath)).ShouldNotBeEmpty(
+            $"the scan found no page or layout under {UiDirectory}; is the repository root right?");
+        SourceScan.StaleEntries(files, SessionBypassAllowlist, SessionBypassesIn).ShouldBeEmpty();
+        SourceScan.Violations(files, SessionBypassAllowlist, SessionBypassesIn).ShouldBeEmpty(
+            "inject ISessionHost: StartSessionAsync after the API issued a pair, EndSessionAsync to sign out. A page never stores "
+            + "tokens or navigates after signing in itself: on the web a session starts with a form post, because only an HTTP "
+            + "response can write its cookie (ui.md, Session lifetime)");
+    }
+
+    /// <summary>
+    /// Positive control for the session-host scan: a page or a layout that injects the token provider or the store,
+    /// or signs in, signs out or stores a pair itself, is found; a page that injects the session host, and the
+    /// provider named outside a page, are not.
+    /// </summary>
+    [Theory]
+    [InlineData("Pages/Planted.razor", "@inject TokenAuthenticationStateProvider AuthState", true)]
+    [InlineData("Layout/Planted.razor", "[Inject] private ITokenStore Tokens { get; set; } = default!;", true)]
+    [InlineData("Pages/Planted.razor", "await AuthState.SignInAsync(access, refresh);", true)]
+    [InlineData("Layout/Planted.razor", "await AuthState.SignOutAsync();", true)]
+    [InlineData("Pages/Planted.razor", "await Tokens.SetTokensAsync(access, refresh);", true)]
+    [InlineData("Pages/Planted.razor", "@inject ISessionHost Session", false)]
+    [InlineData("Auth/Planted.cs", "public Planted(TokenAuthenticationStateProvider authState) => _authState = authState;", false)]
+    public void The_scan_flags_a_page_that_keeps_tokens_itself(string path, string code, bool flagged)
+        => SessionBypassesIn(new SourceFile($"{UiDirectory}/Trellis.UI.Common/{path}", code)).Any().ShouldBe(flagged);
+
+    [Fact]
     public void No_browser_test_switches_the_policy_off_or_adds_a_style_element()
     {
         List<SourceFile> files = [.. RepositorySource.CSharpFiles("tests")];
@@ -228,6 +299,18 @@ public sealed partial class UiConventionTests
         => PolicyBypassesIn(new SourceFile(path, code)).Any().ShouldBe(flagged);
 
     private static bool IsRazor(string path) => path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A file of a session folder: where the token pair, a ticket or a session id is held or handled.</summary>
+    private static bool IsSessionFile(string path)
+        => path.Contains("/Auth/", StringComparison.Ordinal)
+            || path.Contains("/Authentication/", StringComparison.Ordinal)
+            || path.Contains("/Services/", StringComparison.Ordinal);
+
+    private static IEnumerable<int> PersistedStateIn(SourceFile file)
+        => IsSessionFile(file.RelativePath) ? PersistedState().Matches(file.Code).Select(static m => m.Index) : [];
+
+    private static IEnumerable<int> SessionBypassesIn(SourceFile file)
+        => IsPageOrLayout(file.RelativePath) ? SessionBypass().Matches(file.Code).Select(static m => m.Index) : [];
 
     /// <summary>A page or a layout: the files that render, which reach the API only through a typed client.</summary>
     private static bool IsPageOrLayout(string path)
@@ -326,5 +409,20 @@ public sealed partial class UiConventionTests
     /// <summary>The screenshot's style option, a style sheet Playwright adds to the page while it takes the picture.</summary>
     [GeneratedRegex(@"\bSty[l]e\s*=", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ScreenshotStyle();
+
+    /// <summary>
+    /// Persisted component state: the <c>[PersistentState]</c> attribute (first in its list or after another,
+    /// qualified or not), the <c>PersistentComponentState</c> service and <c>RegisterPersistentService</c>.
+    /// </summary>
+    [GeneratedRegex(
+        @"[\[,]\s*(?:global::)?(?:\w+\.)*PersistentState(?:Attribute)?\b|\bPersistentComponentState\b|\bRegisterPersistentService\b",
+        RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PersistedState();
+
+    /// <summary>The token provider or the store named, or a sign-in, a sign-out or a store write called on something.</summary>
+    [GeneratedRegex(
+        @"\bTokenAuthenticationStateProvider\b|\bITokenStore\b|\.\s*(?:SignInAsync|SignOutAsync|SetTokensAsync)\s*\(",
+        RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SessionBypass();
 }
 #endif

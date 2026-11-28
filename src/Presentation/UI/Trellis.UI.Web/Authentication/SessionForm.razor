@@ -1,0 +1,11 @@
+@using Microsoft.AspNetCore.Components.Forms
+@* The form a sign-in ends in (Authentication/WebSessionHost.cs; docs/features/auth.md, UI). A circuit
+   cannot write a cookie, so the session host fills this form with a one-time ticket and posts it to
+   /session/start, the one response that does. Static, like the reconnect dialog: its antiforgery token is
+   written with the page, by a request. Hidden by its attribute, never by a style; the script beside this
+   file is the only thing that touches it. *@
+<form id="session-start" method="post" action="session/start" hidden>
+    <AntiforgeryToken />
+    <input type="hidden" name="ticket" />
+    <input type="hidden" name="returnUrl" />
+</form>

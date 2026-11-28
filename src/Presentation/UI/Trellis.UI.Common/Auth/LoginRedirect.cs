@@ -10,6 +10,9 @@ public static class LoginRedirect
     /// <summary>The query parameter that carries the page to return to.</summary>
     public const string ReturnUrlParameter = "returnUrl";
 
+    /// <summary>Where a sign-in lands when no page asked for it, relative to the app's base.</summary>
+    public const string StartPage = "invoices";
+
     /// <summary>Longer than any page address this app has; anything longer is not one.</summary>
     private const int MaxLength = 2048;
 
