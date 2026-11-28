@@ -253,13 +253,15 @@ public sealed partial class UiConventionTests
 
     /// <summary>
     /// Positive control for the session-host scan: a page or a layout that injects the token provider or the store,
-    /// or signs in itself, is found; a page that injects the session host, and the provider named outside a page,
-    /// are not.
+    /// or signs in, signs out or stores a pair itself, is found; a page that injects the session host, and the
+    /// provider named outside a page, are not.
     /// </summary>
     [Theory]
     [InlineData("Pages/Planted.razor", "@inject TokenAuthenticationStateProvider AuthState", true)]
     [InlineData("Layout/Planted.razor", "[Inject] private ITokenStore Tokens { get; set; } = default!;", true)]
     [InlineData("Pages/Planted.razor", "await AuthState.SignInAsync(access, refresh);", true)]
+    [InlineData("Layout/Planted.razor", "await AuthState.SignOutAsync();", true)]
+    [InlineData("Pages/Planted.razor", "await Tokens.SetTokensAsync(access, refresh);", true)]
     [InlineData("Pages/Planted.razor", "@inject ISessionHost Session", false)]
     [InlineData("Auth/Planted.cs", "public Planted(TokenAuthenticationStateProvider authState) => _authState = authState;", false)]
     public void The_scan_flags_a_page_that_keeps_tokens_itself(string path, string code, bool flagged)

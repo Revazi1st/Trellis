@@ -161,11 +161,12 @@ public sealed class TokenAuthenticationStateProviderTests
         second.Api.Always(_ => Responses.Json(new TokenResponse(rotated, "refresh-2", 900)));
 
         Task<string?> held = first.AuthState.GetValidAccessTokenAsync(TestContext.Current.CancellationToken).AsTask();
-        await arrived.Task.WaitAsync(TestContext.Current.CancellationToken);
+        // Bounded, as WebSessionTests' waits are: a lock that never frees fails the fact instead of hanging the run.
+        await arrived.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Task<string?> asking = second.AuthState.GetValidAccessTokenAsync(TestContext.Current.CancellationToken).AsTask();
         release.SetResult();
 
-        (await Task.WhenAll(held, asking)).ShouldAllBe(token => token == rotated);
+        (await Task.WhenAll(held, asking).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)).ShouldAllBe(token => token == rotated);
         (first.Api.CountTo(RefreshPath) + second.Api.CountTo(RefreshPath)).ShouldBe(1, "the session's refresh token is presented once");
         (await session.GetRefreshTokenAsync()).ShouldBe("refresh-2");
     }

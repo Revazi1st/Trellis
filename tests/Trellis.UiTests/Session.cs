@@ -29,6 +29,21 @@ internal static class Session
         await page.FillAsync("input[autocomplete='current-password']", UiTestEnvironment.SeededAdminPassword);
         await page.ClickAsync("button[type='submit']");
         // Where the session form's post redirects to: a new page load, signed in by the cookie.
-        await page.WaitForURLAsync("**/invoices", new() { Timeout = 15_000 });
+        try
+        {
+            await page.WaitForURLAsync("**/invoices", new() { Timeout = 15_000 });
+        }
+        catch (TimeoutException timedOut)
+        {
+            // A refused sign-in (the API's ten a minute from one address, say) stays on the sign-in page with the
+            // API's sentence in its one alert: say that, not a bare timeout. The alert never holds a credential.
+            ILocator refused = page.Locator("p.error[role='alert']");
+            if (await refused.CountAsync() > 0)
+            {
+                throw new InvalidOperationException($"The sign-in was refused: {await refused.First.InnerTextAsync()}", timedOut);
+            }
+
+            throw;
+        }
     }
 }
