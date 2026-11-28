@@ -64,8 +64,8 @@ async function retry() {
     // true: the circuit is back, and the framework reports "hide". false: the server answered and no longer
     // holds the circuit. A throw: the server did not answer.
     if (await Blazor.reconnect()) return;
-    // A new circuit for this page, from what the server kept of the old one. It starts signed out, since
-    // the session lived in the circuit; a protected page's guard sends it to sign-in.
+    // A new circuit for this page, from what the server kept of the old one. It takes the session from
+    // the browser's cookie again, so the user stays signed in unless the session ended meanwhile.
     if (await Blazor.resumeCircuit()) {
       down = false;
       dialog.close();
