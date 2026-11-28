@@ -66,7 +66,8 @@ updates:
           - "NetArchTest*"
       # axe-core's .NET packages, the accessibility scan of the browser proof (ADR-0011's amendment of
       # 2026-11-28). Their minor is axe-core's minor and can add rules, so a bump can turn the proof red
-      # on a page nobody changed: alone in its pull request it waits there, and the test libraries move on.
+      # on a page nobody changed: alone in its pull request it waits there where the browser tests' job
+      # is a required check, and the test libraries move on.
       axe:
         patterns: ["Deque.AxeCore.*"]
     # Never let bots cross the license ceilings (ADR-0011): one entry per id in LicenseCeilingPackageIds
