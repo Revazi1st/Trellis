@@ -245,25 +245,32 @@ the session under a new random id, writes the session cookie (`web-session`: tha
 `HttpOnly`, `SameSite=Lax`, and `Secure` everywhere but on a Development host reached over plain HTTP)
 and redirects to the page the user wanted. The pages also set the framework's antiforgery cookie
 (`.AspNetCore.Antiforgery.*`: `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS), which that form post
-needs. From then on every page load, tab and circuit of
-that browser finds the session through the cookie (`SessionAuthenticationStateProvider`,
-`SessionTokenStore`), so a reload keeps the user signed in. A page asked for with a live session is
-rendered by its circuit, not into the HTTP response. Every circuit of a session shares one pair and
-rotates it through one lock (`ITokenStore.LockAsync`): a refresh token is single-use, and the API
-answers a second presentation by revoking every token of the user. A rotation and a sign-out act on the
-session whose lock they entered, also when the circuit reconnects under another cookie (or none)
-meanwhile. A session ends after 7 days without
-use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), and with the web
-host's process, since it is kept in memory (`docs/deployment.md`, *The web session*).
+needs. A refused start (no valid antiforgery token, a body that is not a form it can read, or a ticket
+that is unknown, used or older than a minute) returns the browser to the sign-in page and says nothing;
+event 1403 is its trace. The web UI needs cookies: a browser that refuses them returns to sign-in after
+every attempt. Once the session has started, every page load, tab and circuit of that browser finds it
+through the cookie (`SessionAuthenticationStateProvider`, `SessionTokenStore`), so a reload keeps the
+user signed in. A page asked for with a live session is rendered by its circuit, not into the HTTP
+response. Every circuit of a session shares one pair and rotates it through one lock
+(`ITokenStore.LockAsync`): a refresh token is single-use, and the API answers a second presentation by
+revoking every token of the user. A rotation and a sign-out act on the session whose lock they entered,
+also when the circuit reconnects under another cookie (or none) meanwhile. A session ends after 7 days
+without use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), and with the
+web host's process, since it is kept in memory (with the UI: `docs/deployment.md`, *The web session*).
 
 Signing out (`ISessionHost.EndSessionAsync`) ends the session for every open tab at once, then revokes
 the refresh token with `POST /auth/logout` (`IAuthApiClient.LogoutAsync`, best-effort: if the API cannot
 be reached the token simply expires), then loads the sign-in page, which deletes the cookie. Closing a
-tab ends nothing. An open protected page reacts to the session ending (a sign-out in any tab, a rejected
-refresh, an expiry) by going to `login?returnUrl=<the page>`, and the sign-in returns there afterwards.
-Only a plain relative path inside the app is honoured (`LoginRedirect`), at the page and again at the
-endpoint, so neither the query string nor the form is an open redirect. The web host answers no request
-that names another origin, the circuit's WebSocket included (`UseSameOrigin`).
+tab ends nothing. An open protected page reacts to the session ending (a sign-out in any tab, a sign-in
+in the same browser, a rejected refresh, an expiry) by going to `login?returnUrl=<the page>`, and the
+sign-in returns there afterwards. Only a plain relative path inside the app is honoured
+(`LoginRedirect`), at the page and again at the endpoint, so neither the query string nor the form is an
+open redirect. A sign-in always starts a new session and ends the one the browser held (`Replaced`),
+revoking its refresh token, so a tab still open on the old session goes to sign-in. That tab is signed in
+again by its next page load, which sends the new cookie; the sign-in page does not send a signed-in user
+on, so after a reload follow a link. Signing in there a second time starts another session and sends the
+first tab to sign-in. The web host answers no request that names another origin, the circuit's WebSocket
+included (`UseSameOrigin`).
 
 The web host writes four log events, all at Information and none with a session id, a token or anything
 a caller typed: 1401 session started, 1402 session ended (`Reason`: `Closed`, `Replaced`, `Idle` or
