@@ -97,11 +97,11 @@ of its own because its license is not permissive:
 
 - **A package that one test project alone restores, used unmodified, under a weak (file-level)
   copyleft.** The browser tests' accessibility scan is axe-core, which `Deque.AxeCore.Playwright`
-  4.14.0 runs in the page under test. Four package ids make up its graph:
-  `Deque.AxeCore.Playwright` (MIT), `Deque.AxeCore.Commons` (MPL-2.0: the assembly embeds axe-core's
-  `axe.min.js`, byte for byte the file axe-core 4.14.0 publishes), `Newtonsoft.Json` and
-  `System.IO.Abstractions` (both MIT; the first was already in that project's restore, through
-  Aspire). MPL-2.0 asks whoever distributes its files to keep them under MPL-2.0 and say where their
+  4.14.0 runs in the page under test. Beside `Microsoft.Playwright`, which the project already
+  references, four package ids make up its graph: `Deque.AxeCore.Playwright` (MIT),
+  `Deque.AxeCore.Commons` (MPL-2.0: the assembly embeds axe-core's `axe.min.js`, byte for byte the
+  file axe-core 4.14.0 publishes), `Newtonsoft.Json` and `System.IO.Abstractions` (both MIT; the
+  first was already in that project's restore, through Aspire). MPL-2.0 asks whoever distributes its files to keep them under MPL-2.0 and say where their
   source is. Nothing here distributes them: NuGet restores the package onto the machine that runs the
   tests, the test project is not packable, is in no product's output and exists only with the
   browser-tests option, and no file of axe-core is copied into the repository or changed.
