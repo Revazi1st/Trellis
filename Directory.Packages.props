@@ -148,12 +148,12 @@
     <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <!-- Transitive pin (via Testcontainers): 2025.1.0 and below carry GHSA-q939-rpr3-3284, which NuGetAudit rightly flags. -->
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <PackageVersion Include="Respawn" Version="7.0.0" />
     <PackageVersion Include="NetArchTest.eNhancedEdition" Version="1.4.5" />
-    <PackageVersion Include="Microsoft.Playwright" Version="1.64.1" />
+    <PackageVersion Include="Microsoft.Playwright" Version="1.65.1" />
     <!-- axe-core, the accessibility rules engine the browser proof runs on every page it keeps
          (DesignSystemProofTests). Test-only, referenced by tests/Trellis.UiTests alone (LicenseCeilingTests
          holds that) and used unmodified: ADR-0011's amendment of 2026-11-28. This package is MIT; it brings
