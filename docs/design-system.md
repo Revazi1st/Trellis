@@ -466,8 +466,8 @@ rules, each fact with a positive control that fails a planted violation:
 - `The_design_doc_and_the_token_file_name_the_same_tokens`: the [Tokens](#tokens) tables and
   `tokens.css` name the same set, both ways, and a code span anywhere in this document that is a
   double-hyphen name is a token `tokens.css` declares (write a command-line option as plain text here).
-- `Nothing_in_the_stylesheets_moves`: no `animation`, no `transition` and no `@keyframes` in
-  `tokens.css` or `app.css`.
+- `Nothing_in_the_stylesheets_moves`: no `animation`, no `transition` and no `@keyframes` in any
+  stylesheet under the UI (`tokens.css`, `app.css` and any other).
 
 The `ui-reviewer` subagent (`.claude/agents/ui-reviewer.md`) reads a change to a page, a layout or a
 stylesheet against this document, `.claude/rules/ui.md` and the accessibility each component owes, in a

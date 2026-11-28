@@ -20,7 +20,7 @@ namespace Trellis.ArchitectureTests;
 /// <item>every class a page uses has a rule, every rule has its subsection in the doc, and the doc names
 /// no class the stylesheet lacks;</item>
 /// <item>every <c>var(--x)</c> a stylesheet reads is declared;</item>
-/// <item>nothing in the two stylesheets moves: no animation, no transition, no <c>@keyframes</c>;</item>
+/// <item>no stylesheet under the UI moves: no animation, no transition, no <c>@keyframes</c>;</item>
 /// <item>the doc's token tables and the token file name the same tokens;</item>
 /// <item>the token export (<c>scripts/export-design-tokens.sh</c>) writes every token in the file's order,
 /// a colour as its light and dark value, with the Role cell of its row in the doc, and stops rather than
@@ -293,7 +293,9 @@ public sealed partial class DesignSystemTests
     [Fact]
     public void Nothing_in_the_stylesheets_moves()
     {
-        List<string> violations = [.. new[] { TokenFile.Value, Stylesheet.Value }
+        List<SourceFile> sheets = [.. UiFiles.Value.Where(static file => IsCss(file.RelativePath))];
+        sheets.ShouldNotBeEmpty($"the scan found no stylesheet under {UiDirectory}; is the repository root right?");
+        List<string> violations = [.. sheets
             .SelectMany(static sheet => MotionIn(sheet.Code).Select(hit => $"{sheet.RelativePath}:{sheet.LineOf(hit.Index)}: {hit.Text}"))];
 
         violations.ShouldBeEmpty(
@@ -302,12 +304,14 @@ public sealed partial class DesignSystemTests
     }
 
     /// <summary>
-    /// Positive control for the motion scan: an animation, a transition (by its shorthand or a longhand) and
-    /// a keyframes block are found; an opacity and a display, which change at once, are not.
+    /// Positive control for the motion scan: an animation, a transition (by its shorthand or a longhand, its
+    /// name in any case, as CSS reads it) and a keyframes block are found; an opacity and a display, which
+    /// change at once, are not.
     /// </summary>
     [Theory]
     [InlineData(".a { animation: fade 1s; }", true)]
     [InlineData(".a { transition-duration: .2s; }", true)]
+    [InlineData(".a { TRANSITION: all .2s; }", true)]
     [InlineData("@keyframes fade { from { opacity: 0; } }", true)]
     [InlineData("button:disabled { opacity: .6; }", false)]
     [InlineData(".reconnect-wait { display: none; }", false)]
@@ -866,8 +870,8 @@ public sealed partial class DesignSystemTests
     [GeneratedRegex(@"<style\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex StyleElement();
 
-    /// <summary>An animation or a transition declaration, shorthand or longhand, and a keyframes block.</summary>
-    [GeneratedRegex(@"\banimation(?:-[a-z-]+)?\s*:|\btransition(?:-[a-z-]+)?\s*:|@keyframes\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    /// <summary>An animation or a transition declaration, shorthand or longhand, and a keyframes block, in any case.</summary>
+    [GeneratedRegex(@"\banimation(?:-[a-z-]+)?\s*:|\btransition(?:-[a-z-]+)?\s*:|@keyframes\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Motion();
 
     /// <summary>A class attribute whose value is static: no <c>@</c> in it.</summary>
