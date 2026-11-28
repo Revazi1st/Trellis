@@ -608,6 +608,105 @@ public sealed partial class WebSessionTests
             $"{meanwhile}: the token revoked is that session's current one, which the rotation stored while the sign-out waited");
     }
 
+    [Fact]
+    public async Task A_lock_attempt_given_up_at_the_gate_leaves_the_flow_unbound()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Valid(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        SessionTokenStore store = circuit.ServiceProvider.GetRequiredService<SessionTokenStore>();
+        using IDisposable holder = await session.Gate.EnterAsync(Ct);
+        using var giveUp = new CancellationTokenSource();
+
+        Task<IDisposable> attempt = store.LockAsync(giveUp.Token).AsTask();
+        await giveUp.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(attempt);
+
+        // The flow that gave up holds no lock, so after a reconnect under another session it acts on that one.
+        Reconnect(circuit, UserOf(other));
+        (await store.GetRefreshTokenAsync() == "other-refresh").ShouldBeTrue(
+            "a read after the attempt was given up comes from the session the scope holds, not the one the attempt named");
+        await store.ClearAsync();
+        other.Tokens.ShouldBeNull("a sign-out after the attempt was given up ends the session the scope holds");
+        session.Tokens.ShouldNotBeNull("and never the session whose gate the attempt did not enter");
+    }
+
+    [Fact]
+    public async Task A_flow_forked_under_the_lock_is_unbound_once_the_lock_is_left()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Valid(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        SessionTokenStore store = circuit.ServiceProvider.GetRequiredService<SessionTokenStore>();
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string?> late;
+        using (await store.LockAsync(Ct))
+        {
+            // Started under the lock, the flow copies its binding; it reads only once the lock is left.
+            late = Task.Run(
+                async () =>
+                {
+                    await go.Task;
+                    return await store.GetRefreshTokenAsync();
+                },
+                Ct);
+        }
+
+        Reconnect(circuit, UserOf(other));
+        go.SetResult();
+
+        (await Within(late) == "other-refresh").ShouldBeTrue(
+            "a flow forked under the lock, reading after the lock was left, reads the session the scope holds now");
+    }
+
+    [Fact]
+    public async Task A_second_dispose_releases_and_unbinds_nothing_of_a_later_holder()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Valid(host), "refresh-1");
+        WebSession other = Started(host, Valid(host), "other-refresh");
+        await using AsyncServiceScope circuit = CircuitOf(host, session);
+        SessionTokenStore store = circuit.ServiceProvider.GetRequiredService<SessionTokenStore>();
+        IDisposable first = await store.LockAsync(Ct);
+        first.Dispose();
+        first.Dispose();
+        IDisposable second = await Within(store.LockAsync(Ct).AsTask());
+
+        first.Dispose();
+
+        ValueTask<IDisposable> third = session.Gate.EnterAsync(Ct);
+        third.IsCompleted.ShouldBeFalse("a stale dispose let a holder in beside the later one");
+        Reconnect(circuit, UserOf(other));
+        (await store.GetRefreshTokenAsync() == "refresh-1").ShouldBeTrue("the later holder is still bound to the session it locked");
+        second.Dispose();
+        using IDisposable entered = await Within(third.AsTask());
+        (await store.GetRefreshTokenAsync() == "other-refresh").ShouldBeTrue("out of the lock, the flow reads the session the scope holds");
+    }
+
+    [Fact]
+    public async Task A_lock_entered_with_no_session_stays_bound_to_nothing()
+    {
+        await using var host = new SessionWebHost();
+        WebSession session = Started(host, Valid(host), "refresh-1");
+        await using AsyncServiceScope circuit = host.Services.CreateAsyncScope();
+        SessionTokenStore store = circuit.ServiceProvider.GetRequiredService<SessionTokenStore>();
+
+        using (await store.LockAsync(Ct))
+        {
+            // The scope is handed a session only after the lock was taken: what runs under the lock stays on none.
+            Reconnect(circuit, UserOf(session));
+            (await store.GetRefreshTokenAsync() is null).ShouldBeTrue("bound to no session, a read under the lock finds no pair");
+            await store.ClearAsync();
+            host.Sessions.Live.ShouldContain(session, "bound to no session, a sign-out under the lock ends nothing");
+            await store.SetTokensAsync("planted-access", "planted-refresh");
+            session.Tokens.ShouldNotBeNull().RefreshToken.ShouldBe("refresh-1", "bound to no session, a rotated pair is dropped");
+        }
+
+        (await store.GetRefreshTokenAsync() == "refresh-1").ShouldBeTrue("out of the lock, the flow reads the session the scope holds");
+    }
+
     // ---- the same-origin rule ----
 
     [Theory]

@@ -64,7 +64,7 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
             hadSession = _hadSession;
         }
 
-        if (_bound.Value is { } bound)
+        if (Held() is { } bound)
         {
             session = bound.Session;
         }
@@ -90,7 +90,7 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
     /// </summary>
     public ValueTask ClearAsync()
     {
-        if (_bound.Value is { } bound)
+        if (Held() is { } bound)
         {
             if (bound.Session is { } locked)
             {
@@ -114,7 +114,9 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
     /// the reads, SetTokensAsync and ClearAsync made under the lock act on it, wherever a reconnect re-attaches
     /// the scope meanwhile. The binding lives in the async flow of the method that awaits this call, so a caller
     /// awaits LockAsync itself: an async helper that awaits it and hands the lock back loses the binding when it
-    /// returns, and what runs under the lock then acts on whatever the scope holds at each call.
+    /// returns, and what runs under the lock then acts on whatever the scope holds at each call. The binding counts
+    /// only while the lock is held: not while the caller waits at the gate, and not in a flow forked under the lock
+    /// once the lock is left.
     /// </summary>
     public ValueTask<IDisposable> LockAsync(CancellationToken cancellationToken = default)
     {
@@ -123,7 +125,7 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
         WebSession? session = Current();
         var bound = new Bound(this, session);
         _bound.Value = bound;
-        return session is null ? ValueTask.FromResult<IDisposable>(bound) : EnterAsync(session, bound, cancellationToken);
+        return session is null ? ValueTask.FromResult<IDisposable>(bound.Enter(null)) : EnterAsync(session, bound, cancellationToken);
     }
 
     /// <summary>
@@ -150,13 +152,14 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
     /// <summary>Waits at the session's gate; touches no AsyncLocal, since what an async method sets there is gone when it returns.</summary>
     private static async ValueTask<IDisposable> EnterAsync(WebSession session, Bound bound, CancellationToken cancellationToken)
     {
-        bound.Exit = await session.Gate.EnterAsync(cancellationToken);
-        return bound;
+        return bound.Enter(await session.Gate.EnterAsync(cancellationToken));
     }
+
+    private Bound? Held() => _bound.Value is { Held: true } bound ? bound : null;
 
     private TokenPair? Pair()
     {
-        WebSession? session = _bound.Value is { } bound ? bound.Session : Current();
+        WebSession? session = Held() is { } bound ? bound.Session : Current();
         return session is null ? null : sessions.Read(session);
     }
 
@@ -194,10 +197,22 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
     {
         public WebSession? Session { get; } = session;
 
+        private volatile bool _held;
+
         public IDisposable? Exit { get; set; }
+
+        public bool Held => _held;
+
+        public Bound Enter(IDisposable? exit)
+        {
+            Exit = exit;
+            _held = true;
+            return this;
+        }
 
         public void Dispose()
         {
+            _held = false;
             if (ReferenceEquals(store._bound.Value, this))
             {
                 store._bound.Value = null;

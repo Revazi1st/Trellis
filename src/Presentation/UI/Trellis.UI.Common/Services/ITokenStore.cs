@@ -25,7 +25,9 @@ public interface ITokenStore
     /// that drops the pair by itself when its session runs out does so without it. A store may bind what the
     /// caller does under the lock to the flow that entered it (UI.Web binds it to the session whose gate it
     /// entered), so a caller awaits this method itself and calls the store inside the lock: an async helper
-    /// that awaits it and hands the lock back loses that binding when it returns.
+    /// that awaits it and hands the lock back loses that binding when it returns. The binding counts only while
+    /// the lock is held: not while the caller waits at the gate, and not in a flow forked under the lock once the
+    /// lock is left.
     /// </summary>
     ValueTask<IDisposable> LockAsync(CancellationToken cancellationToken = default);
 }
