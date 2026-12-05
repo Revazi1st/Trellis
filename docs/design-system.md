@@ -411,7 +411,8 @@ so. Nothing moves, and nothing in it has a fixed width.
 `:focus-visible` on any element is the `--focus-ring` offset by `--focus-offset`. No component sets
 `outline: none`; the one rule that does is not on a component. After every navigation the host's
 `FocusOnNavigate` (`Routes.razor`) moves the focus to the page's `h1`, so that a screen reader
-announces the new page, and first marks it focusable by script only (`tabindex="-1"`). The heading is
+announces the new page, and first marks it focusable by script only (`tabindex="-1"`) unless it
+carries a `tabindex` of its own. The heading is
 announced, not operated, and a ring around it reads as a selected field, so
 `h1[tabindex="-1"]:focus-visible` sets `outline: none`: Chromium would otherwise draw the ring, because
 it takes focus that a script moves on a freshly loaded page for a keyboard's. Every control keeps its
