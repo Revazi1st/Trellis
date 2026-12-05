@@ -33,7 +33,8 @@ public sealed partial class ChangePasswordPageTests
 
     private const string HandOverFailed = "Your password was changed, but this browser could not be signed in again. Sign out, then sign in with the new password.";
 
-    private const string WrongCurrentPassword =
+    // A canned problem body, named for the answer: a name that reads as a password makes a code scanner take it for one.
+    private const string RefusedAsIncorrect =
         """{"type":"urn:problem-type:Auth.CurrentPasswordIncorrect","title":"Validation failed","status":400,"detail":"The current password is incorrect.","code":"Auth.CurrentPasswordIncorrect","errors":[{"field":"currentPassword","code":"Auth.CurrentPasswordIncorrect","description":"The current password is incorrect."}]}""";
 
     private const string NotChanged =
@@ -165,7 +166,7 @@ public sealed partial class ChangePasswordPageTests
         {
             "no answer" => static (_, _) => throw new HttpRequestException("planted: the connection dropped before the answer arrived"),
             "a 500" => static (_, _) => Task.FromResult(Responses.Problem(HttpStatusCode.InternalServerError, NotChanged)),
-            _ => static (_, _) => Task.FromResult(Responses.Problem(HttpStatusCode.BadRequest, WrongCurrentPassword)),
+            _ => static (_, _) => Task.FromResult(Responses.Problem(HttpStatusCode.BadRequest, RefusedAsIncorrect)),
         };
         _ = await host.RenderAsync<ChangePassword>(); // the markup before the submit is not this fact's subject
         EditForm form = components.Created.OfType<EditForm>().ShouldHaveSingleItem("the page has one form");
