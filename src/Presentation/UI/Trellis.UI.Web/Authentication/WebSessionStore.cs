@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
+using Trellis.UI.Common.Auth;
 
 namespace Trellis.UI.Web.Authentication;
 
@@ -11,6 +12,7 @@ namespace Trellis.UI.Web.Authentication;
 /// that starts its session, each under a ticket that works once and for a minute. A dropped ticket's pair,
 /// like an expired session's, is not revoked: nobody holds it, and it runs out at the API by itself; so is
 /// a session whose post was aborted before its cookie reached the browser, which ends at the idle limit.
+/// One user holds at most <c>Session:MaxSessionsPerUser</c> of the sessions.
 /// </summary>
 internal sealed class WebSessionStore(TimeProvider time, IOptions<WebSessionOptions> options, ILogger<WebSessionStore> logger)
 {
@@ -21,6 +23,7 @@ internal sealed class WebSessionStore(TimeProvider time, IOptions<WebSessionOpti
     private readonly ConcurrentDictionary<string, (TokenPair Tokens, DateTimeOffset ParkedAt)> _parked = new(StringComparer.Ordinal);
     private readonly TimeSpan _idleTimeout = TimeSpan.FromHours(options.Value.IdleTimeoutHours);
     private readonly TimeSpan _lifetime = TimeSpan.FromDays(options.Value.AbsoluteLifetimeDays);
+    private readonly int _maxSessionsPerUser = options.Value.MaxSessionsPerUser;
 
     /// <summary>The sessions that have not ended (for the facts).</summary>
     public IReadOnlyList<WebSession> Live => [.. _sessions.Values];
@@ -36,8 +39,12 @@ internal sealed class WebSessionStore(TimeProvider time, IOptions<WebSessionOpti
         return ticket;
     }
 
-    /// <summary>Starts the session a ticket was parked for, under a new id; null for a ticket that is unknown, used or older than a minute.</summary>
-    public WebSession? Start(string? ticket)
+    /// <summary>
+    /// Starts the session a ticket was parked for, under a new id; null for a ticket that is unknown, used or
+    /// older than a minute. <paramref name="replaces"/> is the session the same browser holds and the caller
+    /// is about to end: it does not count against the user's limit.
+    /// </summary>
+    public WebSession? Start(string? ticket, WebSession? replaces = null)
     {
         DateTimeOffset now = time.GetUtcNow();
         if (string.IsNullOrEmpty(ticket)
@@ -47,9 +54,10 @@ internal sealed class WebSessionStore(TimeProvider time, IOptions<WebSessionOpti
             return null;
         }
 
-        var session = new WebSession(NewId(), parked.Tokens, now);
+        var session = new WebSession(NewId(), AccessTokenSubject.Read(parked.Tokens.AccessToken), parked.Tokens, now);
         _sessions[session.Id] = session;
         SessionLog.Started(logger);
+        EndTheLeastRecentlyUsedBeyondTheLimit(session, replaces);
         return session;
     }
 
@@ -98,6 +106,28 @@ internal sealed class WebSessionStore(TimeProvider time, IOptions<WebSessionOpti
         }
 
         return _sessions.Values.Count(RanOut);
+    }
+
+    /// <summary>
+    /// One user holds at most MaxSessionsPerUser sessions here, whatever issued their pairs (a sign-in, a
+    /// password change): beyond it the least recently used ends, its circuits told and its pair dropped
+    /// like an expired session's (nobody else ever held it). Sessions whose token named no subject count
+    /// as one user's.
+    /// </summary>
+    private void EndTheLeastRecentlyUsedBeyondTheLimit(WebSession started, WebSession? replaces)
+    {
+        WebSession[] others = [.. _sessions.Values
+            .Where(session => !ReferenceEquals(session, started)
+                && !ReferenceEquals(session, replaces)
+                && string.Equals(session.Subject, started.Subject, StringComparison.Ordinal))
+            .OrderBy(static session => session.LastUsedAt)
+            .ThenBy(static session => session.StartedAt)];
+
+        // The started one stays with the others, so others.Length + 1 - limit of them end.
+        for (int index = 0; index <= others.Length - _maxSessionsPerUser; index++)
+        {
+            _ = End(others[index], SessionEndReason.Displaced); // false when it had ended meanwhile: nothing more to do
+        }
     }
 
     /// <summary>True when the session has ended, ending it first when its idle timeout or its lifetime has passed.</summary>

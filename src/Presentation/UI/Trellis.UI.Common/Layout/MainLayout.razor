@@ -10,6 +10,7 @@
                     <AuthorizeView Roles="invoices:write" Context="writer">
                         <NavLink href="invoices/new" class="nav-link">New</NavLink>
                     </AuthorizeView>
+                    <NavLink href="account/password" class="nav-link">Account</NavLink>
                     <span class="user">@context.User.Identity?.Name</span>
                     <button class="link-button" @onclick="SignOutAsync">Sign out</button>
                 </Authorized>

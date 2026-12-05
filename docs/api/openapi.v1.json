@@ -1078,6 +1078,103 @@
         ]
       }
     },
+    "/api/v1/auth/change-password": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Change the caller's password and revoke every live refresh token they hold",
+        "description": "Verifies the current password (a wrong one counts toward the account lockout), sets the new one and revokes every live refresh token of the caller, then returns a new access + refresh token pair so that this client stays signed in. Access tokens issued earlier stay valid until they expire. The endpoint asks for no permission: its 403 is a locked account, Auth.AccountLockedOut. Rate limited more strictly than the rest of the API, per user.",
+        "operationId": "ChangePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or the request could not be read; `errors[]` names each offending field (`field` is null for a whole-request error).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -1374,8 +1471,8 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Sign out everywhere: invalidate all of the caller's refresh tokens (e.g. after a password change)",
-        "description": "Invalidates every live refresh token belonging to the caller, signing them out on all devices. Use after a password change or a suspected token compromise.",
+        "summary": "Sign out everywhere: invalidate all of the caller's refresh tokens",
+        "description": "Invalidates every live refresh token belonging to the caller, signing them out on all devices. Use after a suspected token compromise; changing the password does it by itself.",
         "operationId": "RevokeSessions",
         "responses": {
           "204": {
@@ -1449,6 +1546,21 @@
               "string"
             ],
             "format": "decimal"
+          }
+        }
+      },
+      "ChangePasswordRequest": {
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string"
           }
         }
       },

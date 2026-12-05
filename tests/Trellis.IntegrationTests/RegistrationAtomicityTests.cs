@@ -51,6 +51,7 @@ public sealed class RegistrationAtomicityTests(DatabaseFixture database) : Integ
                 services.GetRequiredService<AppDbContext>(),
                 RoleRejectingUserManager.From(services),
                 services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
+                services.GetRequiredService<IRefreshTokenStore>(),
                 NullLogger<IdentityService>.Instance);
 
             registered = await identityService.RegisterAsync(email, Password, TestContext.Current.CancellationToken);

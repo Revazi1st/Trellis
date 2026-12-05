@@ -16,21 +16,31 @@ internal enum SessionEndReason
 
     /// <summary>The browser started another session.</summary>
     Replaced,
+
+    /// <summary>Its user started more sessions than the host keeps for one user; this was the least recently used.</summary>
+    Displaced,
     Idle,
     Expired,
 }
 
 /// <summary>
-/// One browser's session: the API's token pair, when it started and was last used, the gate every circuit
-/// of this session rotates the pair through, and an event for its end. Kept by <see cref="WebSessionStore"/>;
-/// read and written by each circuit's <see cref="SessionTokenStore"/>.
+/// One browser's session: the API's token pair, whose it is (for counting), when it started and was last
+/// used, the gate every circuit of this session rotates the pair through, and an event for its end. Kept by
+/// <see cref="WebSessionStore"/>; read and written by each circuit's <see cref="SessionTokenStore"/>.
 /// </summary>
-internal sealed class WebSession(string id, TokenPair tokens, DateTimeOffset startedAt)
+internal sealed class WebSession(string id, string? subject, TokenPair tokens, DateTimeOffset startedAt)
 {
     private TokenPair? _tokens = tokens;
     private long _lastUsedTicks = startedAt.UtcTicks;
 
     public string Id { get; } = id;
+
+    /// <summary>
+    /// The subject the session's access token named when it started, for counting a user's sessions
+    /// (WebSessionStore); null when it named none, and the sessions without one are counted together. Never
+    /// read to decide who the user is: that is the access token's.
+    /// </summary>
+    public string? Subject { get; } = subject;
 
     public DateTimeOffset StartedAt { get; } = startedAt;
 

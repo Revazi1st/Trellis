@@ -129,17 +129,24 @@ internal sealed class SessionTokenStore(WebSessionStore sessions) : ITokenStore,
     }
 
     /// <summary>
-    /// A closing scope stops listening and ends nothing. It keeps its session: a rotation still in flight must
-    /// store the pair it was issued, or the next refresh presents a consumed token and the API revokes every
-    /// token of the user.
+    /// Stops hearing of the end of the session this scope holds, and keeps it: what it reads and stores still
+    /// acts on that session, and nothing is announced when it ends. For a circuit about to leave: its document
+    /// is posting the form that starts its next session (WebSessionHost), or it is closing (<see cref="Dispose"/>).
     /// </summary>
-    public void Dispose()
+    public void StopListening()
     {
         lock (_sync)
         {
             _session?.Ended -= OnEnded;
         }
     }
+
+    /// <summary>
+    /// A closing scope stops listening and ends nothing. It keeps its session: a rotation still in flight must
+    /// store the pair it was issued, or the next refresh presents a consumed token and the API revokes every
+    /// token of the user.
+    /// </summary>
+    public void Dispose() => StopListening();
 
     private WebSession? Current()
     {

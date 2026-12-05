@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Identity;
 using Trellis.Application.Features.Auth;
 using Trellis.SharedKernel.Results;
@@ -49,17 +48,10 @@ internal static class RegistrationErrors
         return Error.Validation(RejectedCode, description.Length > 0 ? description : GenericSentence);
     }
 
-    private static string SentenceFor(string code, PasswordOptions password) => code switch
-    {
-        nameof(IdentityErrorDescriber.PasswordTooShort) => string.Create(
-            CultureInfo.InvariantCulture, $"The password must be at least {password.RequiredLength} characters long."),
-        nameof(IdentityErrorDescriber.PasswordRequiresUniqueChars) => string.Create(
-            CultureInfo.InvariantCulture, $"The password must contain at least {password.RequiredUniqueChars} different characters."),
-        nameof(IdentityErrorDescriber.PasswordRequiresDigit) => "The password must contain a digit.",
-        nameof(IdentityErrorDescriber.PasswordRequiresLower) => "The password must contain a lower-case letter.",
-        nameof(IdentityErrorDescriber.PasswordRequiresUpper) => "The password must contain an upper-case letter.",
-        nameof(IdentityErrorDescriber.PasswordRequiresNonAlphanumeric) => "The password must contain a character that is neither a letter nor a digit.",
-        nameof(IdentityErrorDescriber.InvalidEmail) or nameof(IdentityErrorDescriber.InvalidUserName) => EmailSentence,
-        _ => GenericSentence,
-    };
+    private static string SentenceFor(string code, PasswordOptions password)
+        => IdentityErrorSentences.ForPasswordRule(code, password) ?? code switch
+        {
+            nameof(IdentityErrorDescriber.InvalidEmail) or nameof(IdentityErrorDescriber.InvalidUserName) => EmailSentence,
+            _ => GenericSentence,
+        };
 }

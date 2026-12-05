@@ -11,6 +11,9 @@
 <!--#if (IncludeUI) -->
 - **Amended**: 2026-11-29 — the web UI keeps its session on the server behind a cookie; "demo-grade" no longer describes it (see *Amendment (2026-11-29): the web session* below)
 <!--#endif -->
+- **Amended**: 2026-11-29 — password change: the current password verified as at sign-in, every live refresh token revoked with the new password, a new pair for the caller (see *Amendment (2026-11-29): password change* below)
+- **Prior art**: [ASP.NET Core](https://github.com/dotnet/aspnetcore) Identity's `MapIdentityApi` by Microsoft (MIT): a refused password change answered as a 400 validation problem, not a 401 (the password-change amendment)
+- **Prior art**: [Phoenix](https://github.com/phoenixframework/phoenix)'s `phx.gen.auth` by Chris McCord (MIT): every session of the user ended when the password changes, and the caller signed in again with a fresh token (the password-change amendment)
 
 ## Context
 
@@ -230,3 +233,61 @@ per web host stands (ADR-0021).
 requirement, one refresh per session, sign-out reaching every circuit, the same-origin rule, the return
 address), `docs/threat-model.md`, and the browser tests where the solution has them.
 <!--#endif -->
+
+## Amendment (2026-11-29): password change
+
+A signed-in user changes their own password with `POST /auth/change-password`: the current password and
+the new one in, a new token pair out.
+
+- **The current password is the proof, checked exactly as at sign-in.** Identity's
+  `ChangePasswordAsync` verifies it but neither checks lockout nor counts a failure, so on its own the
+  endpoint would give anyone holding a stolen access token unlimited guesses at the password. The use
+  case runs sign-in's sequence around it: a locked account is refused first (403
+  `Auth.AccountLockedOut`), a wrong password counts toward lockout, a right one resets the count. The
+  endpoint also takes the strict rate limit, which for a signed-in caller is per user (ADR-0021,
+  decision 3 as amended: three endpoints carry it now, where the amendment on `MapIdentityApi` counted
+  two).
+- **A wrong current password is a 400, not a 401.** `Auth.CurrentPasswordIncorrect` is a validation
+  error on the field `currentPassword`. A 401 from an endpoint that accepted the caller's bearer token
+  tells a client to refresh and try again (every 401 carries `WWW-Authenticate: Bearer`); the token is
+  fine, what was typed is not. A new password that breaks a password rule is `Auth.PasswordRejected` on
+  `newPassword`, with the sentences registration answers for the same rules, and "The new password
+  cannot be used." for a rule that has none. The rules themselves are Identity's (`PasswordOptions` and
+  any registered password validator): one policy for registration and for change.
+- **The password and the sessions change together.** The new hash, the new security stamp and the
+  revocation of every live refresh token of the user commit in one transaction (`IdentityService`, as
+  registration creates an account with its role). A password changed because it leaked must not leave
+  the leak signed in, so every refresh token that is live when the change commits is revoked with it. One
+  window stays open: a refresh, or a sign-in with the old password, that is in flight at that instant
+  saves its token after the revocation ran (`docs/threat-model.md`, *Known gaps*).
+- **The caller gets a new pair** and stays signed in; every other session whose token was revoked ends
+  at its next refresh with a plain 401 (the amendment on revoked tokens is what makes it plain; a refresh
+  or a sign-in in flight at that instant is the named gap). A copy of a token rotated before the change
+  is still a replay when it turns up, and revokes the pair the change issued: the amendment on revoked
+  tokens says why no revocation marks a rotated token, and the threat model names the gap. Access tokens
+  issued before the change stay valid until they expire: nothing checks an access token against a store
+  (`docs/threat-model.md`, *Known gaps*).
+- **Not done here.** No e-mail tells the account's owner: the outbox takes events from aggregates, the
+  Identity user is deliberately not one (it would be tenant-filtered, ADR-0022), and without a reset
+  flow a notice has nothing to tell its reader to do; security event 1109 records every change. The
+  password rules are unchanged (a minimum length of 8 and Identity's composition defaults, no blocklist),
+  which current guidance advises against (NIST SP 800-63B-4, 3.1.1.2; OWASP ASVS 5.0, 6.2.5): a decision
+  about registration, not about this use case.
+- **Step-up.** A later change that asks for a recent or stronger sign-in before a sensitive action is
+  an endpoint filter on this endpoint and on `auth/revoke-all`, ahead of the handler, so that a stale
+  sign-in is refused before any password is checked. The pair issued here is a fresh sign-in by
+  password and by nothing else: it asserts no second factor the caller's earlier token carried, and
+  must not satisfy a step-up that asks for one.
+
+<!--#if (IncludeUI) -->
+**In the web UI** the page `/account/password` posts through a typed client that carries the bearer and
+no `Idempotency-Key` (a keyed answer is stored for replay, and this one is a token pair). On success it
+hands the new pair to `ISessionHost.StartSessionAsync`, the path a sign-in takes: the browser gets a new
+session id for its new credentials, and its other tabs go to sign-in. The tab that asked belongs to the
+session the hand-over replaces, so it stops following that session before the form posts. That path is
+now open to a caller other than sign-in, so the web host bounds how many sessions one user holds
+(`Session:MaxSessionsPerUser`; ADR-0021's amendment on change-password).
+
+<!--#endif -->
+Guidance read for this: OWASP ASVS 5.0 (6.2.3, 7.2.4, 7.4.3) and NIST SP 800-63B-4. Fitness:
+`PasswordChangeTests`, `AuthFlowTests`, `EndpointMetadataTests`, `AuthRateLimitTests`.

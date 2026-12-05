@@ -54,7 +54,8 @@ public static class DependencyInjection
             {
                 options.User.RequireUniqueEmail = true;
                 options.Password.RequiredLength = 8;
-                // Per-account brute-force defense; the API's auth rate limit is only per source.
+                // Per-account brute-force defense; the API's auth rate limit is per caller only (per source for an
+                // anonymous caller, per user for one that carries a valid token), never per account guessed at.
                 options.Lockout.AllowedForNewUsers = true;
                 options.Lockout.MaxFailedAccessAttempts = 5;
                 options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);

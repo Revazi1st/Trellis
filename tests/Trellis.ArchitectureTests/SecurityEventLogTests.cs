@@ -28,6 +28,7 @@ public sealed class SecurityEventLogTests
     {
         ["FailedSignInNotCounted(identityErrorCodes)"] = IdentityErrorCodes,
         ["FailedSignInCountNotReset(identityErrorCodes)"] = IdentityErrorCodes,
+        ["PasswordChangeNotSaved(identityErrorCodes)"] = IdentityErrorCodes,
     };
 
     [Fact]

@@ -7,7 +7,7 @@ namespace Trellis.ArchitectureTests;
 
 /// <summary>
 /// Six UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c>, <c>.cs</c> and <c>.js</c>
-/// files under <c>src/Presentation/UI</c>, and one about the browser tests under <c>tests/</c>:
+/// files under <c>src/Presentation/UI</c>, and two about the browser tests under <c>tests/</c>:
 /// <list type="bullet">
 /// <item>no endpoint <c>[Authorize]</c>: the web host's cookie names a session and authenticates nobody, and the
 /// shared library is render-mode-agnostic (ADR-0015), so a page inherits <c>ProtectedPage</c> and gates by
@@ -29,11 +29,13 @@ namespace Trellis.ArchitectureTests;
 /// <c>TokenAuthenticationStateProvider</c> or <c>ITokenStore</c>, or calls <c>SignInAsync</c>, <c>SignOutAsync</c> or
 /// <c>SetTokensAsync</c>, because on the web a session starts with a form post;</item>
 /// <item>no browser test switches the policy off or adds a style element of its own: the proof is of the
-/// policy the host sends.</item>
+/// policy the host sends;</item>
+/// <item>no browser test sets a password while it holds the seeded administrator's: a test that fills a
+/// new-password field works on an account it registered itself.</item>
 /// </list>
 /// Each fact has a positive control below it. The UI scans read <c>src/</c> only, so their controls' rows are
-/// written out whole; the browser-test scan reads <c>tests/</c>, this file included, so its control
-/// assembles each forbidden word from two literals. A deliberate exception goes on the fact's allowlist,
+/// written out whole; the browser-test scans read <c>tests/</c>, this file included, so their controls
+/// assemble each forbidden word from two literals. A deliberate exception goes on the fact's allowlist,
 /// keyed by repository-relative path, with its reason; an entry the scan no longer needs fails it.
 /// </summary>
 public sealed partial class UiConventionTests
@@ -61,6 +63,12 @@ public sealed partial class UiConventionTests
 
     /// <summary>Test files that may switch the policy off or add a style element. Empty on purpose: the proof is of the policy.</summary>
     private static readonly Dictionary<string, string> PolicyBypassAllowlist = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Browser-test files that may set a password while they name the seeded administrator's sign-in or credentials.
+    /// Empty on purpose: the administrator's password is every other test's way in.
+    /// </summary>
+    private static readonly Dictionary<string, string> AdministratorPasswordAllowlist = new(StringComparer.Ordinal);
 
     /// <summary>Session files that may name persisted component state, each with its reason. Empty on purpose.</summary>
     private static readonly Dictionary<string, string> PersistedStateAllowlist = new(StringComparer.Ordinal);
@@ -298,6 +306,32 @@ public sealed partial class UiConventionTests
     public void The_scan_flags_a_browser_test_that_bypasses_the_policy_or_adds_a_style(string path, string code, bool flagged)
         => PolicyBypassesIn(new SourceFile(path, code)).Any().ShouldBe(flagged);
 
+    [Fact]
+    public void No_browser_test_sets_a_password_while_it_holds_the_seeded_administrator_s()
+    {
+        List<SourceFile> files = [.. RepositorySource.CSharpFiles("tests")];
+
+        files.ShouldNotBeEmpty("the scan found no .cs file under tests; is the repository root right?");
+        SourceScan.StaleEntries(files, AdministratorPasswordAllowlist, AdministratorWhileSettingAPasswordIn).ShouldBeEmpty();
+        SourceScan.Violations(files, AdministratorPasswordAllowlist, AdministratorWhileSettingAPasswordIn).ShouldBeEmpty(
+            "a browser test that sets a password works on an account it registered itself: the seeded administrator's password is "
+            + "every other test's way in, and a run pointed at a running application would change a real one (tests.md, UiTests)");
+    }
+
+    /// <summary>
+    /// Positive control for the administrator scan: a browser test that fills a new-password field and signs in as
+    /// the administrator, or names the administrator's password, is flagged; one that fills it on an account of its
+    /// own, and one that signs in as the administrator with a current-password field only, are not. This file is
+    /// under tests/, which the scan reads, so each name is assembled from two literals.
+    /// </summary>
+    [Theory]
+    [InlineData("await page.FillAsync(\"input[autocomplete='new-" + "password']\", next);\nawait Session.SignInAs" + "AdminAsync(page, web);", true)]
+    [InlineData("await page.FillAsync(\"input[autocomplete=\\\"new-" + "password\\\"]\", UiTestEnvironment.SeededAdmin" + "Password);", true)]
+    [InlineData("await page.FillAsync(\"input[autocomplete='new-" + "password']\", next);\nawait Session.SignInAsync(page, web, email, password);", false)]
+    [InlineData("await Session.SignInAs" + "AdminAsync(page, web);\nawait page.FillAsync(\"input[autocomplete='current-password']\", password);", false)]
+    public void The_scan_flags_a_test_that_fills_a_new_password_as_the_administrator(string code, bool flagged)
+        => AdministratorWhileSettingAPasswordIn(new SourceFile("tests/Planted.UiTests/Planted.cs", code)).Any().ShouldBe(flagged);
+
     private static bool IsRazor(string path) => path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A file of a session folder: where the token pair, a ticket or a session id is held or handled.</summary>
@@ -351,6 +385,23 @@ public sealed partial class UiConventionTests
             .Concat(file.RelativePath.Contains(".UiTests/", StringComparison.Ordinal) ? ScreenshotStyle().Matches(file.Code) : Enumerable.Empty<Match>())
             .Select(static m => m.Index)
             .Order();
+
+    /// <summary>
+    /// In a browser test (a file under a <c>.UiTests/</c> project) that names a field for a new password, each place
+    /// it names the administrator's sign-in or credentials; nothing in a file that names no such field.
+    /// </summary>
+    private static IEnumerable<int> AdministratorWhileSettingAPasswordIn(SourceFile file)
+        => file.RelativePath.Contains(".UiTests/", StringComparison.Ordinal) && NewPasswordField().IsMatch(file.Code)
+            ? Administrator().Matches(file.Code).Select(static m => m.Index)
+            : [];
+
+    /// <summary>A field for a new password as a selector names it: <c>autocomplete='new-…'</c> or <c>autocomplete="new-…"</c>, quotes escaped or not.</summary>
+    [GeneratedRegex(@"autocomplete=\\?[""']new-[p]assword\\?[""']", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex NewPasswordField();
+
+    /// <summary>The administrator's sign-in and credentials. Written so that this file does not match.</summary>
+    [GeneratedRegex(@"\b(?:SignInAs[A]dminAsync|SeededAdmin[E]mail|SeededAdmin[P]assword)\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Administrator();
 
     /// <summary><c>[Authorize]</c> or <c>[AuthorizeAttribute]</c>, qualified or not; <c>AuthorizeView</c> is another word.</summary>
     [GeneratedRegex(@"\[\s*(?:global::)?(?:\w+\.)*Authorize(?:Attribute)?\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]

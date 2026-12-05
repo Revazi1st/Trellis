@@ -25,6 +25,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
     private const string OverdueList = "invoices?status=Overdue";
     private const string NewInvoice = "invoices/new";
     private const string InvoiceDetail = "invoices/{id}";   // a draft the case creates through the New page
+    private const string AccountPassword = "account/password";   // opened through the top bar, never typed into or submitted
 
     private const string Light = "light";
     private const string Dark = "dark";
@@ -85,7 +86,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
         "body { background: #ffffff; color: #000000; } .faint { color: #aaaaaa; } "
         + ".tiny { display: inline-block; width: 12px; height: 12px; padding: 0; border: 0; }";
 
-    private static readonly string[] Addresses = [Login, Register, InvoiceList, OverdueList, NewInvoice, InvoiceDetail];
+    private static readonly string[] Addresses = [Login, Register, InvoiceList, OverdueList, NewInvoice, InvoiceDetail, AccountPassword];
     private static readonly int[] Widths = [Phone, Laptop];
     private static readonly string[] Schemes = [Light, Dark];
 
@@ -308,6 +309,13 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
                     .WaitForAsync(new() { Timeout = 15_000 });
                 break;
 
+            case AccountPassword:
+                // The shared page is the administrator's: the case looks at the form and never types into it.
+                await page.ClickAsync("header.topbar a.nav-link:has-text('Account')");
+                await page.WaitForURLAsync("**/account/password", new() { Timeout = 15_000 });
+                await page.Locator("main h1", new() { HasText = "Change password" }).WaitForAsync(new() { Timeout = 15_000 });
+                break;
+
             default:
                 throw new ArgumentOutOfRangeException(nameof(address), address, "No case knows the way to this page.");
         }
@@ -370,6 +378,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
         OverdueList => "invoices-overdue",
         NewInvoice => "invoices-new",
         InvoiceDetail => "invoice-detail",
+        AccountPassword => "account-password",
         _ => address,
     };
 

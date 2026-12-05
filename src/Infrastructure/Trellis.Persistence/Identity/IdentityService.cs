@@ -14,6 +14,7 @@ internal sealed class IdentityService(
     AppDbContext context,
     UserManager<ApplicationUser> userManager,
     RoleManager<IdentityRole<Guid>> roleManager,
+    IRefreshTokenStore refreshTokens,
     ILogger<IdentityService> logger) : IIdentityService
 {
     /// <summary>The account was created but could not be given its role; both were rolled back. A fault on our side: 500.</summary>
@@ -185,6 +186,149 @@ internal sealed class IdentityService(
     }
 
     /// <summary>
+    /// Verifies as <see cref="ValidateCredentialsAsync"/> does (lockout first, a wrong password counted),
+    /// then changes the password and revokes every live refresh token of the user in one transaction.
+    /// UserManager saves a changed password at once, so on its own a fault before the revocation would
+    /// leave the new password in force and every other session alive; inside one transaction the two
+    /// stand or fall together. It runs inside the execution strategy because the retrying strategy
+    /// refuses a user-initiated transaction otherwise; a retried attempt starts from a clean change
+    /// tracker and loads the user again.
+    /// <para>
+    /// A retried attempt can find the change already made: an earlier attempt reached its commit (so Identity
+    /// verified the current password there), the commit stood and its acknowledgement was lost. The current
+    /// password then no longer matches, because the new one is in force. That attempt counts nothing,
+    /// revokes again and answers success, so the caller is never told "incorrect" about a change that
+    /// stands, and never spends a lockout strike on it. A retry after a fault before any commit is a first
+    /// attempt again: a wrong current password is refused and counted.
+    /// </para>
+    /// </summary>
+    public async Task<Result<AuthenticatedUser>> ChangePasswordAsync(
+        Guid userId, string currentPassword, string newPassword, CancellationToken cancellationToken)
+    {
+        IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
+        int attempt = 0;
+        var commit = new CommitMarker();
+
+        return await strategy.ExecuteAsync(
+            async attemptToken =>
+            {
+                bool retried = attempt++ > 0;
+                if (retried)
+                {
+                    context.ChangeTracker.Clear();
+                }
+
+                return await ChangePasswordOnceAsync(
+                    userId, currentPassword, newPassword, retried && commit.Reached, commit, attemptToken);
+            },
+            cancellationToken);
+    }
+
+    private async Task<Result<AuthenticatedUser>> ChangePasswordOnceAsync(
+        Guid userId, string currentPassword, string newPassword, bool retriedAfterACommit, CommitMarker commit,
+        CancellationToken cancellationToken)
+    {
+        ApplicationUser? user = await userManager.FindByIdAsync(userId.ToString());
+        if (user is null)
+        {
+            return Result.Failure<AuthenticatedUser>(AuthErrors.InvalidCredentials);
+        }
+
+        // Before anything is verified, as at sign-in: a 403 never confirms a password.
+        if (await userManager.IsLockedOutAsync(user))
+        {
+            SecurityEventLog.PasswordChangeRejectedLockedOut(logger, user.Id);
+            return Result.Failure<AuthenticatedUser>(AuthErrors.AccountLockedOut);
+        }
+
+        await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+
+        // One hash verification, the cost of a sign-in. Identity checks the new password against its rules
+        // only once the current one matched, and saves only when both passed.
+        IdentityResult changed = await userManager.ChangePasswordAsync(user, currentPassword, newPassword);
+        if (!changed.Succeeded)
+        {
+            if (retriedAfterACommit && await AnEarlierAttemptChangedItAsync(user, changed, newPassword))
+            {
+                // The earlier attempt committed and its answer was lost: the change stands. Nothing is counted;
+                // the revocation runs again, for whatever was stored since, and the caller gets its pair.
+                return await RevokeAndCommitAsync(user, transaction, commit, cancellationToken);
+            }
+
+            // Nothing was saved. The transaction ends here, so that a counted failure below is saved on its own.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return Result.Failure<AuthenticatedUser>(await RefuseChangeAsync(user, changed));
+        }
+
+        // The change stands either way; a count left in place only brings a later lockout closer.
+        IdentityResult reset = await userManager.ResetAccessFailedCountAsync(user);
+        if (!reset.Succeeded)
+        {
+            SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(reset));
+        }
+
+        return await RevokeAndCommitAsync(user, transaction, commit, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every live refresh token of the user, the caller's own included (the handler issues the one that follows),
+    /// revoked in the transaction that holds the new password, which this commits.
+    /// </summary>
+    private async Task<Result<AuthenticatedUser>> RevokeAndCommitAsync(
+        ApplicationUser user, IDbContextTransaction transaction, CommitMarker commit, CancellationToken cancellationToken)
+    {
+        int revoked = await refreshTokens.RevokeAllAsync(user.Id, cancellationToken);
+        commit.Reached = true;
+        await transaction.CommitAsync(cancellationToken);
+
+        SecurityEventLog.PasswordChanged(logger, user.Id, revoked);
+        return await BuildAuthenticatedUserAsync(user);
+    }
+
+    /// <summary>
+    /// Whether a retried attempt's refusal is the earlier attempt's own change: the current password no longer
+    /// matches because the new one is in force. Only the caller who sent the new password can be answered so.
+    /// </summary>
+    private async Task<bool> AnEarlierAttemptChangedItAsync(ApplicationUser user, IdentityResult refused, string newPassword)
+        => refused.Errors.Any(static error => error.Code is nameof(IdentityErrorDescriber.PasswordMismatch))
+           && await userManager.CheckPasswordAsync(user, newPassword);
+
+    /// <summary>The answer to a change Identity refused; a wrong current password is counted toward lockout first.</summary>
+    private async Task<Error> RefuseChangeAsync(ApplicationUser user, IdentityResult refused)
+    {
+        Error error = PasswordChangeErrors.From(refused, userManager.Options.Password);
+
+        if (ReferenceEquals(error, AuthErrors.CurrentPasswordIncorrect))
+        {
+            // As at sign-in: counted, and a count that could not be saved is a security event, not silence.
+            IdentityResult counted = await userManager.AccessFailedAsync(user);
+            if (!counted.Succeeded)
+            {
+                SecurityEventLog.FailedSignInNotCounted(logger, user.Id, CodesOf(counted));
+            }
+
+            if (await userManager.IsLockedOutAsync(user))
+            {
+                SecurityEventLog.AccountLockedOut(logger, user.Id);
+                return AuthErrors.AccountLockedOut;
+            }
+
+            SecurityEventLog.PasswordChangeWrongCurrentPassword(logger, user.Id);
+            return error;
+        }
+
+        // Identity may have changed the tracked user before it refused (a stale row is found at the save):
+        // drop it, so nothing later in this scope saves a password that was not accepted.
+        context.ChangeTracker.Clear();
+        if (ReferenceEquals(error, AuthErrors.PasswordChangeFailed))
+        {
+            SecurityEventLog.PasswordChangeNotSaved(logger, user.Id, CodesOf(refused));
+        }
+
+        return error;
+    }
+
+    /// <summary>
     /// Whether Identity can look the e-mail up at all. It finds an account by the e-mail's normalised form, and its
     /// normaliser (<see cref="UpperInvariantLookupNormalizer"/>, <see cref="string.Normalize()"/> underneath) throws
     /// an <see cref="ArgumentException"/> for text .NET calls invalid Unicode: a lone surrogate, which the JSON reader
@@ -242,5 +386,14 @@ internal sealed class IdentityService(
             , user.TenantId
 #endif
             );
+    }
+
+    /// <summary>
+    /// Set by an attempt of one password change on the line before its commit, and read by the attempts the
+    /// execution strategy retries after it: only a retry after a commit was begun can be that commit's own change.
+    /// </summary>
+    private sealed class CommitMarker
+    {
+        public bool Reached { get; set; }
     }
 }

@@ -18,16 +18,20 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Shouldly;
 using Trellis.Api.Contracts.Auth;
+using Trellis.Api.Contracts.Common;
 using Trellis.Application.Options;
 using Trellis.Persistence.Identity;
 using Trellis.ServiceDefaults;
+#if (IncludeUI)
+using Trellis.UI.Common.Auth;
+#endif
 using Xunit;
 
 namespace Trellis.ApiTests.InProcess;
 
 /// <summary>
 /// The session lifecycle over real HTTP: registration policy, rotation, replay, logout, revoke-all,
-/// lockout and refresh-token expiry, against real Identity and PostgreSQL.
+/// password change, lockout and refresh-token expiry, against real Identity and PostgreSQL.
 /// <para>
 /// Every test registers its own user and uses its own clients, and each client is its own rate-limit
 /// partition (<see cref="ApiFactory"/>), so no test spends another's <c>auth</c> budget. The fixture
@@ -39,6 +43,7 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
 {
     private const string Password = "Fl0w-test-pass!";
     private const string WrongGuess = "Wr0ng-guess-1234";
+    private const string NewPassword = "Fl0w-new-pass!";
 
     [Fact]
     public async Task Register_WhenRegistrationIsOpen_CreatesAnAccountThatCanSignIn()
@@ -542,6 +547,252 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         factory.Hasher.Verifications.ShouldBe(before);
     }
 
+    [Fact]
+    public async Task ChangePassword_WithTheCurrentPassword_AnswersANewPairAndTheOldPasswordStopsWorking()
+    {
+        // A registered account is a Member: signed in is the whole requirement, no permission is asked (EndpointMetadataTests.AuthenticatedOnly).
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = await RegisterAsync(client, ct);
+        TokenResponse session = await LoginAsync(client, email, ct);
+
+        HttpResponseMessage changed = await ChangePasswordAsync(client, session.AccessToken, Password, NewPassword, ct);
+
+        changed.StatusCode.ShouldBe(HttpStatusCode.OK, await changed.Content.ReadAsStringAsync(ct));
+        changed.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        TokenResponse pair = (await changed.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+        pair.AccessToken.ShouldNotBeNullOrWhiteSpace();
+        pair.RefreshToken.ShouldNotBe(session.RefreshToken, StringComparer.Ordinal);
+
+        (await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, Password), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, NewPassword), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await RefreshAsync(client, pair.RefreshToken, ct)).RefreshToken.ShouldNotBe(pair.RefreshToken, StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task ChangePassword_EndsEveryOtherSessionAndItsOwnOldRefreshToken_AndTheirPresentationLeavesTheNewPairAlone()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient laptop = factory.CreateClient();
+        HttpClient phone = factory.CreateClient();
+        string email = await RegisterAsync(laptop, ct);
+        TokenResponse laptopSession = await LoginAsync(laptop, email, ct);
+        TokenResponse phoneSession = await LoginAsync(phone, email, ct);
+
+        TokenResponse pair = await ChangedAsync(laptop, laptopSession.AccessToken, ct);
+
+        // Every live refresh token the user held is revoked, the laptop's own included: refused, and no replay…
+        HttpResponseMessage phoneRefresh = await phone.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(phoneSession.RefreshToken), ct);
+        phoneRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(phoneRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+        HttpResponseMessage laptopOld = await laptop.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(laptopSession.RefreshToken), ct);
+        laptopOld.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(laptopOld, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        // …so the pair the change answered goes on.
+        (await RefreshAsync(laptop, pair.RefreshToken, ct)).RefreshToken.ShouldNotBe(pair.RefreshToken, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Pins the gap <c>docs/threat-model.md</c> names (<i>A rotated token stays a replay trigger after a sign-out
+    /// everywhere or a password change</i>) for a password change: a token rotated before it is no live token, so the
+    /// change leaves it as it is, and a copy of it turning up afterwards is a replay that revokes the pair the change
+    /// answered. Whoever closes the gap changes this fact and that bullet together.
+    /// </summary>
+    [Fact]
+    public async Task ChangePassword_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewPair()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient laptop = factory.CreateClient();
+        HttpClient phone = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(laptop, ct);
+
+        // The phone rotates its first token; a copy of it is what turns up later.
+        TokenResponse phoneFirst = await LoginAsync(phone, email, ct);
+        await RefreshAsync(phone, phoneFirst.RefreshToken, ct);   // only the rotation matters here
+        TokenResponse laptopSession = await LoginAsync(laptop, email, ct);
+        TokenResponse pair = await ChangedAsync(laptop, laptopSession.AccessToken, ct);
+
+        HttpResponseMessage old = await phone.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(phoneFirst.RefreshToken), ct);
+        old.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(old, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        // The change left the rotated token a replay: it revoked the pair the change answered.
+        HttpResponseMessage laptopRefresh = await laptop.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(pair.RefreshToken), ct);
+        laptopRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(laptopRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+
+        CapturedLog replay = factory.Logs.ForUser(userId).Where(static e => e.EventName == "RefreshTokenReplayDetected").ShouldHaveSingleItem();
+        replay.Level.ShouldBe(LogLevel.Warning);
+        replay.Message.ShouldContain("revoked 1 outstanding", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// A 400, not a 401: the bearer was good, so the answer must not tell a client to refresh and resend. The wrong
+    /// passwords are sent one after the other, so each one counts; a burst sent at the same instant is bounded by the
+    /// per-user rate limit (<c>AuthRateLimitTests</c>).
+    /// </summary>
+    [Fact]
+    public async Task ChangePassword_WrongCurrentPassword_Is400AtItsFieldAndTheFifthLocksTheAccount()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = await RegisterAsync(client, ct);
+        TokenResponse session = await LoginAsync(client, email, ct);
+
+        for (int attempt = 1; attempt <= 4; attempt++)
+        {
+            HttpResponseMessage wrong = await ChangePasswordAsync(client, session.AccessToken, WrongGuess, NewPassword, ct);
+            wrong.StatusCode.ShouldBe(HttpStatusCode.BadRequest, $"attempt {attempt}");
+            ProblemResponse problem = await ProblemAsync(wrong, ct);
+            problem.Code.ShouldBe("Auth.CurrentPasswordIncorrect");
+            problem.Errors.ShouldNotBeNull().ShouldHaveSingleItem().Field.ShouldBe("currentPassword");
+            wrong.Headers.WwwAuthenticate.ShouldBeEmpty();
+        }
+
+        HttpResponseMessage locking = await ChangePasswordAsync(client, session.AccessToken, WrongGuess, NewPassword, ct);
+        locking.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await ProblemCodeAsync(locking, ct)).ShouldBe("Auth.AccountLockedOut");
+
+        // While locked the right current password is refused too: a 403 never confirms a password.
+        HttpResponseMessage locked = await ChangePasswordAsync(client, session.AccessToken, Password, NewPassword, ct);
+        locked.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await ProblemCodeAsync(locked, ct)).ShouldBe("Auth.AccountLockedOut");
+    }
+
+    [Theory]
+    [InlineData("alllowercase-1!", "Auth.PasswordRejected", "Auth.PasswordRejected", "The password must contain an upper-case letter.")]
+    [InlineData("Sh0rt-1", "Validation.General", "Validation.MinimumLength", null)]
+    public async Task ChangePassword_NewPasswordTheRulesRefuse_Is400AtNewPasswordSayingWhich(
+        string newPassword, string code, string fieldCode, string? sentence)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = await RegisterAsync(client, ct);
+        TokenResponse session = await LoginAsync(client, email, ct);
+
+        HttpResponseMessage refused = await ChangePasswordAsync(client, session.AccessToken, Password, newPassword, ct);
+
+        refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        ProblemResponse problem = await ProblemAsync(refused, ct);
+        problem.Code.ShouldBe(code);
+        FieldError error = problem.Errors.ShouldNotBeNull().ShouldHaveSingleItem();
+        error.Field.ShouldBe("newPassword");
+        error.Code.ShouldBe(fieldCode);
+        if (sentence is not null)
+        {
+            error.Description.ShouldBe(sentence);
+        }
+    }
+
+    [Fact]
+    public async Task ChangePassword_BodyWithoutItsFields_Answers400NamingBoth()
+    {
+        // A fact of its own: AuthEndpoints_BodyWithoutItsFields_Answers400 sends no bearer, and this endpoint needs one.
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = await RegisterAsync(client, ct);
+        TokenResponse session = await LoginAsync(client, email, ct);
+        int before = factory.Hasher.Verifications;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/change-password")
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        HttpResponseMessage response = await client.SendAsync(request, ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        ProblemResponse problem = await ProblemAsync(response, ct);
+        problem.Code.ShouldBe("Validation.General");
+        problem.Errors.ShouldNotBeNull().Select(static e => e.Field).ShouldBe(["currentPassword", "newPassword"], ignoreOrder: true);
+
+        // Refused before the handler: no password was checked, so nothing counted toward lockout.
+        factory.Hasher.Verifications.ShouldBe(before);
+        using IServiceScope scope = factory.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        (await users.GetAccessFailedCountAsync((await users.FindByEmailAsync(email)).ShouldNotBeNull())).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ChangePassword_SecurityEvents_NameTheAccountAndNeverCarryAPassword()
+    {
+        // Name, level and a fragment, never a whole line: under --use-serilog a captured message is Serilog's rendering.
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(client, ct);
+        TokenResponse session = await LoginAsync(client, email, ct);
+
+        // Five wrong current passwords (the fifth locks), then the right one while locked.
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            _ = await ChangePasswordAsync(client, session.AccessToken, WrongGuess, NewPassword, ct);   // the events are the subject
+        }
+
+        _ = await ChangePasswordAsync(client, session.AccessToken, Password, NewPassword, ct);   // refused while locked
+
+        IReadOnlyList<CapturedLog> events = factory.Logs.ForUser(userId);
+        events.Count(static e => e.EventName == "PasswordChangeWrongCurrentPassword" && e.Level == LogLevel.Information).ShouldBe(4);
+        events.Count(static e => e.EventName == "AccountLockedOut" && e.Level == LogLevel.Warning).ShouldBe(1);
+        events.Count(static e => e.EventName == "PasswordChangeRejectedLockedOut" && e.Level == LogLevel.Information).ShouldBe(1);
+        events.ShouldNotContain(static e => e.EventName == "PasswordChanged");
+
+        // On another account, a change that revokes the one refresh token its sign-in issued.
+        HttpClient other = factory.CreateClient();
+        (string otherEmail, Guid otherId) = await RegisterWithIdAsync(other, ct);
+        TokenResponse otherSession = await LoginAsync(other, otherEmail, ct);
+        _ = await ChangedAsync(other, otherSession.AccessToken, ct);   // the event is the subject
+        CapturedLog changed = factory.Logs.ForUser(otherId).Where(static e => e.EventName == "PasswordChanged").ShouldHaveSingleItem();
+        changed.Level.ShouldBe(LogLevel.Information);
+        changed.Message.ShouldContain("revoked 1 refresh tokens", Case.Sensitive);
+
+        // No line of any category carries a password, current, wrong or new (counted, so a failure prints none).
+        string[] passwords = [Password, WrongGuess, NewPassword];
+        factory.Logs.All.Count(e => passwords.Any(password => e.Message.Contains(password, StringComparison.Ordinal))).ShouldBe(0);
+    }
+
+    /// <summary>
+    /// Pins the gap <c>docs/threat-model.md</c> names (<i>Access tokens cannot be revoked before expiry</i>): nothing
+    /// checks an access token against a store, so one issued before the change works until it expires. The call is an
+    /// endpoint of the Auth feature, so the fact outlives the sample feature. Whoever makes old access tokens die changes
+    /// this fact and that sentence together.
+    /// </summary>
+    [Fact]
+    public async Task ChangePassword_AnAccessTokenIssuedBeforeIt_IsStillAccepted()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = await RegisterAsync(client, ct);
+        TokenResponse session = await LoginAsync(client, email, ct);
+
+        _ = await ChangedAsync(client, session.AccessToken, ct);   // only the change matters here
+
+        using var revokeAll = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/revoke-all");
+        revokeAll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        (await client.SendAsync(revokeAll, ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+#if (IncludeUI)
+
+    /// <summary>
+    /// The web host bounds one user's sessions by the subject it reads from the access token
+    /// (<c>AccessTokenSubject</c>, the <c>sub</c> claim); the API reads its own other claim. A token the API issues
+    /// must name its user there, or every session on the web host would count as one user's.
+    /// </summary>
+    [Fact]
+    public async Task SignIn_IssuesAnAccessTokenWhoseSubjectIsTheUser_AsTheWebHostReadsIt()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(client, ct);
+
+        TokenResponse session = await LoginAsync(client, email, ct);
+
+        AccessTokenSubject.Read(session.AccessToken).ShouldBe(userId.ToString(), "the access token the API issued names its user as its sub claim");
+    }
+#endif
+
     private static string NewEmail() => $"flow-{Guid.NewGuid():N}@inprocess.test";
 
     private static async Task<string> RegisterAsync(HttpClient client, CancellationToken ct)
@@ -579,6 +830,32 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         using var revokeAll = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/revoke-all");
         revokeAll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         (await client.SendAsync(revokeAll, ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+
+    /// <summary>Sends a password change with the caller's bearer and hands back the answer, whatever it is.</summary>
+    private static async Task<HttpResponseMessage> ChangePasswordAsync(
+        HttpClient client, string accessToken, string current, string next, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/change-password")
+        {
+            Content = JsonContent.Create(new ChangePasswordRequest(current, next)),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return await client.SendAsync(request, ct);
+    }
+
+    /// <summary>A change from <see cref="Password"/> to <see cref="NewPassword"/> that must succeed; the pair it answered.</summary>
+    private static async Task<TokenResponse> ChangedAsync(HttpClient client, string accessToken, CancellationToken ct)
+    {
+        HttpResponseMessage response = await ChangePasswordAsync(client, accessToken, Password, NewPassword, ct);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(ct));
+        return (await response.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+    }
+
+    private static async Task<ProblemResponse> ProblemAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        response.ShouldBeProblemJson();
+        return (await response.Content.ReadFromJsonAsync<ProblemResponse>(ct)).ShouldNotBeNull();
     }
 
     /// <summary>The problem's error code: the <c>code</c> member when present, else the title that carries it today.</summary>

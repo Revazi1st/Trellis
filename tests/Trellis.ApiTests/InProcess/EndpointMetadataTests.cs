@@ -49,10 +49,11 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         "POST auth/logout",
     };
 
-    /// <summary>Signed in is the whole requirement: acting on the caller's own sessions needs no permission.</summary>
+    /// <summary>Signed in is the whole requirement: acting on the caller's own account or sessions needs no permission.</summary>
     private static readonly HashSet<string> AuthenticatedOnly = new(StringComparer.Ordinal)
     {
         "POST auth/revoke-all",
+        "POST auth/change-password",
     };
 
     /// <summary>
@@ -72,11 +73,15 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         ["POST invoices/{id}/void"] = Permissions.Invoices.Write,
     };
 
-    /// <summary>Endpoints that accept a guessable credential carry the strict auth limiter; token endpoints must not.</summary>
+    /// <summary>
+    /// Endpoints that accept a guessable credential carry the strict auth limiter (per source for an anonymous caller, per
+    /// user for one that carries a valid token); token endpoints must not.
+    /// </summary>
     private static readonly HashSet<string> CredentialEndpoints = new(StringComparer.Ordinal)
     {
         "POST auth/register",
         "POST auth/login",
+        "POST auth/change-password",
     };
 
     [Fact]
@@ -239,6 +244,18 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
             .Select(static e => e.Key)];
 
         missing.ShouldBeEmpty("write endpoints add .RequireIdempotency()");
+    }
+
+    [Fact]
+    public void No_auth_endpoint_stores_its_answer_for_replay()
+    {
+        // The idempotency filter stores a completed answer's body to replay it. Under auth/ that answer is a token pair
+        // or the outcome of a credential check, which no table may hold for a retry to read back.
+        ApiEndpoint[] auth = [.. ApiEndpoints().Where(static e => e.Route.StartsWith("auth/", StringComparison.Ordinal))];
+
+        auth.ShouldNotBeEmpty();
+        auth.Where(static e => e.Metadata.OfType<IdempotencyMetadata>().Any()).Select(static e => e.Key)
+            .ShouldBeEmpty("an endpoint under auth/ never declares .RequireIdempotency()");
     }
 
     [Fact]

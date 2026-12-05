@@ -8,6 +8,8 @@
 - **Amended**: 2026-11-29 — the web host answers no request that names another origin; the sign-in ceiling stands under the cookie session (see *Amendment (2026-11-29): the web host's same-origin rule* below)
 - **Prior art**: the Blazor Web App project template of [ASP.NET Core](https://github.com/dotnet/aspnetcore) by Microsoft (MIT): the reconnect dialog as a static `<dialog>` under the id Blazor looks for, and the steps of its script, rewritten (the 2026-11-28 amendment)
 <!--#endif -->
+- **Amended**: 2026-11-29 — decision 3: change-password is a third credential endpoint, limited per user; decision 1: it is the second authenticated-only endpoint (see *Amendment (2026-11-29): change-password takes the `auth` limit, per user* below)
+- **Prior art**: [react-starter-kit](https://github.com/laravel/react-starter-kit) by Laravel (MIT, as its `composer.json` declares): a rate limit on the password update keyed by the signed-in user (the change-password amendment)
 
 ## Context
 
@@ -246,4 +248,29 @@ limit of 100 a minute.
 **What holds it.** `WebSessionTests`: another origin on the negotiate request, the session endpoint and
 a page; the check's own rows; every endpoint that changes state requiring an antiforgery token.
 
+<!--#endif -->
+
+## Amendment (2026-11-29): change-password takes the `auth` limit, per user
+
+Decision 3 lists the endpoints that accept a guessable credential as `/auth/login` and
+`/auth/register`. `/auth/change-password` is a third: its current password is as guessable as a
+sign-in's. It carries the same policy, and because its caller is signed in the policy's partition is the
+user (decision 3: "10/min per user, else per client address"): ten attempts a minute per account, beside
+the lockout's five, and none of them spent from a web host's ten sign-ins. The partition follows the
+request, not the endpoint: a sign-in or a registration sent with a valid access token is counted against
+that token's user instead of its address, so it spends that user's ten, and each account a caller holds
+is ten more such attempts a minute from one address (the threat model's *Known gaps*; closing it keys the
+policy's anonymous endpoints by address only). Decision 1 says only
+`auth/revoke-all` is authenticated-only. `auth/change-password` is the second row of
+`EndpointMetadataTests.AuthenticatedOnly`, for the same reason: it acts on the caller's own account, so
+signed in is the whole requirement. `EndpointMetadataTests` holds the set of endpoints under the policy
+to exactly these three, and `AuthRateLimitTests` the partition.
+
+<!--#if (IncludeUI) -->
+**The web host bounds sessions per user.** Starting a web session was reachable only through a sign-in,
+which the API limits to ten a minute per web host. A password change also ends in a new session, and is
+limited per user. So the host itself keeps at most `Session:MaxSessionsPerUser` (10) sessions for one
+user and ends the least recently used when one more starts: what it holds in memory is bounded by the
+number of accounts (which a caller can raise where registration is open: the threat model has the
+arithmetic), whatever issued the pairs. `WebSessionTests` holds it.
 <!--#endif -->

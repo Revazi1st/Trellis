@@ -9,7 +9,10 @@ namespace Trellis.UiTests;
 /// address with GotoAsync, reload, or open a second page in the same context. A new context is a new
 /// browser: signed out. The API still allows ten sign-ins a minute from one address, and every browser
 /// test signs in from the web host's, so a test signs in once and a class that needs many signed-in
-/// pages shares one context (<see cref="DesignSystemProofTests"/> shares one page).
+/// pages shares one context (<see cref="DesignSystemProofTests"/> shares one page). The run spends all
+/// ten when every sign-in falls in one minute (LoginFlowTests 6, the design proof 2, PasswordChangeFlowTests
+/// 2, its registration counted: the API limits registration and sign-in together). A new test that needs a
+/// session shares a context with one that has it, or runs in a step of its own, as FirstRunPicturesTests does.
 /// </summary>
 internal static class Session
 {
@@ -20,13 +23,17 @@ internal static class Session
     /// Signs in as the seeded admin at <paramref name="webBaseUrl"/> (<see cref="AppHostFixture.WebBaseUrlAsync"/>)
     /// and waits for the invoice list the sign-in lands on.
     /// </summary>
-    public static async Task SignInAsAdminAsync(IPage page, string webBaseUrl)
+    public static Task SignInAsAdminAsync(IPage page, string webBaseUrl)
+        => SignInAsync(page, webBaseUrl, UiTestEnvironment.SeededAdminEmail, UiTestEnvironment.SeededAdminPassword);
+
+    /// <summary>Signs in at <paramref name="webBaseUrl"/> with these credentials and waits for the invoice list the sign-in lands on.</summary>
+    public static async Task SignInAsync(IPage page, string webBaseUrl, string email, string password)
     {
         await page.GotoAsync($"{webBaseUrl}/login");
         // Wait for the Blazor Server circuit to attach — values typed before it are lost.
         await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-        await page.FillAsync("input[autocomplete='username']", UiTestEnvironment.SeededAdminEmail);
-        await page.FillAsync("input[autocomplete='current-password']", UiTestEnvironment.SeededAdminPassword);
+        await page.FillAsync("input[autocomplete='username']", email);
+        await page.FillAsync("input[autocomplete='current-password']", password);
         await page.ClickAsync("button[type='submit']");
         // Where the session form's post redirects to: a new page load, signed in by the cookie.
         try

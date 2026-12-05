@@ -97,7 +97,24 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   sessions are kept in its memory, on one instance (`docs/deployment.md`, *The web session*). The API is
   unchanged. Behind a reverse proxy, the web host needs HTTPS at the edge, `X-Forwarded-Proto`, and the
   browser's `Host` header passed on (or `Session__PublicOrigins__0`). ADR-0007 and ADR-0015 carry dated
-  amendments; `LoginFlowTests` has the two browser cases.
+  amendments; `LoginFlowTests` has the browser case (the reload and the sign-out on one sign-in).
+- **Password change.** `POST /api/v1/auth/change-password` (signed in; the `auth` rate limit, per user):
+  the current and the new password in, a new token pair out. The current password is verified as at
+  sign-in (a locked account is refused first; a wrong one answers 400 `Auth.CurrentPasswordIncorrect`
+  and counts toward lockout); a new one that breaks a password rule answers 400 `Auth.PasswordRejected`
+  saying which. The new password and the revocation of every live refresh token of the user commit
+  together, so every other session whose token was revoked ends at its next refresh; a refresh or a
+  sign-in in flight at that instant keeps its token (the named gap), access tokens issued earlier work
+  until they expire, and a copy of a refresh token rotated before the change still revokes the new pair
+  when it turns up (`docs/threat-model.md`, *Known gaps*).
+  Security events 1109 to 1112. No e-mail is sent, and the password rules are unchanged (ADR-0007,
+  amended; `docs/features/auth.md`). It relies on the fix under *Security*, "A revoked refresh token is
+  no longer taken for a replay": without it another device's next refresh would count as a replay and
+  revoke the pair the change issued. Take that entry first.
+- **A page to change it** (with the UI): `/account/password`, behind a new "Account" link in the top
+  bar. On success the browser gets a new session and its other tabs go to sign-in. With
+  `--include-ui-tests`, `PasswordChangeFlowTests` changes a password in a browser, on an account the test
+  registers for itself.
 
 ### Changed
 
@@ -222,6 +239,11 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   your own that called `SignInAsync` or `SignOutAsync` on the provider and then navigated calls
   `ISessionHost` instead; a page that relied on being prerendered for a signed-in user (its HTML in the
   first response) no longer is.
+- **Security events 1103, 1105 and 1106 say "wrong passwords" where they said "failed sign-ins"**
+  (ids, names and levels unchanged): a password change writes them too. An alert that matches the
+  message text and not the id needs the new words. For the same reason the description of
+  `Auth.AccountLockedOut`, which the sign-in and password pages show, reads "The account is temporarily
+  locked after too many wrong passwords. Try again later."
 
 ### Fixed
 
@@ -350,12 +372,16 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   presented twice by revoking every token of the user; and a page asked for by a signed-in browser is
   never written into an HTTP response. `WebHostTests` and `WebSessionTests` hold each of these without a
   browser, and `docs/threat-model.md` has the rows and what stays open (sessions in one instance's
-  memory, with no cap per account; no `__Host-` prefix by default). ADR-0021 carries a dated amendment.
+  memory, capped per account by the entry below; no `__Host-` prefix by default). ADR-0021 carries a dated amendment.
   **In a project generated earlier**, this is not a fix to take over line by line: its circuit-held
   tokens have no cookie to steal and no cross-site request to forge, and what it lacks is the
   convenience. If you add a cookie to such a project yourself, take all of it: the lock per session and
   the removal of `RevokeSessionOnCircuitClose` together (one without the other signs a user out on every
   device), the antiforgery requirement and the same-origin rule.
+- **The web host keeps at most ten sessions per user** (with the UI; `Session__MaxSessionsPerUser`, 1
+  to 100): before, only the API's sign-in limit bounded how many sessions, and so how many token pairs, a
+  host held in memory. Starting one more ends that user's least recently used session, in whatever
+  browser it was (event 1402, `Displaced`) (ADR-0021, amended).
 
 ## [0.2.0] - 2026-11-15
 

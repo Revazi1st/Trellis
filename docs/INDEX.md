@@ -14,7 +14,7 @@ Agent entry point — read only what the task needs.
 - [switching-database.md](switching-database.md) — moving to another relational engine: the places that are specific to PostgreSQL (the C# files among them on a list a test holds), the SQL Server equivalent where one is known, what is blocked or not verified, the behaviour to prove again, an order of work
 - [faq.md](faq.md) — short answers with their sources: the database, the packages that are refused, the sample feature, changing an option, template versions
 - [features/invoices.md](features/invoices.md) — the canonical "copy me" vertical slice
-- [features/auth.md](features/auth.md) — Identity + JWT, refresh rotation/revocation, permissions, lockout
+- [features/auth.md](features/auth.md) — Identity + JWT, refresh rotation/revocation, permissions, lockout, password change
 - [features/exchange-rates.md](features/exchange-rates.md) — the reference outbound HTTP integration (typed client, per-client resilience, cached probe)
 - [threat-model.md](threat-model.md) — assets, mitigations that exist today, known gaps to decide before production
 - [api/openapi.v1.json](api/openapi.v1.json) — the committed OpenAPI contract, regenerated with `UPDATE_OPENAPI_SNAPSHOT=1` and checked against the served document on every test run (ADR-0025)

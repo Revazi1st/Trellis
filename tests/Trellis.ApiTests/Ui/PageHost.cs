@@ -1,4 +1,5 @@
 #if (IncludeUI)
+using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -22,13 +23,14 @@ internal sealed class PageHost : IAsyncDisposable
     private readonly ServiceProvider _root;
     private readonly AsyncServiceScope _scope;
     private readonly HtmlRenderer _renderer;
+    private HtmlRootComponent? _page;
 
-    private PageHost(string address, Action<IServiceCollection>? configureServices)
+    private PageHost(string address, bool navigatesInPlace, Action<IServiceCollection>? configureServices)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => Api));
-        services.AddScoped<NavigationManager>(_ => new RecordingNavigationManager(address));
+        services.AddScoped<NavigationManager>(_ => new RecordingNavigationManager(address, navigatesInPlace));
         services.AddScoped<ITokenStore, InMemoryTokenStore>();
         // Before AddSharedUi, whose TryAdd would otherwise register the machine clock.
         services.AddSingleton<TimeProvider>(Clock);
@@ -56,16 +58,17 @@ internal sealed class PageHost : IAsyncDisposable
     /// A host at <paramref name="address"/> (relative to the app's base), whose API answers every request
     /// with <paramref name="respond"/> (204 when none is given), signed in with <paramref name="permissions"/>
     /// unless <paramref name="signedIn"/> is false; <paramref name="configureServices"/> adds what a test's
-    /// page needs beside the shared UI.
+    /// page needs beside the shared UI. A navigation is only recorded unless <paramref name="navigatesInPlace"/>.
     /// </summary>
     public static async Task<PageHost> OpenAsync(
         string address = "",
         Func<HttpRequestMessage, HttpResponseMessage>? respond = null,
         IReadOnlyList<string>? permissions = null,
         bool signedIn = true,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        bool navigatesInPlace = false)
     {
-        var host = new PageHost(address, configureServices);
+        var host = new PageHost(address, navigatesInPlace, configureServices);
         host.Api.Always(respond ?? (static _ => Responses.Status(HttpStatusCode.NoContent)));
         if (signedIn)
         {
@@ -84,8 +87,13 @@ internal sealed class PageHost : IAsyncDisposable
             HtmlRootComponent root = await _renderer.RenderComponentAsync<TPage>(
                 parameters is null ? ParameterView.Empty : ParameterView.FromDictionary(parameters));
             await root.QuiescenceTask;
+            _page = root;
             return root.ToHtmlString();
         });
+
+    /// <summary>The HTML of the page <see cref="RenderAsync{TPage}"/> rendered, as it stands now (after a submit, say).</summary>
+    public Task<string> CurrentHtmlAsync()
+        => _renderer.Dispatcher.InvokeAsync(() => (_page ?? throw new InvalidOperationException("Render a page first.")).ToHtmlString());
 
     /// <summary>Runs <paramref name="work"/> on the page's dispatcher, where the framework runs what a browser's event starts.</summary>
     public Task InvokeAsync(Func<Task> work) => _renderer.Dispatcher.InvokeAsync(work);
@@ -99,13 +107,41 @@ internal sealed class PageHost : IAsyncDisposable
     }
 }
 
-/// <summary>Starts at an address and records where a page sent the user instead of going there.</summary>
+/// <summary>
+/// Creates each component as the framework creates one with no constructor parameters, and keeps it, so a fact
+/// reaches the form a page rendered and submits it as <c>EditForm</c> submits a valid form: the static renderer
+/// dispatches no browser event.
+/// </summary>
+internal sealed class RecordingComponentActivator : IComponentActivator
+{
+    private readonly ConcurrentQueue<IComponent> _created = new();
+
+    public IReadOnlyCollection<IComponent> Created => _created;
+
+    public IComponent CreateInstance(Type componentType)
+    {
+        var component = (IComponent)Activator.CreateInstance(componentType)!;
+        _created.Enqueue(component);
+        return component;
+    }
+}
+
+/// <summary>
+/// Starts at an address and records where a page sent the user instead of going there; or, when it
+/// <c>navigatesInPlace</c>, records it and goes there as an interactive host does inside the application: the
+/// page stays and its address changes, so what it reads from the query changes too.
+/// </summary>
 internal sealed class RecordingNavigationManager : NavigationManager
 {
     private readonly List<string> _navigations = [];
     private readonly TaskCompletionSource<string> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly bool _navigatesInPlace;
 
-    public RecordingNavigationManager(string address) => Initialize("http://ui.test/", "http://ui.test/" + address);
+    public RecordingNavigationManager(string address, bool navigatesInPlace = false)
+    {
+        _navigatesInPlace = navigatesInPlace;
+        Initialize("http://ui.test/", "http://ui.test/" + address);
+    }
 
     public IReadOnlyList<string> Navigations => _navigations;
 
@@ -116,6 +152,11 @@ internal sealed class RecordingNavigationManager : NavigationManager
     {
         _navigations.Add(uri);
         _first.TrySetResult(uri);
+        if (_navigatesInPlace)
+        {
+            Uri = ToAbsoluteUri(uri).ToString();
+            NotifyLocationChanged(isInterceptedLink: false);
+        }
     }
 }
 #endif

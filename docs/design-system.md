@@ -326,7 +326,8 @@ sets it to `--success` and `.callout.danger` to `--danger`. `.notifications` is 
 (`role="status"`, always in the page, a stack with a `--space-2` gap); a `.callout.success` inside it
 is a success notification, laid out as a row (`.notifications .callout`) with a `.link-button` to
 dismiss it. The error boundary's panel is a `.callout.danger` with `role="alert"`: a heading, a
-sentence and a retry button. `.error` is a one-line failure in `--danger`, next to what failed.
+sentence and a retry button. `.error` is a failure in `--danger`, said in one short paragraph next to
+what failed.
 
 ```html
 <div class="notifications" role="status" aria-live="polite">
@@ -427,8 +428,8 @@ A change is looked at 400 px and 1280 px wide, in both colour schemes, before it
 overflow at the phone width, the page at `--page-width` on the laptop.
 
 With the optional `UiTests` project, CI takes that look on every run. `DesignSystemProofTests` opens
-each page (sign-in, create account, the invoice list and its Overdue filter, a new invoice, an invoice)
-at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
+each page (sign-in, create account, the invoice list and its Overdue filter, a new invoice, an invoice,
+the account's password page) at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
 the [theme switch](#theme-switch) over a light system, and eight show the
 [reconnect dialog](#reconnect-dialog), brought up by closing the circuit's connection: while it counts
 down between attempts, and in the failed state with Retry, which the case sets itself on the open

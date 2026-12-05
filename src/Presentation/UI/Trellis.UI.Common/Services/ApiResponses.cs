@@ -7,7 +7,7 @@ using Trellis.Api.Contracts.Common;
 namespace Trellis.UI.Common.Services;
 
 /// <summary>
-/// Turns what the API answered into what a user reads: the one place both typed clients map a failure.
+/// Turns what the API answered into what a user reads: the one place the typed clients map a failure.
 /// <para>
 /// Keyed on the problem's stable <c>code</c> first and never on its <c>title</c>, so a policy change that
 /// moves a code to another status does not change the sentence. Where a response carries no code yet,

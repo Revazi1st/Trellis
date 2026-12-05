@@ -277,6 +277,35 @@ public sealed class ProblemDetailsContractTests(ApiFactory factory, RequestLimit
         challenge.Parameter.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData("wrong-password", "N3w-contract-pass!", "Auth.CurrentPasswordIncorrect", "currentPassword")]
+    [InlineData(ApiFactory.AdminPassword, "alllowercase-1!", "Auth.PasswordRejected", "newPassword")]
+    public async Task A_refused_password_change_is_a_400_problem_that_names_its_field(string current, string next, string code, string field)
+    {
+        // A signed-in caller whose bearer was good: a 400 at the field of the form, not a 401 and its challenge.
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = $"change-{Guid.NewGuid():N}@inprocess.test";
+        (await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest(email, ApiFactory.AdminPassword), ct))
+            .EnsureSuccessStatusCode();
+        HttpResponseMessage login = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, ApiFactory.AdminPassword), ct);
+        TokenResponse session = (await login.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/change-password")
+        {
+            Content = JsonContent.Create(new ChangePasswordRequest(current, next)),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        HttpResponseMessage response = await client.SendAsync(request, ct);
+
+        ProblemResponse problem = await ShouldBeProblemAsync(response, HttpStatusCode.BadRequest, code, "/api/v1/auth/change-password", ct);
+        WireFieldError error = problem.Errors.ShouldNotBeNull().ShouldHaveSingleItem();
+        error.Field.ShouldBe(field);
+        error.Code.ShouldBe(code);
+        error.Description.ShouldNotBeNullOrWhiteSpace();
+        response.Headers.WwwAuthenticate.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Malformed_json_body_is_a_400_problem_in_production_too()
     {

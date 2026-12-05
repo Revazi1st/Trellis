@@ -105,7 +105,9 @@ after each layer.
       [`ConventionTests`, `OpenApiDocumentTests`].
 - [ ] `.RequirePermission(Permissions.X.Y)` on every endpoint, with its row in
       `EndpointMetadataTests.ExpectedPermissions` (and in the wire-level theory beside it);
-      `.AllowAnonymous()` only together with an entry in `EndpointMetadataTests.AnonymousAllowlist`
+      `.AllowAnonymous()` only together with an entry in `EndpointMetadataTests.AnonymousAllowlist`;
+      an action on the caller's own account or sessions needs no permission: no `RequirePermission`,
+      and a row in `EndpointMetadataTests.AuthenticatedOnly` (`revoke-all`, `change-password`)
       [`EndpointMetadataTests`].
 - [ ] `.RequireIdempotency()` on every non-GET endpoint outside `auth/` [`EndpointMetadataTests`];
       anything the endpoint does after the handler succeeded uses `CancellationToken.None`.
