@@ -288,6 +288,26 @@ public sealed partial class OpenApiDocumentTests
     }
 
     [Fact]
+    public void Change_password_declares_the_conflict_its_shape_cannot_imply()
+    {
+        // Authenticated, with a body and no route id: the shape gives it 400, 401, 403, 429 and 500, and the 409 of an
+        // account that changed under the request is declared with a bare .Produces(409) (ADR-0025).
+        JsonElement operation = Operation("post", "/api/v1/auth/change-password");
+
+        operation.GetProperty("operationId").GetString().ShouldBe("ChangePassword");
+        TagsOf(operation).ShouldBe(["Auth"]);
+        operation.GetProperty("security").EnumerateArray().ShouldNotBeEmpty("a signed-in caller's endpoint carries the bearer requirement");
+
+        JsonElement responses = operation.GetProperty("responses");
+        foreach (string status in new[] { "400", "401", "403", "409", "429", "500" })
+        {
+            responses.TryGetProperty(status, out JsonElement response).ShouldBeTrue($"POST /api/v1/auth/change-password answers {status}");
+            response.GetProperty("content").GetProperty(ProblemMediaType).GetProperty("schema").GetProperty("$ref").GetString()
+                .ShouldBe(ProblemSchemaRef, $"POST /api/v1/auth/change-password {status}");
+        }
+    }
+
+    [Fact]
     public void Created_responses_document_Location()
     {
         JsonElement create = Operation("post", "/api/v1/invoices");

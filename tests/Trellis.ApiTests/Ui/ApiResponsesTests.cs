@@ -22,11 +22,11 @@ public sealed class ApiResponsesTests
     private const string ServiceUnavailable = "The service is unavailable right now. Try again shortly.";
 
     private const string LockedOutDetail =
-        "The account is temporarily locked after too many failed sign-in attempts. Try again later.";
+        "The account is temporarily locked after too many wrong passwords. Try again later.";
 
     // Problems without a code member: title is whatever the writer chose.
     private const string LockedOutUncoded =
-        """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.4","title":"Auth.AccountLockedOut","status":403,"detail":"The account is temporarily locked after too many failed sign-in attempts. Try again later.","traceId":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}""";
+        """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.4","title":"Auth.AccountLockedOut","status":403,"detail":"The account is temporarily locked after too many wrong passwords. Try again later.","traceId":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}""";
 
     private const string WrongPasswordUncoded =
         """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Auth.InvalidCredentials","status":401,"detail":"The email or password is incorrect.","traceId":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}""";
@@ -45,7 +45,7 @@ public sealed class ApiResponsesTests
 
     // The coded shape: the code decides, whatever the status, title or detail say.
     private const string LockedOutCoded =
-        """{"type":"urn:problem-type:Auth.AccountLockedOut","title":"Forbidden","status":403,"detail":"The account is temporarily locked after too many failed sign-in attempts. Try again later.","code":"Auth.AccountLockedOut","correlationId":"c-42"}""";
+        """{"type":"urn:problem-type:Auth.AccountLockedOut","title":"Forbidden","status":403,"detail":"The account is temporarily locked after too many wrong passwords. Try again later.","code":"Auth.AccountLockedOut","correlationId":"c-42"}""";
 
     private const string WrongPasswordCoded =
         """{"type":"urn:problem-type:Auth.InvalidCredentials","title":"Unauthorized","status":401,"detail":"The email or password is incorrect.","code":"Auth.InvalidCredentials"}""";

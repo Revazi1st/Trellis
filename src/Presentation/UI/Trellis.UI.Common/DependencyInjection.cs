@@ -50,6 +50,11 @@ public static class DependencyInjection
         services.AddScoped<IAuthApiClient>(sp => new AuthApiClient(
             CreateApiClient(sp, configureApiClient, withBearer: false), sp.GetRequiredService<TimeProvider>()));
 
+        // The account client carries the bearer: its endpoint acts on the signed-in caller. No cycle: the
+        // token source refreshes through the bearer-free auth client above.
+        services.AddScoped<IAccountApiClient>(sp => new AccountApiClient(
+            CreateApiClient(sp, configureApiClient, withBearer: true), sp.GetRequiredService<TimeProvider>()));
+
         services.AddScoped<INotificationService, NotificationService>();
 
         // What "start a session" and "end it" mean is the host's to say (ISessionHost). A host that has

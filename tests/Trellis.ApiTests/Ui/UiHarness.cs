@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
+using Trellis.Api.Contracts.Common;
 using Trellis.UI.Common;
 using Trellis.UI.Common.Auth;
 using Trellis.UI.Common.Services;
@@ -66,6 +67,8 @@ internal sealed class UiHarness : IAsyncDisposable
 
     public IInvoiceApiClient InvoiceApi => Get<IInvoiceApiClient>();
 
+    public IAccountApiClient AccountApi => Get<IAccountApiClient>();
+
     public TokenAuthenticationStateProvider AuthState => Get<TokenAuthenticationStateProvider>();
 
     public ITokenStore Tokens => Get<ITokenStore>();
@@ -117,7 +120,8 @@ internal sealed class ScriptedApi : HttpMessageHandler
                 request.Headers.Authorization?.ToString(),
                 body,
                 request.Headers.IfMatch.Count == 0 ? null : request.Headers.IfMatch.ToString(),
-                request.RequestUri.Query));
+                request.RequestUri.Query,
+                request.Headers.TryGetValues(ApiHeaders.IdempotencyKey, out IEnumerable<string>? keys) ? string.Join(',', keys) : null));
         }
 
         HttpResponseMessage response = await Respond(request, cancellationToken);
@@ -126,8 +130,12 @@ internal sealed class ScriptedApi : HttpMessageHandler
     }
 }
 
-/// <summary>What a request looked like when it left the client (the client disposes the message itself); <c>Query</c> keeps its leading <c>?</c>.</summary>
-internal sealed record RecordedRequest(string Method, string Path, string? Authorization, string? Body, string? IfMatch = null, string Query = "");
+/// <summary>
+/// What a request looked like when it left the client (the client disposes the message itself); <c>Query</c> keeps its
+/// leading <c>?</c>, and <c>IdempotencyKey</c> is the header's value, null when the request sent none.
+/// </summary>
+internal sealed record RecordedRequest(
+    string Method, string Path, string? Authorization, string? Body, string? IfMatch = null, string Query = "", string? IdempotencyKey = null);
 
 /// <summary>Canned API answers in the shapes the API writes.</summary>
 internal static class Responses
@@ -197,17 +205,18 @@ internal sealed class InMemoryTokenStore : ITokenStore
 internal static class TestJwt
 {
     /// <param name="expiresAt">The token's <c>exp</c>.</param>
-    /// <param name="subject">The token's <c>sub</c>; the e-mail is derived from it.</param>
+    /// <param name="subject">The token's <c>sub</c>; the e-mail is derived from it. Null writes a token that names neither.</param>
     /// <param name="permissions">The token's <c>permission</c> claims, which the UI maps to roles (a page's <c>RequiredPermission</c>).</param>
-    public static string ExpiringAt(DateTimeOffset expiresAt, string subject = "user-1", IReadOnlyList<string>? permissions = null)
+    public static string ExpiringAt(DateTimeOffset expiresAt, string? subject = "user-1", IReadOnlyList<string>? permissions = null)
     {
         string header = Base64Url("""{"alg":"HS256","typ":"JWT"}""");
         string granted = permissions is { Count: > 0 }
             ? $$""","permission":[{{string.Join(',', permissions.Select(static permission => $"\"{permission}\""))}}]"""
             : string.Empty;
+        string named = subject is null ? string.Empty : $"\"sub\":\"{subject}\",\"email\":\"{subject}@example.com\",";
         string payload = Base64Url(string.Create(
             CultureInfo.InvariantCulture,
-            $$"""{"sub":"{{subject}}","email":"{{subject}}@example.com","exp":{{expiresAt.ToUnixTimeSeconds()}}{{granted}}}"""));
+            $$"""{{{named}}"exp":{{expiresAt.ToUnixTimeSeconds()}}{{granted}}}"""));
         return $"{header}.{payload}.not-a-signature";
     }
 

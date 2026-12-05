@@ -63,6 +63,7 @@ public sealed partial class ClientRoutesTests
         new(typeof(IAuthApiClient), nameof(IAuthApiClient.RefreshAsync), "Refresh", async (ui, ct) => _ = await ui.AuthApi.RefreshAsync(new RefreshRequest("a-refresh-token"), ct)),
         new(typeof(IAuthApiClient), nameof(IAuthApiClient.RegisterAsync), "Register", async (ui, ct) => _ = await ui.AuthApi.RegisterAsync(new RegisterRequest("new@example.com", "a-password"), ct)),
         new(typeof(IAuthApiClient), nameof(IAuthApiClient.LogoutAsync), "Logout", async (ui, ct) => _ = await ui.AuthApi.LogoutAsync(new LogoutRequest("a-refresh-token"), ct)),
+        new(typeof(IAccountApiClient), nameof(IAccountApiClient.ChangePasswordAsync), "ChangePassword", async (ui, ct) => _ = await ui.AccountApi.ChangePasswordAsync(new ChangePasswordRequest("the-current-one", "the-new-one"), ct)),
     ];
 
     [Fact]

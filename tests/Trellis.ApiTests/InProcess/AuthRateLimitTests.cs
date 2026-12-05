@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Shouldly;
 using Trellis.Api.Common.Http;
@@ -94,6 +95,57 @@ public sealed class AuthRateLimitTests(ApiFactory factory) : IClassFixture<ApiFa
         }
 
         statuses.ShouldAllBe(static status => status == HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ChangePassword_IsLimitedPerUser_NotPerSource()
+    {
+        // Two accounts signed in from one address. The policy partitions a signed-in call by its user, so one
+        // account's eleventh change inside the window is refused, and neither the other account's change nor a
+        // sign-in from the same address spends from that partition.
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string first = await SignedInMemberAsync(client, ct);
+        string second = await SignedInMemberAsync(client, ct);
+
+        var responses = new List<HttpResponseMessage>();
+        for (int attempt = 0; attempt < 11; attempt++)
+        {
+            responses.Add(await ChangePasswordAsync(client, first, ct));
+        }
+
+        // Wrong current passwords: four 400s, the lockout, then 403s, none of them the limiter's.
+        responses.Take(10).ShouldAllBe(static response => response.StatusCode != HttpStatusCode.TooManyRequests);
+        HttpResponseMessage throttled = responses[10];
+        throttled.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        throttled.Headers.RetryAfter.ShouldNotBeNull().Delta.ShouldNotBeNull().ShouldBeGreaterThan(TimeSpan.Zero);
+        (await throttled.Content.ReadFromJsonAsync<ProblemResponse>(ct)).ShouldNotBeNull().Code.ShouldBe("RateLimit.Exceeded");
+
+        (await ChangePasswordAsync(client, second, ct)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest("nobody@nowhere.dev", "wrong-password"), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Registers a member and signs it in from <paramref name="client"/>: two calls under the policy from its address.</summary>
+    private static async Task<string> SignedInMemberAsync(HttpClient client, CancellationToken ct)
+    {
+        string email = $"limited-{Guid.NewGuid():N}@inprocess.test";
+        (await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest(email, ApiFactory.AdminPassword), ct))
+            .EnsureSuccessStatusCode();
+        HttpResponseMessage login = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, ApiFactory.AdminPassword), ct);
+        login.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return (await login.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull().AccessToken;
+    }
+
+    /// <summary>A change with a wrong current password: what an attacker holding the access token would send.</summary>
+    private static async Task<HttpResponseMessage> ChangePasswordAsync(HttpClient client, string accessToken, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/change-password")
+        {
+            Content = JsonContent.Create(new ChangePasswordRequest("wrong-password", "N3w-limited-pass!")),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return await client.SendAsync(request, ct);
     }
 
     [Theory]

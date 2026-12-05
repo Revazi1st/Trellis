@@ -20,14 +20,15 @@ you build on top.
 
 | Threat | Mitigation | Where |
 | --- | --- | --- |
-| Credential stuffing / brute force | Stricter fixed-window rate limit on the auth endpoints, partitioned per authenticated user or client IP | `ApiHardeningExtensions` |
-| Password guessing against one account | Account lockout: 5 failed passwords lock the account for 15 minutes (403 `Auth.AccountLockedOut`); lockout is checked before the password, so a 403 never confirms a password; a successful sign-in resets the counter | `IdentityService.ValidateCredentialsAsync`, Identity options in `AddPersistence` |
+| Credential stuffing / brute force | Stricter fixed-window rate limit on the auth endpoints, partitioned per authenticated user or client IP: an anonymous sign-in or registration is counted against its source, a password change against its user; a sign-in or registration sent with a valid access token is counted against that token's user (*Known gaps*) | `ApiHardeningExtensions` |
+| Password guessing against one account | Account lockout: 5 failed passwords lock the account for 15 minutes (403 `Auth.AccountLockedOut`); lockout is checked before the password, so a 403 never confirms a password; a successful sign-in resets the counter; the current password of a password change is under the same count and the same check | `IdentityService.ValidateCredentialsAsync`, `IdentityService.ChangePasswordAsync`, Identity options in `AddPersistence` |
 | Account enumeration through login timing | An unknown e-mail costs the same password-hash verification as a wrong password, and both answer 401 `Auth.InvalidCredentials` | `IdentityService`, `DummyPasswordHash` |
 | Anyone on the internet self-registering into read access | Registration is closed unless configured (`Registration:Mode`, default `Closed`; Development opts in); closed answers 403 `Auth.RegistrationClosed` and creates nothing | `RegistrationOptions`, `RegisterCommandHandler` |
 | Missing or oversized auth input reaching Identity or the hasher | Validators bound e-mail (254, the Domain's `EmailAddress.MaxLength`, which also fits Identity's 256-character columns), password (128) and refresh token (512) and reject missing fields with 400 before any lookup, hash or token hash runs | `Features/Auth/*/*Validator` |
-| Brute force going unnoticed | Structured security events with stable ids: 1101 sign-in failed, 1102 no such account (masked e-mail: the first character as a reader sees it, then the domain, `j***@example.com`), 1103 account locked out (Warning), 1104 rejected while locked, 1105 a failed sign-in the lockout could not count and 1106 a count not reset after a good sign-in (both Warning, Identity error codes only); 1107 a rotated refresh token presented again (Warning, with how many outstanding tokens that revoked) and 1108 a revoked one presented (Information). User id or masked e-mail only, never a password | `SecurityEventLog` |
+| Brute force going unnoticed | Structured security events with stable ids: 1101 sign-in failed, 1102 no such account (masked e-mail: the first character as a reader sees it, then the domain, `j***@example.com`), 1103 account locked out (Warning), 1104 rejected while locked, 1105 a failed sign-in the lockout could not count and 1106 a count not reset after a good sign-in (both Warning, Identity error codes only); 1107 a rotated refresh token presented again (Warning, with how many outstanding tokens that revoked) and 1108 a revoked one presented (Information); 1109 password changed (with how many refresh tokens that revoked), 1110 a wrong current password, 1111 a change refused while locked, 1112 a change Identity refused to save (Warning, Identity error codes only). User id or masked e-mail only, never a password | `SecurityEventLog` |
 | A development signing key shared by every project | `dotnet new` writes a fresh random Development key into each generated project (`dev-only-` + 64 hex characters); no other environment has a committed key, and the API refuses to boot without one | `appsettings.Development.json`, `RequireValidTokenOptions` |
 | Stolen refresh token replayed | Refresh tokens are single-use; presenting one that was already rotated revokes every outstanding token of that user (OAuth security BCP) and writes event 1107, every time it is presented until its row is swept. A token that was revoked (a logout, a sign-out everywhere, a replay's own revocation) carries a marker of its own: presenting it is refused and noted (event 1108) and revokes nothing, so whoever turns up with a token its owner gave up cannot sign the owner out of a session started since. A row carries one marker at most, and no path marks a rotated token revoked: whoever has rotated a stolen token cannot turn the owner's copy of it into a plain refusal, by a logout, a sign-out everywhere or a replay of their own, so that copy turning up still exposes the theft (a rotated token turning up after a sign-out everywhere also ends the session started since: *Known gaps*). Every rejection is the same 401 `Auth.InvalidRefreshToken` (one `AuthErrors` member, returned by the store and the handler alike), whether the token was unknown, expired, consumed, revoked or its user deleted | `IRefreshTokenStore.ConsumeAsync`, `RefreshTokenCommandHandler`, `AuthSecurityTests` |
+| A stolen access token, or a signed-in browser left unattended, used to change the password and keep the account | The change needs the current password, verified as at sign-in: lockout is checked first, a wrong one counts toward it (five in sequence lock the account for 15 minutes; a burst is bounded by the rate limit) and answers 400 `Auth.CurrentPasswordIncorrect`, and the endpoint is under the `auth` rate limit per user. A success revokes every live refresh token of the user in the same transaction as the new password, so a refresh token issued before the change no longer refreshes (but for a refresh or a sign-in in flight, *Known gaps*), writes event 1109, and gives the caller a new pair (in the web UI: a new session id). The pair it issues can still be revoked by a copy of a token rotated before the change turning up (*Known gaps*). The answer is never stored for replay, and no log line carries either password | `ChangePasswordCommandHandler`, `IdentityService.ChangePasswordAsync`, `PasswordChangeTests`, `AuthFlowTests`, `EndpointMetadataTests` |
 | SMTP relay credentials leaked from configuration or logs (mail sent as your domain: phishing, a burnt sender reputation) | User-secrets in Development, the platform's secret store in production (`Email__Smtp__UserName` / `__Password`), never appsettings: the shipped `appsettings.json` has no `UserName` or `Password` key to fill in. While `Email:Provider` is `Smtp`, boot refuses half a credential pair and credentials without STARTTLS; the sender logs neither them nor the relay's reply | `SmtpOptions`, `SmtpOptionsValidator`, `SmtpEmailSender` |
 | Tokens forged with a weak or absent key | Signing key must be ≥ 32 chars; the API refuses to boot otherwise | `RequireValidTokenOptions`, `AuthTokenOptions` |
 | Refresh tokens readable from a database dump | Only SHA-256 hashes are persisted | `JwtTokenProvider.HashRefreshToken` |
@@ -49,9 +50,9 @@ you build on top.
 | Oversized requests | 1 MB body (413) and 32 KB header caps on Kestrel, configurable | `ApiHardeningExtensions` |
 | MIME sniffing, framing, token or per-user responses cached | `nosniff`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors 'none'` on every response; `Cache-Control: no-store` on every `/api/` response (problems included) unless its endpoint sets its own, and always on `/auth/` (ADR-0021 amendment) | `SecurityHeadersMiddleware` |
 | Clickjacking, or script or style injected into the web UI | CSP `script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: same-origin` on every UI.Web response, in every environment: only the host's own script and stylesheet files apply, never an inline script, an inline `<style>` or a `style` attribute. The reconnect dialog is the host's own element, so Blazor never builds its overlay, whose inline `<style>` the policy would refuse (ADR-0021's amendment of 2026-11-28). A test pins the headers on a page, the error page and static files, and a scan refuses a style written outside a stylesheet in the UI's markup, C# and scripts | UI.Web `Program.cs`, `ReconnectModal.razor`, `WebHostTests`, `UiConventionTests` |
-| A web session's refresh token used after the user left | The token never reaches the browser: UI.Web keeps it in a session on its own side. Signing out ends that session for every open tab and revokes the token at the API (`/auth/logout`, best-effort), and so does starting another session in the same browser. A closed tab or circuit ends nothing, so a session also ends after 7 days without use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), its pair dropped unrevoked: nobody else ever held it | `TokenAuthenticationStateProvider.SignOutAsync`, UI.Web `WebSessionStore`, `SessionEndpoints`, `WebSessionTests` |
+| A web session's refresh token used after the user left | The token never reaches the browser: UI.Web keeps it in a session on its own side. Signing out ends that session for every open tab and revokes the token at the API (`/auth/logout`, best-effort), and so does starting another session in the same browser. A closed tab or circuit ends nothing, so a session also ends after 7 days without use or 30 days in all (`Session:IdleTimeoutHours`, `Session:AbsoluteLifetimeDays`), or as the least recently used of its user's when one more than `Session:MaxSessionsPerUser` starts, its pair dropped unrevoked: nobody else ever held it | `TokenAuthenticationStateProvider.SignOutAsync`, UI.Web `WebSessionStore`, `SessionEndpoints`, `WebSessionTests` |
 | The web session's cookie read by script or carried off | The cookie holds a random session id protected with Data Protection and nothing else, never a token. It is `HttpOnly` (no script reads it), `SameSite=Lax` and host-only, and `Secure` everywhere but on a Development host reached over plain HTTP, so that any browser keeps a session during local work (`WebHostTests` holds the flag on a Production host). It has no lifetime of its own: it is a browser-session cookie (a browser set to restore its tabs keeps it), so the limits that count are the server's, and it means nothing once its session has ended. A cookie taken out of a browser still opens that session until it ends; signing out ends it everywhere. The API's replay detection does not see a copied cookie: thief and user act through the same pair. `HttpOnly` keeps the cookie from a script, not the session: a script running in the page acts as the user through the circuit for as long as it runs, which is what the Content-Security-Policy is for | UI.Web `SessionCookie`, `WebHostTests`, `WebSessionTests` |
-| A session planted in a browser before sign-in (fixation) | A session id is minted on the server at the moment a sign-in completes and at no other time: no session cookie exists before it, the request that writes it ends the session the browser held, and a cookie this host did not protect is not a session | UI.Web `SessionEndpoints`, `WebSessionStore`, `WebSessionTests` |
+| A session planted in a browser before sign-in (fixation) | A session id is minted on the server at the moment a sign-in or a password change completes and at no other time: no session cookie exists before it, the request that writes it ends the session the browser held, and a cookie this host did not protect is not a session | UI.Web `SessionEndpoints`, `WebSessionStore`, `WebSessionTests` |
 | Another site acting through a signed-in browser (CSRF), or opening the circuit's WebSocket | Three layers. The cookie is `SameSite=Lax`, so a cross-site form post, subrequest or WebSocket handshake carries none. UI.Web answers 403 to any request whose `Origin` is not its own (the circuit's negotiate request and its socket included, `Origin: null` too), which also holds against another origin of the same site. The one request that changes state, `POST /session/start`, requires an antiforgery token and a ticket that works once and for a minute; no GET changes state, and signing out is not an HTTP request | UI.Web `SessionPipeline`, `SessionEndpoints`, `WebSessionTests` |
 | Two tabs of one session presenting the same refresh token, which the API answers by revoking every token of the user | Every circuit of a session rotates the pair through the session's one lock and reads the pair again once inside, so two circuits never present the same token at the same moment; a rotation and a sign-out act on the session whose lock they entered, also when the circuit reconnects under another cookie (or none) meanwhile; a closing circuit neither revokes nor forgets anything, and a rotation it had already sent still stores its pair | `ITokenStore.LockAsync`, `TokenAuthenticationStateProvider`, UI.Web `SessionTokenStore`, `WebSessionTests` |
 | A signed-in page kept by a cache, or a session id or token reaching the page | A page asked for with a live session is rendered by its circuit alone: the HTTP response is the shell, `Cache-Control: no-store`, and no request reads or rotates a token (circuits and the session endpoint do). Nothing of the session is put in persisted component state, which is written into the page and, when a circuit is paused, into the browser's storage | UI.Web `App.razor`, `SessionPipeline`, `WebSessionTests`, `UiConventionTests` |
@@ -65,11 +66,23 @@ you build on top.
 
 - **A lockout answer confirms that an account exists.** After five failures, login answers 403
   `Auth.AccountLockedOut` whatever password is supplied, which tells an anonymous caller the e-mail
-  is a (locked) account. Accepted: it takes five failures per e-mail under the per-source `auth`
-  limit, each lockout logs event 1103 at Warning, login timing no longer separates unknown e-mails
-  from wrong passwords, and registration (whose 409 `Auth.EmailAlreadyInUse` is the cheaper
-  enumeration path) is closed by default. Hiding the lockout would show a legitimate user "wrong
-  password" for 15 minutes.
+  is a (locked) account. Accepted: it takes five failures per e-mail under the `auth` limit (per
+  source, or per user for a caller that carries a valid token: *Known gaps*), each lockout logs
+  event 1103 at Warning, login timing no longer separates unknown e-mails from wrong passwords,
+  and registration (whose 409 `Auth.EmailAlreadyInUse` is the cheaper enumeration path) is closed
+  by default. Hiding the lockout would show a legitimate user "wrong password" for 15 minutes.
+- **A stolen access token can lock its owner out, and a locked account cannot change its password.**
+  Five wrong current passwords sent to `auth/change-password` lock the account for 15 minutes, as five
+  wrong passwords at sign-in do for anyone who knows the e-mail, and for as long as the thief's session
+  lasts the lock can be renewed. While it holds, the signed-in owner's own change answers 403 too; the
+  same caller can spend the account's ten attempts a minute, and the owner's change then answers 429.
+  Accepted for the reason sign-in's lockout is: not counting would give the token's holder unlimited
+  guesses. Wrong passwords sent at the same instant are counted once (event 1105 for each one not
+  counted); the per-user rate limit, ten a minute, is what bounds such a burst.
+- **A link can make the password page say "Password changed."** `account/password?changed=1` shows the
+  sentence to a signed-in user whether or not anything changed, also when it is the return address of a
+  sign-in. It changes nothing and appears only on the user's own page. Accepted: carrying the fact in
+  server state needs a seam member for one sentence. A password that really changed is event 1109.
 
 ## Known gaps — decide deliberately before production
 
@@ -108,6 +121,13 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   share its 100 requests per minute under the global limit. The web session eases the first without
   changing it: a reload, a new tab and a refused reconnect no longer need a sign-in. Widening either
   means trusting the web host as a proxy, per environment (ADR-0021).
+- **A sign-in or registration that carries a valid access token is counted per user, not per source** —
+  *open*. The `auth` policy keys a request by its user whenever its token is valid, on the anonymous
+  endpoints too (ADR-0021, decision 3). Each account a caller holds is therefore ten more sign-in or
+  registration attempts a minute from one address, and where registration is open the accounts are
+  theirs to make; ten such calls sent with a user's token also spend that user's ten password changes.
+  Lockout still bounds guesses against one account. Closing it: key the policy's anonymous endpoints by
+  address only (`ApiHardeningExtensions`).
 - **The web UI's Content-Security-Policy restricts scripts, styles, plugins, the base address, form
   targets and who may frame it, and nothing else** — *open*. It names no `default-src`, so image,
   font, media and connection sources, and what a page may embed in a frame, are not restricted.
@@ -120,10 +140,14 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   session). The Data Protection key ring is left at the framework's default for the same reason: in a
   container it goes with the container, and so do the sessions it would protect (with the UI:
   `docs/deployment.md`, *The web session*).
-  Nothing caps how many sessions one account starts: at the API's ceiling of ten sign-ins a minute a
-  web host can be made to hold up to 10 × 60 × `Session:IdleTimeoutHours` sessions nobody uses
-  (100,800 at the defaults, a few kilobytes each) before the idle limit clears them. Size the container
-  for it, or cap sessions per user when you move the store.
+  One user holds at most `Session:MaxSessionsPerUser` (10) sessions on the host; one more ends that
+  user's least recently used. So the host keeps at most that many pairs per account, plus the pairs
+  parked for a minute between a sign-in or a password change and the session it starts. Where
+  registration is open the number of accounts is a caller's to raise: ten sign-ins a minute through the
+  host, each account then holding up to `MaxSessionsPerUser` sessions until the idle limit clears them,
+  is 10 × 10 × 60 × `IdleTimeoutHours` (1,008,000 at the defaults, a few kilobytes each). Lower
+  `Session:MaxSessionsPerUser` or keep registration closed where that matters. A user is the access
+  token's `sub` claim; tokens without one are counted together, so the limit is then for the whole host.
 - **The session cookie has no `__Host-` prefix by default** — *open*. A page on a sibling host name
   that can set a cookie for the parent domain could plant the cookie of a session of its own beside
   the user's; the same-origin rule refuses its requests, but a browser that sends the planted cookie
@@ -156,10 +180,21 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   they created or changed and in whatever their requests logged, for as long as the log and trace
   backends keep it, and nothing removes it. Decide the erasure path and how long the columns and the
   telemetry are kept.
-- **No MFA**, and no password-breach check on registration — *open*.
+- **No MFA, and password rules older than current guidance** — *open*. A password is checked against
+  Identity's defaults with a minimum length of 8: the four composition rules are on, and nothing
+  compares a new password with a blocklist or a breach corpus, at registration or at a change. NIST
+  SP 800-63B-4 and OWASP ASVS 5.0 advise the opposite: no composition rules, a blocklist, a longer
+  minimum where the password is the only factor. The rules are `options.Password` in `AddPersistence`;
+  a blocklist is an `IPasswordValidator`, which both use cases run.
 - **Access tokens cannot be revoked before expiry** — *open*. Revocation applies to refresh tokens;
   an access token stays valid for its (short) lifetime. Shorten `AccessTokenMinutes` if that window
-  matters.
+  matters. A password change and a sign-out everywhere are no exception: an access token issued before
+  one, a stolen one included, works until it expires (`AuthFlowTests` pins it).
+- **Nobody is told when a password changes** — *open*. No e-mail goes to the account's address;
+  security event 1109 is the record. An account taken over by someone who knows its password and
+  changes it is noticed when its owner can no longer sign in, and nothing in the template gives it
+  back: there is no reset flow and no administrator's endpoint. Alert on 1109, or add a notice and a
+  recovery path that fit your users.
 - **No absolute session lifetime at the API** — *open*. A refresh chain can rotate indefinitely (each
   token lives `RefreshTokenDays`). A web session is bounded by the web host (30 days,
   `Session:AbsoluteLifetimeDays`); any other client of the API is not.
@@ -169,28 +204,31 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   counts as a replay, each time, until its row is swept (at most `Retention:DeadRefreshTokenAge` after
   it was revoked, 30 days by default).
 - **A refresh in flight escapes a revocation** — *open*. Rotation marks the old token at once and saves
-  the new one when its request commits. A sign-out everywhere, or a replay's revocation, that runs
-  between the two cannot see the new token, which stays live and rotates on; the caller of `revoke-all`
-  cannot tell that it happened, and a replay that ran in such a window is an event 1107 whose count
-  does not show it (0 only when the user had no other live token). Signing out everywhere again ends
-  such a chain, unless that revocation lands in such a window too: whoever holds a stolen refresh token
-  and rotates it without pause is inside one for much of every request, so a sign-out everywhere is not
-  proof that a thief's chain ended. Before a revoked token had a marker of its own, the next refresh of
-  any session the sign-out had ended counted as a replay and ended such a chain by accident; it is now
-  a plain refusal (event 1108), so only another sign-out everywhere or a rotated copy does. A copy of a token rotated
-  before the revocation, turning up later, is a replay again (the next bullet) and ends the chain unless
-  it lands in such a window too. Closing it takes a per-user "no session older than" instant that every
-  refresh is checked against, with each token carrying when its chain signed in.
+  the new one when its request commits. A sign-out everywhere, a replay's revocation or a password
+  change that runs between the two cannot see the new token, which stays live and rotates on; a sign-in
+  with the old password that was verified before a password change and saved after it escapes the
+  change the same way. The caller of `revoke-all` or `change-password` cannot tell that it happened, and
+  a replay that ran in such a window is an event 1107 whose count does not show it (0 only when the user
+  had no other live token). Signing out everywhere again ends such a chain, unless that revocation lands
+  in such a window too: whoever holds a stolen refresh token and rotates it without pause is inside one
+  for much of every request, so neither a sign-out everywhere nor a password change is proof that a
+  thief's chain ended. Before a revoked token had a marker of its own, the next refresh of any session
+  the sign-out had ended counted as a replay and ended such a chain by accident; it is now a plain
+  refusal (event 1108), so only another sign-out everywhere or a rotated copy does. A copy of a token
+  rotated before the revocation, turning up later, is a replay again (the next bullet) and ends the chain
+  unless it lands in such a window too. Closing it takes a per-user "no session older than" instant that
+  every refresh is checked against, with each token carrying when its chain signed in.
   `AuthSecurityTests.A_rotation_in_flight_when_a_revocation_runs_keeps_its_new_token` pins the gap:
   whoever closes it changes that fact and this bullet together.
-- **A rotated token stays a replay trigger after a sign-out everywhere** — *open*. Whoever holds a copy
-  of a refresh token that has been rotated since can present it until the row is swept
-  (`Retention:DeadRefreshTokenAge`, 30 days by default): each presentation is event 1107 and revokes
-  every live token of the user, the pair of a sign-in made after the sign-out everywhere included. It
+- **A rotated token stays a replay trigger after a sign-out everywhere or a password change** — *open*.
+  Whoever holds a copy of a refresh token that has been rotated since can present it until the row is
+  swept (`Retention:DeadRefreshTokenAge`, 30 days by default): each presentation is event 1107 and
+  revokes every live token of the user, the pair of a sign-in made after the sign-out everywhere
+  included, and the pair a password change just issued: changing the password does not end it. It
   closes with the in-flight gap above, by a per-user cut-off on the instant a chain was authenticated,
   and is named here so that nobody closes it by retiring rotated tokens: that lets the holder of a
-  stolen token erase the one signal that exposes the theft. The user cannot end it: signing in again or
-  signing out everywhere leaves the copy a replay. An operator sees it as event 1107 repeating for one
+  stolen token erase the one signal that exposes the theft. The user cannot end it: signing in again,
+  signing out everywhere or changing the password leaves the copy a replay. An operator sees it as event 1107 repeating for one
   user and can shorten `Retention:DeadRefreshTokenAge`, though not below `Authentication:RefreshTokenDays`
   (at that floor a rotated token is still a replay for as long as it could have lived, and a longer
   window lengthens this gap); deleting that user's rotated rows by hand ends it at once and gives up
@@ -202,7 +240,8 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   holds that attack failing; `AuthSecurityTests.A_token_rotated_before_a_sign_out_everywhere_is_still_a_replay_and_revokes_the_next_sign_in`
   and `AuthFlowTests.RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewSession`,
   with the last step of `AuthSecurityTests.A_token_carries_one_marker_and_a_token_a_replay_revoked_is_no_second_replay`,
-  pin the gap: whoever closes it changes those facts and this bullet together.
+  pin the gap, and so does `AuthFlowTests`' fact for a token rotated before a password change, which
+  revokes the pair the change issued: whoever closes it changes those facts and this bullet together.
 - **Rate limiting is per-instance, in-memory** — *open*. Behind N replicas the effective limit is
   N×. Move to a shared store if the limit is a security control rather than a politeness control.
 - **`/health` and `/alive` are anonymous** so orchestrators can reach them — *open*. Readiness
@@ -211,8 +250,8 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   default*. The compose file `aspire publish` writes binds its UI to the server's loopback
   (`127.0.0.1:18888`), so it is reached over an SSH tunnel with the token it prints at start-up; the
   signing key and the seed password come from `.env` as parameters, never from the YAML.
-- **The security-event log is partial** — *open*. Sign-in failures, lockouts, a refresh-token replay
-  and a revoked token presented are structured events (1101–1108); registration, revocation itself and
+- **The security-event log is partial** — *open*. Sign-in failures, lockouts, a refresh-token replay,
+  a revoked token presented, a password change and its refusals are structured events (1101–1112); registration, revocation itself and
   role or permission changes are ordinary application logs, and nothing ships them to a
   tamper-evident store. A signed-in caller's lines carry their id (the `CallerUserId` scope) and their
   request spans `enduser.id`, so a rejected command can at least be traced to an account by its outcome

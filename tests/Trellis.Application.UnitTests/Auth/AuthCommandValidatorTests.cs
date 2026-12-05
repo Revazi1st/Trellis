@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using FluentValidation.Results;
 using Shouldly;
+using Trellis.Application.Features.Auth;
+using Trellis.Application.Features.Auth.ChangePassword;
 using Trellis.Application.Features.Auth.Login;
 using Trellis.Application.Features.Auth.Logout;
 using Trellis.Application.Features.Auth.RefreshToken;
@@ -87,9 +89,47 @@ public sealed class AuthCommandValidatorTests
         Validate(new LogoutCommand(oversized)).IsValid.ShouldBeFalse();
     }
 
+    [Fact]
+    public void ChangePassword_ShapedInput_IsValid()
+    {
+        // The current password is bounded as at sign-in, shape only: any non-empty one is checked against the hash.
+        Validate(new ChangePasswordCommand("x", new string('n', AuthInputLimits.PasswordMinLength))).IsValid.ShouldBeTrue();
+        Validate(new ChangePasswordCommand(
+            new string('p', AuthInputLimits.PasswordMaxLength),
+            new string('n', AuthInputLimits.PasswordMaxLength))).IsValid.ShouldBeTrue();
+        Validate(new ChangePasswordCommand("pw", new string('n', AuthInputLimits.PasswordMinLength))).IsValid.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(null, "new-password", "CurrentPassword")]
+    [InlineData("", "new-password", "CurrentPassword")]
+    [InlineData("pw", null, "NewPassword")]
+    [InlineData("pw", "", "NewPassword")]
+    public void ChangePassword_MissingField_IsRejected(string? current, string? next, string field)
+    {
+        ValidationResult result = Validate(new ChangePasswordCommand(current!, next!));
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldContain(error => error.PropertyName == field);
+    }
+
+    [Fact]
+    public void ChangePassword_OutOfBounds_IsRejected()
+    {
+        // As at sign-in for the current one, as at registration for the new one.
+        Validate(new ChangePasswordCommand(new string('p', AuthInputLimits.PasswordMaxLength + 1), "new-password")).Errors
+            .ShouldContain(static error => error.PropertyName == nameof(ChangePasswordCommand.CurrentPassword));
+        Validate(new ChangePasswordCommand("pw", new string('n', AuthInputLimits.PasswordMinLength - 1))).Errors
+            .ShouldContain(static error => error.PropertyName == nameof(ChangePasswordCommand.NewPassword));
+        Validate(new ChangePasswordCommand("pw", new string('n', AuthInputLimits.PasswordMaxLength + 1))).Errors
+            .ShouldContain(static error => error.PropertyName == nameof(ChangePasswordCommand.NewPassword));
+    }
+
     private static ValidationResult Validate(LoginCommand command) => new LoginCommandValidator().Validate(command);
 
     private static ValidationResult Validate(RefreshTokenCommand command) => new RefreshTokenCommandValidator().Validate(command);
 
     private static ValidationResult Validate(LogoutCommand command) => new LogoutCommandValidator().Validate(command);
+
+    private static ValidationResult Validate(ChangePasswordCommand command) => new ChangePasswordCommandValidator().Validate(command);
 }

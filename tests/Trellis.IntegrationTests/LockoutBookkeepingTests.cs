@@ -8,6 +8,7 @@ using Trellis.Application.Abstractions;
 using Trellis.Application.Features.Auth;
 using Trellis.Persistence;
 using Trellis.Persistence.Identity;
+using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Results;
 using Xunit;
 
@@ -15,13 +16,15 @@ namespace Trellis.IntegrationTests;
 
 /// <summary>
 /// The lockout counter's two writes report failure as an <see cref="IdentityResult"/>, and neither is
-/// discarded: a failed sign-in Identity could not count is security event 1105, a count it could not reset
-/// after a good sign-in is 1106 — both at Warning, neither changing what the caller is told.
+/// discarded: a wrong password Identity could not count is security event 1105, a count it could not reset
+/// after a right one is 1106 — both at Warning, neither changing what the caller is told. Sign-in and a
+/// password change write them alike. A password change Identity refuses to save is 1112, at Warning too.
 /// </summary>
 public sealed class LockoutBookkeepingTests(DatabaseFixture database) : IntegrationTestBase(database)
 {
     private const string Email = "bookkeeping@lockout.test";
     private const string Password = "L0ckout-books!";
+    private const string NewPassword = "N3w-lockout-books!";
 
     [Fact]
     public async Task A_failed_sign_in_identity_cannot_count_is_still_a_401_and_logs_event_1105()
@@ -52,25 +55,109 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         entry.Message.ShouldContain(nameof(IdentityErrorDescriber.ConcurrencyFailure));
     }
 
-    private async Task RegisterAsync()
+    [Fact]
+    public async Task A_wrong_current_password_identity_cannot_count_is_still_a_400_and_logs_event_1105()
+    {
+        await RegisterAsync();
+        var log = new CapturingLogger();
+
+        Result<AuthenticatedUser> changed = await ChangePasswordAsync(log, "wrong-password");
+
+        changed.Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect);
+        changed.Error.ShouldNotBeNull().Type.ShouldBe(ErrorType.Validation);
+        CapturedEntry entry = log.Entries.Where(static e => e.EventId.Id == 1105).ShouldHaveSingleItem();
+        entry.Level.ShouldBe(LogLevel.Warning);
+        entry.Message.ShouldContain(nameof(IdentityErrorDescriber.ConcurrencyFailure));
+    }
+
+    [Fact]
+    public async Task A_count_identity_cannot_reset_leaves_the_change_standing_and_logs_event_1106()
+    {
+        Guid userId = await RegisterAsync();
+        IRefreshTokenStore store = Services.GetRequiredService<IRefreshTokenStore>();
+        await store.StoreAsync(userId, "hash-bookkeeping", Now.AddDays(7), TestContext.Current.CancellationToken);
+        (await Services.GetRequiredService<IUnitOfWork>().CommitAsync(TestContext.Current.CancellationToken)).ShouldBeSuccess();
+        var log = new CapturingLogger();
+
+        Result<AuthenticatedUser> changed = await ChangePasswordAsync(log, Password);
+
+        changed.ShouldBeSuccess().Id.ShouldBe(userId);
+        CapturedEntry entry = log.Entries.Where(static e => e.EventId.Id == 1106).ShouldHaveSingleItem();
+        entry.Level.ShouldBe(LogLevel.Warning);
+        entry.Message.ShouldContain(nameof(IdentityErrorDescriber.ConcurrencyFailure));
+
+        // The change stands: the new password signs in, and the user's token was revoked with it.
+        using IServiceScope scope = CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<IIdentityService>()
+            .ValidateCredentialsAsync(Email, NewPassword, TestContext.Current.CancellationToken)).ShouldBeSuccess();
+        (await scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>()
+            .ConsumeAsync("hash-bookkeeping", TestContext.Current.CancellationToken)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
+    }
+
+    [Fact]
+    public async Task A_change_identity_refuses_to_save_is_a_500_that_changes_nothing_and_logs_event_1112_with_codes_only()
+    {
+        Guid userId = await RegisterAsync();
+        IRefreshTokenStore store = Services.GetRequiredService<IRefreshTokenStore>();
+        await store.StoreAsync(userId, "hash-unsaved", Now.AddDays(7), TestContext.Current.CancellationToken);
+        (await Services.GetRequiredService<IUnitOfWork>().CommitAsync(TestContext.Current.CancellationToken)).ShouldBeSuccess();
+        var log = new CapturingLogger();
+
+        Result<AuthenticatedUser> changed;
+        using (IServiceScope scope = CreateScope())
+        {
+            changed = await new IdentityService(
+                    scope.ServiceProvider.GetRequiredService<AppDbContext>(),
+                    UpdateRefusingUserManager.From(scope.ServiceProvider),
+                    scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
+                    scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>(),
+                    log)
+                .ChangePasswordAsync(userId, Password, NewPassword, TestContext.Current.CancellationToken);
+        }
+
+        changed.Error.ShouldBeSameAs(AuthErrors.PasswordChangeFailed);
+        CapturedEntry entry = log.Entries.Where(static e => e.EventId.Id == 1112).ShouldHaveSingleItem();
+        entry.Level.ShouldBe(LogLevel.Warning);
+        entry.Message.ShouldContain(nameof(IdentityErrorDescriber.InvalidUserName));
+        entry.Message.ShouldNotContain(UpdateRefusingUserManager.Description);
+
+        // Nothing changed: the old password signs in, and the user's token is live.
+        using IServiceScope after = CreateScope();
+        (await after.ServiceProvider.GetRequiredService<IIdentityService>()
+            .ValidateCredentialsAsync(Email, Password, TestContext.Current.CancellationToken)).ShouldBeSuccess();
+        (await after.ServiceProvider.GetRequiredService<IRefreshTokenStore>()
+            .ConsumeAsync("hash-unsaved", TestContext.Current.CancellationToken)).ShouldBeSuccess().ShouldBe(userId);
+    }
+
+    private async Task<Guid> RegisterAsync()
     {
         await IdentitySeed.EnsureRolesAndPermissionsAsync(Services.GetRequiredService<RoleManager<IdentityRole<Guid>>>());
-        (await Services.GetRequiredService<IIdentityService>().RegisterAsync(Email, Password, TestContext.Current.CancellationToken))
+        return (await Services.GetRequiredService<IIdentityService>().RegisterAsync(Email, Password, TestContext.Current.CancellationToken))
             .ShouldBeSuccess();
     }
 
     private async Task<Result<AuthenticatedUser>> SignInAsync(ILogger<IdentityService> logger, string password)
     {
         using IServiceScope scope = CreateScope();
-        IServiceProvider services = scope.ServiceProvider;
-        var identityService = new IdentityService(
+        return await CountRefusingService(scope.ServiceProvider, logger)
+            .ValidateCredentialsAsync(Email, password, TestContext.Current.CancellationToken);
+    }
+
+    private async Task<Result<AuthenticatedUser>> ChangePasswordAsync(ILogger<IdentityService> logger, string currentPassword)
+    {
+        using IServiceScope scope = CreateScope();
+        Guid userId = (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(Email)).ShouldNotBeNull().Id;
+        return await CountRefusingService(scope.ServiceProvider, logger)
+            .ChangePasswordAsync(userId, currentPassword, NewPassword, TestContext.Current.CancellationToken);
+    }
+
+    private static IdentityService CountRefusingService(IServiceProvider services, ILogger<IdentityService> logger)
+        => new(
             services.GetRequiredService<AppDbContext>(),
             CountRefusingUserManager.From(services),
             services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
+            services.GetRequiredService<IRefreshTokenStore>(),
             logger);
-
-        return await identityService.ValidateCredentialsAsync(Email, password, TestContext.Current.CancellationToken);
-    }
 
     private sealed record CapturedEntry(LogLevel Level, EventId EventId, string Message);
 
@@ -116,5 +203,37 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         public override Task<IdentityResult> ResetAccessFailedCountAsync(ApplicationUser user) => Refused();
 
         private Task<IdentityResult> Refused() => Task.FromResult(IdentityResult.Failed(ErrorDescriber.ConcurrencyFailure()));
+    }
+
+    /// <summary>
+    /// The real UserManager except that a password change is refused by the update itself (one of the account's own
+    /// validators), with a description of Identity's that no log line may carry.
+    /// </summary>
+    private sealed class UpdateRefusingUserManager(
+        IUserStore<ApplicationUser> store,
+        IOptions<IdentityOptions> options,
+        IPasswordHasher<ApplicationUser> passwordHasher,
+        IEnumerable<IUserValidator<ApplicationUser>> userValidators,
+        IEnumerable<IPasswordValidator<ApplicationUser>> passwordValidators,
+        ILookupNormalizer keyNormalizer,
+        IdentityErrorDescriber errors,
+        IServiceProvider services)
+        : UserManager<ApplicationUser>(store, options, passwordHasher, userValidators, passwordValidators, keyNormalizer, errors, services, NullLogger<UserManager<ApplicationUser>>.Instance)
+    {
+        public const string Description = "identity-says-the-user-name-is-invalid";
+
+        public static UpdateRefusingUserManager From(IServiceProvider services)
+            => new(
+                services.GetRequiredService<IUserStore<ApplicationUser>>(),
+                services.GetRequiredService<IOptions<IdentityOptions>>(),
+                services.GetRequiredService<IPasswordHasher<ApplicationUser>>(),
+                services.GetServices<IUserValidator<ApplicationUser>>(),
+                services.GetServices<IPasswordValidator<ApplicationUser>>(),
+                services.GetRequiredService<ILookupNormalizer>(),
+                services.GetRequiredService<IdentityErrorDescriber>(),
+                services);
+
+        public override Task<IdentityResult> ChangePasswordAsync(ApplicationUser user, string currentPassword, string newPassword)
+            => Task.FromResult(IdentityResult.Failed(new IdentityError { Code = nameof(IdentityErrorDescriber.InvalidUserName), Description = Description }));
     }
 }

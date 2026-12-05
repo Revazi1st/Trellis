@@ -1,5 +1,4 @@
 #if (IncludeUI)
-using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.Components.Web;
@@ -92,21 +91,6 @@ public sealed class LoginPageTests
     private sealed class StaticNavigationManager : NavigationManager
     {
         public StaticNavigationManager() => Initialize("http://ui.test/", "http://ui.test/login");
-    }
-
-    /// <summary>Creates each component as the framework creates one with no constructor parameters, and keeps it, so a fact reaches the form a page rendered.</summary>
-    private sealed class RecordingComponentActivator : IComponentActivator
-    {
-        private readonly ConcurrentQueue<IComponent> _created = new();
-
-        public IReadOnlyCollection<IComponent> Created => _created;
-
-        public IComponent CreateInstance(Type componentType)
-        {
-            var component = (IComponent)Activator.CreateInstance(componentType)!;
-            _created.Enqueue(component);
-            return component;
-        }
     }
 }
 #endif

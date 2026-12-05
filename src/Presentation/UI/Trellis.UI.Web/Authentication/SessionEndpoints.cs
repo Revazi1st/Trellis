@@ -58,7 +58,7 @@ internal static class SessionEndpoints
         var sessions = services.GetRequiredService<WebSessionStore>();
         var cookie = services.GetRequiredService<SessionCookie>();
         WebSession? previous = sessions.Find(cookie.Read(context.Request));
-        WebSession? session = sessions.Start(Single(form[TicketField]));
+        WebSession? session = sessions.Start(Single(form[TicketField]), replaces: previous);
         if (session is null)
         {
             SessionLog.StartRefused(logger, SessionStartRefusal.Ticket);

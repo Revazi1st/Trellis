@@ -8,6 +8,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
@@ -44,8 +45,8 @@ namespace Trellis.ApiTests.Ui;
 /// scope of the host whose provider was handed the connection's user, as the framework hands it
 /// (<c>CircuitHost.SetCircuitUser</c>). What these facts hold: the one endpoint that writes the cookie and
 /// what it refuses, the return address, the page a session is answered with, a circuit's session and its
-/// end, one refresh at a time, the same-origin rule, the idle and absolute limits, a cookie the host cannot
-/// read, the options checked at boot and the log events. No value of a token, a ticket, a session id or a
+/// end, one refresh at a time, the same-origin rule, the idle and absolute limits, the bound on one user's
+/// sessions, a cookie the host cannot read, the options checked at boot and the log events. No value of a token, a ticket, a session id or a
 /// cookie reaches an assertion's message.
 /// </summary>
 public sealed partial class WebSessionTests
@@ -283,6 +284,7 @@ public sealed partial class WebSessionTests
         using var browser = new SilentBrowser(callTimeout: TimeSpan.FromMilliseconds(200));
         var sessionHost = new WebSessionHost(
             host.Sessions,
+            circuit.ServiceProvider.GetRequiredService<SessionTokenStore>(),
             circuit.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>(),
             circuit.ServiceProvider.GetRequiredService<NavigationManager>(),
             browser);
@@ -357,7 +359,7 @@ public sealed partial class WebSessionTests
         announced.Count.ShouldBe(0, "handed its user before anything asked, it announces nothing: nobody holds a state to correct");
         host.AuthApi.Refreshes.ShouldBeEmpty();
         AuthenticationState state = await provider.GetAuthenticationStateAsync();
-        state.User.Identity?.IsAuthenticated.ShouldBe(true, "the first ask reads the session's pair");
+        (state.User.Identity?.IsAuthenticated ?? false).ShouldBeTrue("the first ask reads the session's pair");
         state.User.FindFirst("sub").ShouldNotBeNull().Value.ShouldBe("circuit-user");
         state.User.IsInRole("invoices:read").ShouldBeTrue("the token's permissions are the state's roles");
 
@@ -957,6 +959,124 @@ public sealed partial class WebSessionTests
         host.Sessions.Live.Count.ShouldBe(1, "the new session is the only one");
     }
 
+    [Fact]
+    public async Task A_scope_that_asked_for_a_hand_over_is_not_told_when_its_session_is_replaced()
+    {
+        await using var host = new SessionWebHost();
+        using SignedInBrowser signedIn = await SignedInAsync(host, Valid(host), "refresh-1");
+        // A password change hands its new pair over from a signed-in page: the circuit that asks is attached to the
+        // session its own form post replaces.
+        await using AsyncServiceScope asking = CircuitOf(host, signedIn.Session);
+        await using AsyncServiceScope other = CircuitOf(host, signedIn.Session);
+        var askingAnnounced = new Announcements(asking.ServiceProvider.GetRequiredService<AuthenticationStateProvider>());
+        AuthenticationStateProvider otherProvider = other.ServiceProvider.GetRequiredService<AuthenticationStateProvider>();
+        var otherAnnounced = new Announcements(otherProvider);
+        var browser = new PostingBrowser();
+        var sessionHost = new WebSessionHost(
+            host.Sessions,
+            asking.ServiceProvider.GetRequiredService<SessionTokenStore>(),
+            asking.ServiceProvider.GetRequiredService<TokenAuthenticationStateProvider>(),
+            asking.ServiceProvider.GetRequiredService<NavigationManager>(),
+            browser);
+
+        // In a browser the form is posted while start runs, and the document leaves before start can answer: the
+        // post goes out while the call is still open, as it does there.
+        Task starting = sessionHost.StartSessionAsync(Valid(host), "refresh-2", "account/password?changed=1", CancellationToken.None);
+        await Within(browser.StartArrived);
+        string token = await AntiforgeryTokenAsync(signedIn.Browser);
+        using HttpResponseMessage posted = await PostStartAsync(
+            signedIn.Browser, token, browser.PostedTicket.ShouldNotBeNull("the session host posted the session form"), browser.PostedReturnUrl);
+
+        starting.IsCompleted.ShouldBeFalse("the form was posted while start was still open, as in a browser that leaves the page");
+        posted.StatusCode.ShouldBe(HttpStatusCode.SeeOther, "the browser's form post");
+        LocationOf(posted).ShouldBe("/account/password?changed=1");
+        signedIn.Session.Tokens.ShouldBeNull("the post replaced the session the asking circuit was attached to");
+        askingAnnounced.Count.ShouldBe(0,
+            "the circuit that asked stopped following its session before the form was posted: told of the end, its page would go to sign-in while the browser is already on its way to the new session");
+        otherAnnounced.Count.ShouldBe(1, "another circuit of the replaced session is told, once");
+        ((await otherProvider.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false).ShouldBeFalse();
+
+        browser.AnswerStart();
+        await Within(starting);
+    }
+
+    // ---- a bound per user ----
+
+    [Fact]
+    public async Task A_user_holds_at_most_the_configured_number_of_sessions_and_the_least_recently_used_ends_first()
+    {
+        await using var host = new SessionWebHost(("Session:MaxSessionsPerUser", "2"));
+        string userOne = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddHours(1), subject: "user-1");
+        using SignedInBrowser first = await SignedInAsync(host, userOne, "refresh-1");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        using SignedInBrowser second = await SignedInAsync(host, userOne, "refresh-2");
+        await using AsyncServiceScope secondCircuit = CircuitOf(host, second.Session);
+        AuthenticationStateProvider secondProvider = secondCircuit.ServiceProvider.GetRequiredService<AuthenticationStateProvider>();
+        var secondAnnounced = new Announcements(secondProvider);
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        // The first browser's pair read again after the second started: the second is now the least recently used.
+        host.Sessions.Read(first.Session).ShouldNotBeNull("the first session is live and read again");
+        using SignedInBrowser otherUser = await SignedInAsync(host, TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddHours(1), subject: "user-2"), "refresh-other");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        using SignedInBrowser third = await SignedInAsync(host, userOne, "refresh-3");
+
+        host.Sessions.Live.ShouldBe([first.Session, otherUser.Session, third.Session], ignoreOrder: true,
+            "a third session of user-1 under a limit of two ends that user's least recently used, the second, and nobody else's");
+        second.Session.Tokens.ShouldBeNull("the displaced session forgot its pair");
+        secondAnnounced.Count.ShouldBe(1, "a circuit of the displaced session is told, once");
+        ((await secondProvider.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated ?? false).ShouldBeFalse();
+        host.AuthApi.Logouts.ShouldBeEmpty("a displaced session's pair is dropped, not revoked: nobody else ever held it, and it runs out at the API");
+    }
+
+    /// <summary>
+    /// The bound groups sessions by the subject their token names, and a token that names none groups with every
+    /// other such token: those sessions count as one user's, so they are bounded together rather than not at all.
+    /// </summary>
+    [Fact]
+    public async Task Sessions_whose_token_names_no_subject_count_as_one_user_s()
+    {
+        await using var host = new SessionWebHost(("Session:MaxSessionsPerUser", "1"));
+        using SignedInBrowser first = await SignedInAsync(host, TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddHours(1), subject: null), "refresh-1");
+        first.Session.Subject.ShouldBeNull("the first token names no subject");
+        await using AsyncServiceScope firstCircuit = CircuitOf(host, first.Session);
+        var firstAnnounced = new Announcements(firstCircuit.ServiceProvider.GetRequiredService<AuthenticationStateProvider>());
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        using SignedInBrowser second = await SignedInAsync(host, TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddHours(1), subject: null), "refresh-2");
+
+        second.Session.Subject.ShouldBeNull("the second token names no subject either");
+        host.Sessions.Live.ShouldBe([second.Session],
+            "under a limit of one, a second session whose token names no subject ends the first: the two count as one user's");
+        first.Session.Tokens.ShouldBeNull("the displaced session forgot its pair");
+        firstAnnounced.Count.ShouldBe(1, "a circuit of the displaced session is told, once");
+        host.AuthApi.Logouts.ShouldBeEmpty("displaced by the bound, not signed out: its pair is dropped, not revoked");
+    }
+
+    [Fact]
+    public async Task A_session_the_same_browser_replaces_does_not_count_against_its_user_s_limit()
+    {
+        await using var host = new SessionWebHost(("Session:MaxSessionsPerUser", "2"));
+        string userOne = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddHours(1), subject: "user-1");
+        using SignedInBrowser browserOne = await SignedInAsync(host, userOne, "refresh-1");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        using SignedInBrowser browserTwo = await SignedInAsync(host, userOne, "refresh-2");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        // The first browser's session is read last, so the second one is the least recently used.
+        host.Sessions.Read(browserOne.Session).ShouldNotBeNull("the first session is live and read again");
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        string token = await AntiforgeryTokenAsync(browserOne.Browser);
+
+        // The first browser starts another session (a sign-in again, or a password change's hand-over).
+        using HttpResponseMessage again = await PostStartAsync(browserOne.Browser, token, host.Sessions.Park(userOne, "refresh-3"), returnUrl: null);
+
+        again.StatusCode.ShouldBe(HttpStatusCode.SeeOther, "the browser's second form post");
+        WebSession started = host.Sessions.Live.Except([browserOne.Session, browserTwo.Session]).ShouldHaveSingleItem("the post started one session");
+        host.Sessions.Live.ShouldBe([browserTwo.Session, started], ignoreOrder: true,
+            "the session the browser replaced does not count against the limit: the other browser's session stays");
+        host.AuthApi.Logouts.ShouldBe(["refresh-1"], Case.Sensitive, "the replaced session's refresh token is revoked, as part 1's replace does; nothing else is");
+    }
+
     // ---- the options ----
 
     [Theory]
@@ -966,6 +1086,8 @@ public sealed partial class WebSessionTests
     [InlineData("Session:IdleTimeoutHours", "48", "Session:AbsoluteLifetimeDays", "1", "Session:IdleTimeoutHours")]
     [InlineData("Session:PublicOrigins:0", "app.example.com", null, null, "Session:PublicOrigins")]
     [InlineData("Session:PublicOrigins:0", "https://app.example.com/path", null, null, "Session:PublicOrigins")]
+    [InlineData("Session:MaxSessionsPerUser", "0", null, null, "Session:MaxSessionsPerUser")]
+    [InlineData("Session:MaxSessionsPerUser", "101", null, null, "Session:MaxSessionsPerUser")]
     public async Task Session_options_out_of_range_stop_the_host_at_boot(string key, string value, string? otherKey, string? otherValue, string named)
     {
         (string, string)[] settings = otherKey is null ? [(key, value)] : [(key, value), (otherKey, otherValue!)];
@@ -1360,6 +1482,50 @@ internal sealed class SilentBrowser : JSRuntime
 
     protected override void BeginInvokeJS(long taskId, string identifier, string? argsJson, JSCallResultType resultType, long targetInstanceId)
         => Interlocked.Increment(ref _calls);
+
+    protected override void EndInvokeDotNet(DotNetInvocationInfo invocationInfo, in DotNetInvocationResult invocationResult)
+    {
+    }
+}
+
+/// <summary>
+/// A browser as a leaving document is: it answers the session form's module import at once, keeps what the
+/// module's <c>start</c> was given, says that it arrived and leaves it unanswered, since the form post that
+/// <c>start</c> sends takes the document away. The post itself is the fact's to send while the call is still
+/// open; <see cref="AnswerStart"/> then lets it return. The values are never printed.
+/// </summary>
+internal sealed class PostingBrowser : JSRuntime
+{
+    private readonly TaskCompletionSource _startArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private long _startTaskId;
+
+    /// <summary>The ticket the session host handed the form; null until it did.</summary>
+    public string? PostedTicket { get; private set; }
+
+    public string? PostedReturnUrl { get; private set; }
+
+    /// <summary>Completes once <c>start</c> was called, with its arguments kept.</summary>
+    public Task StartArrived => _startArrived.Task;
+
+    /// <summary>Answers the open <c>start</c> call, as a browser that stayed on the page would.</summary>
+    public void AnswerStart()
+        => DotNetDispatcher.EndInvokeJS(this, string.Create(CultureInfo.InvariantCulture, $"[{Interlocked.Read(ref _startTaskId)},true,null]"));
+
+    protected override void BeginInvokeJS(long taskId, string identifier, string? argsJson, JSCallResultType resultType, long targetInstanceId)
+    {
+        if (string.Equals(identifier, "start", StringComparison.Ordinal))
+        {
+            using JsonDocument arguments = JsonDocument.Parse(argsJson ?? "[]");
+            PostedTicket = arguments.RootElement[0].GetString();
+            PostedReturnUrl = arguments.RootElement[1].GetString();
+            Interlocked.Exchange(ref _startTaskId, taskId);
+            _startArrived.TrySetResult();
+            return;
+        }
+
+        // The import answers a module (a JS object reference).
+        DotNetDispatcher.EndInvokeJS(this, string.Create(CultureInfo.InvariantCulture, $$"""[{{taskId}},true,{"__jsObjectId":1}]"""));
+    }
 
     protected override void EndInvokeDotNet(DotNetInvocationInfo invocationInfo, in DotNetInvocationResult invocationResult)
     {

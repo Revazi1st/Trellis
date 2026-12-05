@@ -61,7 +61,7 @@
         public string Email { get; set; } = string.Empty;
 
         [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.MinLength(8)]
+        [System.ComponentModel.DataAnnotations.MinLength(8, ErrorMessage = "The password needs at least {1} characters.")]
         public string Password { get; set; } = string.Empty;
     }
 }

@@ -31,8 +31,11 @@ public interface IRefreshTokenStore
     Task RevokeAsync(string tokenHash, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Revokes every live token of the user (sign out everywhere, and the family revocation a replay
-    /// causes); returns how many it revoked. A token already rotated is left as it is, a replay still.
+    /// Revokes every live token of the user (sign out everywhere, a password change, and the family
+    /// revocation a replay causes); returns how many it revoked. A token already rotated is left as it
+    /// is, a replay still. Inside a transaction the caller began on the same unit of work it commits or
+    /// rolls back with that transaction: <see cref="IIdentityService.ChangePasswordAsync"/> relies on it,
+    /// and <c>PasswordChangeTests</c> holds it.
     /// </summary>
     Task<int> RevokeAllAsync(Guid userId, CancellationToken cancellationToken);
 }

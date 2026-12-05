@@ -30,6 +30,15 @@ internal sealed class WebSessionOptions : IValidatableObject
     public int AbsoluteLifetimeDays { get; init; } = 30;
 
     /// <summary>
+    /// How many sessions one user may hold on this host at a time. Starting one more ends that user's
+    /// least recently used session: a bound on what the host keeps in memory per account. A user is the
+    /// access token's <c>sub</c> claim; tokens without one are counted together, so the limit is then for
+    /// the whole host.
+    /// </summary>
+    [Range(1, 100, ErrorMessage = "Session:MaxSessionsPerUser must be between {1} and {2}.")]
+    public int MaxSessionsPerUser { get; init; } = 10;
+
+    /// <summary>
     /// The origins a browser calls this host by, each as <c>https://host[:port]</c>, when the proxy in
     /// front does not pass the browser's <c>Host</c> header on. Empty when it does: every request then
     /// names its own origin.

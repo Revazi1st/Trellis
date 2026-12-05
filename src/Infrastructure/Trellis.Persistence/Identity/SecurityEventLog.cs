@@ -41,7 +41,7 @@ internal static partial class SecurityEventLog
     private static partial void LoginFailedUnknownAccountMasked(ILogger logger, string maskedEmail);
 
     [LoggerMessage(EventId = 1103, EventName = "AccountLockedOut", Level = LogLevel.Warning,
-        Message = "User {UserId} locked out after repeated failed sign-ins")]
+        Message = "User {UserId} locked out after repeated wrong passwords")]
     public static partial void AccountLockedOut(ILogger logger, Guid userId);
 
     [LoggerMessage(EventId = 1104, EventName = "LoginRejectedLockedOut", Level = LogLevel.Information,
@@ -49,16 +49,16 @@ internal static partial class SecurityEventLog
     public static partial void LoginRejectedLockedOut(ILogger logger, Guid userId);
 
     /// <summary>
-    /// Identity could not save a failed sign-in's count (usually a concurrent update of the same account),
-    /// so the lockout did not see this attempt. Repeated, it is someone racing sign-ins to stay under the
-    /// threshold.
+    /// Identity could not save a failed sign-in's or a failed password change's count (usually a concurrent
+    /// update of the same account), so the lockout did not see this attempt. Repeated, it is someone racing
+    /// wrong passwords to stay under the threshold.
     /// </summary>
     [LoggerMessage(EventId = 1105, EventName = "FailedSignInNotCounted", Level = LogLevel.Warning,
-        Message = "A failed sign-in for user {UserId} was not counted toward lockout ({IdentityErrorCodes})")]
+        Message = "A wrong password for user {UserId} was not counted toward lockout ({IdentityErrorCodes})")]
     public static partial void FailedSignInNotCounted(ILogger logger, Guid userId, string identityErrorCodes);
 
     [LoggerMessage(EventId = 1106, EventName = "FailedSignInCountNotReset", Level = LogLevel.Warning,
-        Message = "The failed sign-in count for user {UserId} was not reset after a successful sign-in ({IdentityErrorCodes})")]
+        Message = "The wrong-password count for user {UserId} was not reset after a correct password ({IdentityErrorCodes})")]
     public static partial void FailedSignInCountNotReset(ILogger logger, Guid userId, string identityErrorCodes);
 
     /// <summary>
@@ -72,13 +72,40 @@ internal static partial class SecurityEventLog
     public static partial void RefreshTokenReplayDetected(ILogger logger, Guid userId, int revokedCount);
 
     /// <summary>
-    /// A revoked refresh token was presented: one its owner gave up (a logout, a sign-out everywhere), or one a replay
-    /// revoked. A rotated token is never revoked, so this is what a browser that was signed out elsewhere presents in
-    /// normal use; repeated for one user, it is someone holding a token they should not.
+    /// A revoked refresh token was presented: one its owner gave up (a logout, a sign-out everywhere, a password
+    /// change), or one a replay revoked. A rotated token is never revoked, so this is what a browser that was signed
+    /// out elsewhere presents in normal use; repeated for one user, it is someone holding a token they should not.
     /// </summary>
     [LoggerMessage(EventId = 1108, EventName = "RevokedRefreshTokenPresented", Level = LogLevel.Information,
         Message = "A revoked refresh token was presented for user {UserId}")]
     public static partial void RevokedRefreshTokenPresented(ILogger logger, Guid userId);
+
+    /// <summary>
+    /// The password was changed: the new hash, its security stamp and the revocation of the user's live refresh tokens
+    /// committed together; the count is how many it revoked. The caller is given a new pair after it. An attempt retried
+    /// after its commit was acknowledged writes it again, with what the retry revoked (usually none), so two lines can
+    /// be one change.
+    /// </summary>
+    [LoggerMessage(EventId = 1109, EventName = "PasswordChanged", Level = LogLevel.Information,
+        Message = "Password changed for user {UserId}; revoked {RevokedCount} refresh tokens")]
+    public static partial void PasswordChanged(ILogger logger, Guid userId, int revokedCount);
+
+    /// <summary>A password change sent a wrong current password; it was counted toward lockout as a sign-in's is.</summary>
+    [LoggerMessage(EventId = 1110, EventName = "PasswordChangeWrongCurrentPassword", Level = LogLevel.Information,
+        Message = "Password change refused for user {UserId}: wrong current password")]
+    public static partial void PasswordChangeWrongCurrentPassword(ILogger logger, Guid userId);
+
+    [LoggerMessage(EventId = 1111, EventName = "PasswordChangeRejectedLockedOut", Level = LogLevel.Information,
+        Message = "Password change rejected for user {UserId}: account is locked out")]
+    public static partial void PasswordChangeRejectedLockedOut(ILogger logger, Guid userId);
+
+    /// <summary>
+    /// Identity refused to save a password change for a reason the caller cannot fix (one of the account's own
+    /// validators, the store): nothing changed, and the caller is answered 500 <c>Auth.PasswordChangeFailed</c>.
+    /// </summary>
+    [LoggerMessage(EventId = 1112, EventName = "PasswordChangeNotSaved", Level = LogLevel.Warning,
+        Message = "Password change for user {UserId} was not saved: Identity refused the update ({IdentityErrorCodes})")]
+    public static partial void PasswordChangeNotSaved(ILogger logger, Guid userId, string identityErrorCodes);
 
     /// <summary>
     /// Every control character left after <see cref="string.ReplaceLineEndings(string)"/> (the sanitiser the analysers

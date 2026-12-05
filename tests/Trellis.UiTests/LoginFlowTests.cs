@@ -57,6 +57,9 @@ public sealed class LoginFlowTests(AppHostFixture app)
         await page.ClickAsync("button[type='submit']");
 
         await page.Locator("p.error[role='alert']").WaitForAsync(new() { Timeout = 15_000 });
+        // The sentence itself: a rate limit's alert sits on this page too, so the alert alone could pass for it.
+        await Assertions.Expect(page.Locator("p.error[role='alert']"), "the alert says the credentials were wrong, not that the run was rate-limited")
+            .ToHaveTextAsync("Invalid email or password.");
         page.Url.ShouldContain("/login");
     }
 
@@ -87,8 +90,12 @@ public sealed class LoginFlowTests(AppHostFixture app)
         await page.Locator("h1", new() { HasText = "New invoice" }).WaitForAsync(new() { Timeout = 15_000 });
     }
 
+    /// <summary>
+    /// One sign-in for both halves (a reload keeps the session; signing out ends it in every tab): the run is at the
+    /// API's ten sign-ins a minute from the web host (<see cref="Session"/>).
+    /// </summary>
     [Fact]
-    public async Task A_reload_keeps_me_signed_in()
+    public async Task A_reload_keeps_me_signed_in_and_signing_out_ends_the_session_in_every_tab()
     {
         Assert.SkipUnless(UiTestEnvironment.Enabled,
             "Browser UI test — set RUN_UI_TESTS=1 with the browser installed (needs Docker and a .NET SDK on the host, or CI).");
@@ -127,32 +134,14 @@ public sealed class LoginFlowTests(AppHostFixture app)
         await Assertions.Expect(page, "the typed address stayed where it was instead of going to sign-in")
             .ToHaveURLAsync(new Regex("/invoices/new$", RegexOptions.None, TimeSpan.FromSeconds(5)));
 
-        // A second tab of the same browser is signed in too.
+        // A second tab of the same browser is signed in too, before the first one signs out.
         IPage second = await context.NewPageAsync();
         await second.GotoAsync($"{web}/invoices");
         await Assertions.Expect(second.GetByRole(AriaRole.Button, new() { Name = "Sign out" }),
-                "a second tab of the same browser is signed in: it sends the same cookie, which names the same session")
-            .ToBeVisibleAsync(new() { Timeout = 15_000 });
-    }
-
-    [Fact]
-    public async Task Signing_out_ends_the_session_in_every_tab()
-    {
-        Assert.SkipUnless(UiTestEnvironment.Enabled,
-            "Browser UI test — set RUN_UI_TESTS=1 with the browser installed (needs Docker and a .NET SDK on the host, or CI).");
-
-        using IPlaywright playwright = await Playwright.CreateAsync();
-        await using IBrowser browser = await playwright.Chromium.LaunchAsync(new() { Headless = true });
-        IBrowserContext context = await browser.NewContextAsync(new() { IgnoreHTTPSErrors = true });
-        IPage page = await context.NewPageAsync();
-        string web = await app.WebBaseUrlAsync();
-        await Session.SignInAsAdminAsync(page, web);
-        IPage second = await context.NewPageAsync();
-        await second.GotoAsync($"{web}/invoices");
-        await Assertions.Expect(second.GetByRole(AriaRole.Button, new() { Name = "Sign out" }),
-                "the second tab is signed in before the first one signs out")
+                "a second tab of the same browser is signed in before the first one signs out: it sends the same cookie, which names the same session")
             .ToBeVisibleAsync(new() { Timeout = 15_000 });
 
+        // Signing out in the first tab, which is on the new-invoice page the typed address opened.
         await page.GetByRole(AriaRole.Button, new() { Name = "Sign out" }).ClickAsync();
 
         // The tab that signed out: a fresh sign-in page, loaded from the server.
