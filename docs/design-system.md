@@ -450,8 +450,9 @@ reviewer: axe lists under `incomplete` what it could not settle, which never fai
 rule sets leave out landmarks, a single `h1` and heading order; and no rule measures the contrast of a
 hairline or an icon; and nothing in it uses a keyboard or hears an announcement: the order of focus,
 where it lands and returns, what a live region says and whether a name is the right one stay with the
-reviewer too. One more test tabs from the top of the page to the first top-bar link and checks
-that it shows the system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the
+reviewer too. One more test opens the sign-in page, checks that its `h1` has the focus and draws no
+ring, then tabs from the top of the page to the first top-bar link and checks that it shows the
+system's [focus](#focus) ring, not the browser's own. The `ui-tests` job keeps the
 screenshots and the result files for 14 days as the run's `ui-screenshots` artifact, passed or failed
 ([UI tests](development.md#ui-tests-optional) says where they land on your machine). Nothing compares
 the pictures with a baseline, because fonts render differently from one machine to the next: a

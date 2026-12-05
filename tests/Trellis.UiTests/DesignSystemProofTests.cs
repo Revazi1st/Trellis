@@ -11,7 +11,8 @@ namespace Trellis.UiTests;
 /// full-page screenshot for a reviewer to open (CI keeps them as the ui-screenshots artifact) and put through
 /// one step that fails a page that scrolls sideways, one on which the browser refused something under the
 /// host's Content-Security-Policy, and one that breaks an accessibility rule axe decides; Dark chosen in the
-/// switch over a light system; and the focus ring on the first top-bar link a keyboard reaches. Nothing
+/// switch over a light system; and the focus ring on the first top-bar link a keyboard reaches, after the
+/// sign-in page's h1, focused by the navigation, showed none. Nothing
 /// compares the images: fonts render differently from one machine to the next, so a screenshot is looked
 /// at, never diffed.
 /// Opt-in (RUN_UI_TESTS=1), like <see cref="LoginFlowTests"/>: needs the browser installed.
@@ -56,6 +57,14 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
           const tokens = ring(getComputedStyle(probe));
           probe.remove();
           return [focused, tokens];
+        })()
+        """;
+
+    /// <summary>The focused element's tag in lower case, its tabindex attribute (empty when it has none) and its computed outline style.</summary>
+    private const string TheFocusedElementAndItsOutline = """
+        (() => {
+          const e = document.activeElement;
+          return [e.tagName.toLowerCase(), e.getAttribute('tabindex') ?? '', getComputedStyle(e).outlineStyle];
         })()
         """;
 
@@ -183,6 +192,13 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
             // navigation, and a Tab would go on from there. A click on the top bar's top edge, where nothing
             // focusable sits, takes focus off the h1 and starts the keyboard's order at the top of the document.
             await Assertions.Expect(page.Locator("h1")).ToBeFocusedAsync(new() { Timeout = 15_000 });
+            // The heading is focused to be announced, not operated, so it draws no ring, though Chromium takes a
+            // script's focus on a fresh page for a keyboard's (h1[tabindex="-1"]:focus-visible in app.css).
+            string[] heading = await page.EvaluateAsync<string[]>(TheFocusedElementAndItsOutline);
+            heading[0].ShouldBe("h1", StringComparer.Ordinal,
+                "the sign-in page's h1 still has the focus FocusOnNavigate gave it when its outline is read");
+            heading[2].ShouldBe("none", StringComparer.Ordinal,
+                $"the h1 FocusOnNavigate focused draws no focus ring: it is announced, not operated (h1[tabindex=\"-1\"]:focus-visible in app.css; the rule needs tabindex \"-1\", the h1 has \"{heading[1]}\")");
             await page.Locator("header.topbar").ClickAsync(new() { Position = new() { X = 1, Y = 1 } });
 
             await page.Keyboard.PressAsync("Tab");
