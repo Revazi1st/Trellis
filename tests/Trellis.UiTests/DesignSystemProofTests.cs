@@ -60,11 +60,14 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
         })()
         """;
 
-    /// <summary>The focused element's tag in lower case, its tabindex attribute (empty when it has none) and its computed outline style.</summary>
+    /// <summary>
+    /// The focused element's tag in lower case, its tabindex attribute (empty when it has none), its computed
+    /// outline style, and whether it matches <c>:focus-visible</c> ("true" or "false").
+    /// </summary>
     private const string TheFocusedElementAndItsOutline = """
         (() => {
           const e = document.activeElement;
-          return [e.tagName.toLowerCase(), e.getAttribute('tabindex') ?? '', getComputedStyle(e).outlineStyle];
+          return [e.tagName.toLowerCase(), e.getAttribute('tabindex') ?? '', getComputedStyle(e).outlineStyle, String(e.matches(':focus-visible'))];
         })()
         """;
 
@@ -197,6 +200,10 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
             string[] heading = await page.EvaluateAsync<string[]>(TheFocusedElementAndItsOutline);
             heading[0].ShouldBe("h1", StringComparer.Ordinal,
                 "the sign-in page's h1 still has the focus FocusOnNavigate gave it when its outline is read");
+            // Without this the outline would prove nothing: an element that does not match :focus-visible draws
+            // no ring whatever the stylesheet says.
+            heading[3].ShouldBe("true", StringComparer.Ordinal,
+                "the h1 FocusOnNavigate focused matches :focus-visible, which is what would draw the ring on it");
             heading[2].ShouldBe("none", StringComparer.Ordinal,
                 $"the h1 FocusOnNavigate focused draws no focus ring: it is announced, not operated (h1[tabindex=\"-1\"]:focus-visible in app.css; the rule needs tabindex \"-1\", the h1 has \"{heading[1]}\")");
             await page.Locator("header.topbar").ClickAsync(new() { Position = new() { X = 1, Y = 1 } });

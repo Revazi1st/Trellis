@@ -377,7 +377,8 @@ public sealed partial class DesignSystemTests
     /// <summary>
     /// Positive control for the outline reader: <c>outline</c> with <c>none</c> or a zero width in its value
     /// (under <c>!important</c> and inside an at-rule too), <c>outline-style: none</c> and a zero
-    /// <c>outline-width</c> are found, each with the selector of its rule; the system's ring, an offset, a
+    /// <c>outline-width</c> are found, and so are <c>initial</c> and <c>unset</c> on any of them and on
+    /// <c>all</c>, each with the selector of its rule; the system's ring, an offset, <c>all: revert</c>, a
     /// transparent ring (which forced colours still paint), a width that is not zero, a custom property and a
     /// class named for an outline are not.
     /// </summary>
@@ -389,6 +390,11 @@ public sealed partial class DesignSystemTests
     [InlineData(".a:focus { outline-style: none; }", ".a:focus { outline-style: none }")]
     [InlineData(".a:focus { outline-width: 0.0rem; }", ".a:focus { outline-width: 0.0rem }")]
     [InlineData("@media (forced-colors: none) { .b { color: var(--ink); } .a:focus { outline: none; } }", ".a:focus { outline: none }")]
+    [InlineData(".a:focus { outline: unset; }", ".a:focus { outline: unset }")]
+    [InlineData(".a:focus { outline-style: initial; }", ".a:focus { outline-style: initial }")]
+    [InlineData("button.bare { all: unset; }", "button.bare { all: unset }")]
+    [InlineData(".a { all: revert; }", "")]
+    [InlineData(".all:hover { color: var(--ink); }", "")]
     [InlineData("h1[tabindex=\"-1\"]:focus-visible { outline: none; }", "h1[tabindex=\"-1\"]:focus-visible { outline: none }")]
     [InlineData(":focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }", "")]
     [InlineData(".a { outline-offset: 0; }", "")]
@@ -789,17 +795,25 @@ public sealed partial class DesignSystemTests
 
     /// <summary>
     /// Every declaration that removes an outline, with the selector of the rule it sits in: <c>outline</c> with
-    /// <c>none</c> or a zero width in its value, <c>outline-style: none</c> and a zero <c>outline-width</c>.
+    /// <c>none</c> or a zero width in its value, <c>outline-style: none</c> and a zero <c>outline-width</c>; and
+    /// the keywords that compute to no outline: <c>initial</c> or <c>unset</c> on <c>outline</c> or
+    /// <c>outline-style</c>, and on <c>all</c>, the usual reset of a bare button.
     /// </summary>
     private static IEnumerable<OutlineRemoval> OutlineRemovalsIn(string css)
         => OutlineDeclaration().Matches(css)
-            .Where(static m => RemovesTheOutline(m.Groups["longhand"].Value, m.Groups["value"].Value))
+            .Where(static m => RemovesTheOutline(m.Groups["all"].Success, m.Groups["longhand"].Value, m.Groups["value"].Value))
             .Select(m => new OutlineRemoval(m.Index, SelectorOf(css, m.Index), Collapsed(m.Value)));
 
-    private static bool RemovesTheOutline(string longhand, string value)
+    private static bool RemovesTheOutline(bool all, string longhand, string value)
     {
         string[] words = WhiteSpaceRun().Split(value.Replace('!', ' ').Trim());
-        bool none = words.Contains("none", StringComparer.OrdinalIgnoreCase);
+        bool reset = words.Contains("initial", StringComparer.OrdinalIgnoreCase) || words.Contains("unset", StringComparer.OrdinalIgnoreCase);
+        if (all)
+        {
+            return reset;
+        }
+
+        bool none = reset || words.Contains("none", StringComparer.OrdinalIgnoreCase);
         bool zero = words.Any(static word => ZeroLength().IsMatch(word));
         if (string.Equals(longhand, "-style", StringComparison.OrdinalIgnoreCase))
         {
@@ -1019,10 +1033,10 @@ public sealed partial class DesignSystemTests
     private static partial Regex Motion();
 
     /// <summary>
-    /// An <c>outline</c>, <c>outline-style</c> or <c>outline-width</c> declaration and its value; a custom
-    /// property (<c>--outline</c>), an attribute named for one and <c>outline-offset</c> are not one.
+    /// An <c>outline</c>, <c>outline-style</c>, <c>outline-width</c> or <c>all</c> declaration and its value; a
+    /// custom property (<c>--outline</c>), an attribute or a class named for one and <c>outline-offset</c> are not one.
     /// </summary>
-    [GeneratedRegex(@"(?<![\w-])outline(?<longhand>-style|-width)?\s*:\s*(?<value>[^;{}]*)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?<![\w.#-])(?:outline(?<longhand>-style|-width)?|(?<all>all))\s*:\s*(?<value>[^;{}]*)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OutlineDeclaration();
 
     /// <summary>A length that is zero: <c>0</c>, <c>0px</c>, <c>0.0rem</c>.</summary>

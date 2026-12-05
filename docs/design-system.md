@@ -409,14 +409,15 @@ so. Nothing moves, and nothing in it has a fixed width.
 ### Focus
 
 `:focus-visible` on any element is the `--focus-ring` offset by `--focus-offset`. No component sets
-`outline: none`; the one rule that does is not on a component. After every navigation the host's
-`FocusOnNavigate` (`Routes.razor`) moves the focus to the page's `h1`, so that a screen reader
+`outline: none`; the one rule that does is not on a component. After a navigation to another page the
+host's `FocusOnNavigate` (`Routes.razor`) moves the focus to the page's `h1`, so that a screen reader
 announces the new page, and first marks it focusable by script only (`tabindex="-1"`) unless it
-carries a `tabindex` of its own. The heading is
-announced, not operated, and a ring around it reads as a selected field, so
-`h1[tabindex="-1"]:focus-visible` sets `outline: none`: Chromium would otherwise draw the ring, because
-it takes focus that a script moves on a freshly loaded page for a keyboard's. Every control keeps its
-ring, and so does a heading put in the tab order (`tabindex="0"`), which a keyboard can land on.
+carries a `tabindex` of its own. The heading is announced, not operated, and a ring around it reads as
+a selected field, so `h1[tabindex="-1"]:focus-visible` sets `outline: none`: a browser would otherwise
+draw the ring when the navigation was started from the keyboard, and Chromium after any fresh page
+load too, because it takes focus that a script moves on a freshly loaded page for a keyboard's. Every
+control keeps its ring, and so does a heading put in the tab order (`tabindex="0"`), which a keyboard
+can land on.
 
 ## Voice
 
@@ -480,7 +481,8 @@ rules, each fact with a positive control that fails a planted violation:
   stylesheet under the UI (`tokens.css`, `app.css` and any other).
 - `Only_the_heading_navigation_focuses_drops_the_focus_ring`: the stylesheets under the UI hold exactly
   one declaration that removes an outline (`outline` with `none` or a zero width, `outline-style: none`,
-  a zero `outline-width`), and it is `h1[tabindex="-1"]:focus-visible` in `app.css` ([Focus](#focus)).
+  a zero `outline-width`, or `initial` or `unset` on one of them or on `all`), and it is
+  `h1[tabindex="-1"]:focus-visible` in `app.css` ([Focus](#focus)).
 
 The `ui-reviewer` subagent (`.claude/agents/ui-reviewer.md`) reads a change to a page, a layout or a
 stylesheet against this document, `.claude/rules/ui.md` and the accessibility each component owes, in a

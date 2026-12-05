@@ -282,12 +282,15 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 - **A page's heading no longer shows the focus ring after a navigation** (with the UI). `FocusOnNavigate`
   moves the focus to the page's `h1`, so that a screen reader announces the new page, and Chromium takes
   focus a script moves on a freshly loaded page for a keyboard's: the heading was drawn inside the 2 px
-  ring, like a selected field, on the sign-in page and, since a sign-in now ends in a page load, on the first
-  page after it. The heading is announced, not operated, so `app.css` now takes the ring off it alone,
+  ring, like a selected field, after every page load (the sign-in page, the first page after a sign-in, a
+  reload) and after a navigation started from the keyboard. The heading is announced, not operated, so
+  `app.css` now takes the ring off it alone,
   `h1[tabindex="-1"]:focus-visible { outline: none; }` (the framework gives the element it focuses
   `tabindex="-1"`), and every control keeps its ring; `DesignSystemTests` fails on any other rule that
   removes an outline. In a project you already generated, add that one rule to `wwwroot/app.css` in your
-  `UI.Common` project, after the `:focus-visible` rule.
+  `UI.Common` project, after the `:focus-visible` rule, and take the changed sentences of
+  `.claude/agents/ui-reviewer.md` (item 3) and `docs/design-system.md` (*Scales and rules*, *Focus*), so
+  that your UI reviewer does not flag the rule.
 
 ### Security
 
