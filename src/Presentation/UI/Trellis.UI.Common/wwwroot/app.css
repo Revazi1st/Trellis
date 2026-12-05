@@ -40,6 +40,8 @@ button.secondary { background: var(--surface); color: var(--ink); border: var(--
 button:disabled { opacity: .6; cursor: default; }
 .link-button { background: none; color: var(--accent); padding: 0; min-width: var(--space-6); min-height: var(--space-6); font-weight: var(--weight-regular); }
 :focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+/* The heading FocusOnNavigate focuses (tabindex="-1", script only) is announced, not operated: no ring. Every control keeps it. */
+h1[tabindex="-1"]:focus-visible { outline: none; }
 
 /* The label strip: small, uppercase, muted. The filter row's label, a table's headers and, below the
    breakpoint, the label each table cell takes from its header are all this one rule. */

@@ -94,8 +94,9 @@ values and never a rule. Each colour is written once as a light and a dark value
 - **One breakpoint**, 50 rem, is the system's: below it a table's rows read as blocks, each cell a line
   led by its header's label ([Table](#table)). The top bar and the filter row wrap wherever they run out
   of room, and the page keeps `--page-width` at every width.
-- **Focus** is the `--focus-ring` with `--focus-offset`, visible on every focusable element, never
-  suppressed; the accent passes 3:1 on both grounds so the ring reads.
+- **Focus** is the `--focus-ring` with `--focus-offset`, visible on every control, never suppressed on
+  one; the accent passes 3:1 on both grounds so the ring reads. The page heading that a navigation
+  focuses is not a control and shows none ([Focus](#focus)).
 - **Targets** are at least 24 px in both directions (`--space-6`), or a link inside a sentence: a
   button that is only a glyph and a link alone in a table cell take the minimum from the stylesheet
   (WCAG 2.2, 2.5.8: the browser proof's scan decides it, with that criterion's spacing exception).
@@ -408,7 +409,13 @@ so. Nothing moves, and nothing in it has a fixed width.
 ### Focus
 
 `:focus-visible` on any element is the `--focus-ring` offset by `--focus-offset`. No component sets
-`outline: none`.
+`outline: none`; the one rule that does is not on a component. After every navigation the host's
+`FocusOnNavigate` (`Routes.razor`) moves the focus to the page's `h1`, so that a screen reader
+announces the new page, and first marks it focusable by script only (`tabindex="-1"`). The heading is
+announced, not operated, and a ring around it reads as a selected field, so
+`h1[tabindex="-1"]:focus-visible` sets `outline: none`: Chromium would otherwise draw the ring, because
+it takes focus that a script moves on a freshly loaded page for a keyboard's. Every control keeps its
+ring, and so does a heading put in the tab order (`tabindex="0"`), which a keyboard can land on.
 
 ## Voice
 
@@ -469,6 +476,9 @@ rules, each fact with a positive control that fails a planted violation:
   double-hyphen name is a token `tokens.css` declares (write a command-line option as plain text here).
 - `Nothing_in_the_stylesheets_moves`: no `animation`, no `transition` and no `@keyframes` in any
   stylesheet under the UI (`tokens.css`, `app.css` and any other).
+- `Only_the_heading_navigation_focuses_drops_the_focus_ring`: the stylesheets under the UI hold exactly
+  one declaration that removes an outline (`outline` with `none` or a zero width, `outline-style: none`,
+  a zero `outline-width`), and it is `h1[tabindex="-1"]:focus-visible` in `app.css` ([Focus](#focus)).
 
 The `ui-reviewer` subagent (`.claude/agents/ui-reviewer.md`) reads a change to a page, a layout or a
 stylesheet against this document, `.claude/rules/ui.md` and the accessibility each component owes, in a

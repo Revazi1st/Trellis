@@ -21,6 +21,8 @@ namespace Trellis.ArchitectureTests;
 /// no class the stylesheet lacks;</item>
 /// <item>every <c>var(--x)</c> a stylesheet reads is declared;</item>
 /// <item>no stylesheet under the UI moves: no animation, no transition, no <c>@keyframes</c>;</item>
+/// <item>no stylesheet takes the focus ring off a control: the one outline removed is the page heading's that
+/// FocusOnNavigate focuses, <c>h1[tabindex="-1"]:focus-visible</c> in <c>app.css</c>;</item>
 /// <item>the doc's token tables and the token file name the same tokens;</item>
 /// <item>the token export (<c>scripts/export-design-tokens.sh</c>) writes every token in the file's order,
 /// a colour as its light and dark value, with the Role cell of its row in the doc, and stops rather than
@@ -45,7 +47,18 @@ public sealed partial class DesignSystemTests
     private const int ExportTimeoutSeconds = 30;
     private const string WindowsSkipReason = "the export is a POSIX shell script; the Windows leg skips it";
 
+    /// <summary>
+    /// The one rule that may remove an outline: the page heading FocusOnNavigate (the host's Routes.razor)
+    /// focuses after a navigation so that a screen reader announces the new page. The framework marks the
+    /// element focusable by script only (<c>tabindex="-1"</c>) before it focuses it; a heading is announced,
+    /// not operated, so it shows no ring, and every control keeps the system's.
+    /// </summary>
+    private const string HeadingFocusedByNavigation = "h1[tabindex=\"-1\"]:focus-visible";
+
     private static readonly string DesignDocument = Path.Combine("docs", "design-system.md");
+
+    /// <summary>What ends the text before a rule's <c>{</c>: the end of the rule or declaration before it, or an enclosing block's start.</summary>
+    private static readonly char[] RuleBoundaries = ['{', '}', ';'];
 
     /// <summary>
     /// Files under the UI that may write a colour outside the token file, keyed by repository-relative
@@ -317,6 +330,74 @@ public sealed partial class DesignSystemTests
     [InlineData(".reconnect-wait { display: none; }", false)]
     public void The_scan_flags_an_animation_a_transition_and_keyframes(string css, bool flagged)
         => MotionIn(css).Any().ShouldBe(flagged);
+
+    [Fact]
+    public void Only_the_heading_navigation_focuses_drops_the_focus_ring()
+    {
+        List<SourceFile> sheets = [.. UiFiles.Value.Where(static file => IsCss(file.RelativePath))];
+        sheets.ShouldNotBeEmpty($"the scan found no stylesheet under {UiDirectory}; is the repository root right?");
+
+        List<string> violations = FocusRingViolations(sheets, Stylesheet.Value.RelativePath);
+
+        violations.ShouldBeEmpty(
+            "the focus ring shows a keyboard user which control acts next, so no rule takes it off one (docs/design-system.md, Focus). The one "
+            + $"outline a stylesheet removes is `{HeadingFocusedByNavigation} {{ outline: none; }}` in {StylesheetName}: the page heading "
+            + "FocusOnNavigate focuses after a navigation is announced, not operated");
+    }
+
+    /// <summary>
+    /// Positive control for the focus-ring fact: the shipped shape passes; a second removal, on a control, is
+    /// reported by file, line and rule; and a heading rule that is missing, written twice, written without the
+    /// attribute or written in another stylesheet is reported too.
+    /// </summary>
+    [Fact]
+    public void The_scan_flags_an_outline_removed_from_a_control_and_a_missing_heading_rule()
+    {
+        const string App = "ui/app.css";
+        const string Ring = ":focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }\n";
+        const string Heading = "h1[tabindex=\"-1\"]:focus-visible { outline: none; }\n";
+        const string Missing = $"{App} has no `h1[tabindex=\"-1\"]:focus-visible {{ outline: none; }}`";
+        const string TokenPath = "ui/tokens.css";
+        var tokens = new SourceFile(TokenPath, ":root { --focus-ring: 2px solid var(--accent); --focus-offset: 2px; }\n");
+
+        FocusRingViolations([tokens, new SourceFile(App, Ring + Heading)], App).ShouldBeEmpty("the shipped shape");
+        FocusRingViolations([tokens, new SourceFile(App, Ring + Heading + "button:focus-visible { outline: none; }\n")], App)
+            .ShouldBe([$"{App}:3: button:focus-visible {{ outline: none }} takes the focus ring off what it selects"]);
+        FocusRingViolations([tokens, new SourceFile(App, Ring + Heading + Heading)], App)
+            .ShouldHaveSingleItem().ShouldStartWith($"{App} removes the heading's outline 2 times");
+
+        string missing = FocusRingViolations([tokens, new SourceFile(App, Ring)], App).ShouldHaveSingleItem();
+        missing.ShouldStartWith(Missing);
+        FocusRingViolations([tokens, new SourceFile(App, Ring + "h1:focus-visible { outline: 0; }\n")], App)
+            .ShouldBe([$"{App}:2: h1:focus-visible {{ outline: 0 }} takes the focus ring off what it selects", missing]);
+        FocusRingViolations([new SourceFile(TokenPath, Heading), new SourceFile(App, Ring)], App)
+            .ShouldBe([$"{TokenPath}:1: h1[tabindex=\"-1\"]:focus-visible {{ outline: none }} takes the focus ring off what it selects", missing]);
+    }
+
+    /// <summary>
+    /// Positive control for the outline reader: <c>outline</c> with <c>none</c> or a zero width in its value
+    /// (under <c>!important</c> and inside an at-rule too), <c>outline-style: none</c> and a zero
+    /// <c>outline-width</c> are found, each with the selector of its rule; the system's ring, an offset, a
+    /// transparent ring (which forced colours still paint), a width that is not zero, a custom property and a
+    /// class named for an outline are not.
+    /// </summary>
+    [Theory]
+    [InlineData("button:focus-visible { outline: none; }", "button:focus-visible { outline: none }")]
+    [InlineData(".a:focus { outline: 0; }", ".a:focus { outline: 0 }")]
+    [InlineData(".a:focus{outline:0px}", ".a:focus { outline:0px }")]
+    [InlineData(".a:focus { outline: none !important; }", ".a:focus { outline: none !important }")]
+    [InlineData(".a:focus { outline-style: none; }", ".a:focus { outline-style: none }")]
+    [InlineData(".a:focus { outline-width: 0.0rem; }", ".a:focus { outline-width: 0.0rem }")]
+    [InlineData("@media (forced-colors: none) { .b { color: var(--ink); } .a:focus { outline: none; } }", ".a:focus { outline: none }")]
+    [InlineData("h1[tabindex=\"-1\"]:focus-visible { outline: none; }", "h1[tabindex=\"-1\"]:focus-visible { outline: none }")]
+    [InlineData(":focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }", "")]
+    [InlineData(".a { outline-offset: 0; }", "")]
+    [InlineData(".a:focus { outline: 2px solid transparent; }", "")]
+    [InlineData(".a:focus { outline-width: 10px; }", "")]
+    [InlineData(".a { --outline: none; }", "")]
+    [InlineData(".outline:focus-visible, [data-outline=\"none\"] { color: var(--ink); }", "")]
+    public void The_outline_reader_takes_each_declaration_that_removes_an_outline_with_its_selector(string css, string expected)
+        => string.Join(" | ", OutlineRemovalsIn(css).Select(static r => $"{r.Selector} {{ {r.Declaration} }}")).ShouldBe(expected);
 
     [Fact]
     public void The_design_doc_and_the_token_file_name_the_same_tokens()
@@ -678,6 +759,69 @@ public sealed partial class DesignSystemTests
     private static IEnumerable<Hit> MotionIn(string css)
         => Motion().Matches(css).Select(static m => new Hit(m.Index, m.Value)).OrderBy(static hit => hit.Index);
 
+    /// <summary>
+    /// Every declaration in <paramref name="sheets"/> that removes an outline but the heading rule in
+    /// <paramref name="stylesheet"/>, as <c>path:line: selector { declaration }</c>; then the heading rule
+    /// itself when <paramref name="stylesheet"/> does not write it exactly once.
+    /// </summary>
+    private static List<string> FocusRingViolations(IEnumerable<SourceFile> sheets, string stylesheet)
+    {
+        List<(SourceFile Sheet, OutlineRemoval Removal)> removals = [.. sheets.SelectMany(static sheet => OutlineRemovalsIn(sheet.Code).Select(removal => (sheet, removal)))];
+        bool IsTheHeadingRule((SourceFile Sheet, OutlineRemoval Removal) found)
+            => string.Equals(found.Sheet.RelativePath, stylesheet, StringComparison.Ordinal)
+               && string.Equals(found.Removal.Selector, HeadingFocusedByNavigation, StringComparison.Ordinal);
+
+        List<string> violations = [.. removals.Where(found => !IsTheHeadingRule(found))
+            .Select(static found => $"{found.Sheet.RelativePath}:{found.Sheet.LineOf(found.Removal.Index)}: {found.Removal.Selector} {{ {found.Removal.Declaration} }} takes the focus ring off what it selects")];
+
+        int headingRules = removals.Count(IsTheHeadingRule);
+        if (headingRules == 0)
+        {
+            violations.Add($"{stylesheet} has no `{HeadingFocusedByNavigation} {{ outline: none; }}`: the page heading FocusOnNavigate focuses after a navigation is drawn in the focus ring, like a selected field");
+        }
+        else if (headingRules > 1)
+        {
+            violations.Add(string.Create(CultureInfo.InvariantCulture, $"{stylesheet} removes the heading's outline {headingRules} times; the rule is written once"));
+        }
+
+        return violations;
+    }
+
+    /// <summary>
+    /// Every declaration that removes an outline, with the selector of the rule it sits in: <c>outline</c> with
+    /// <c>none</c> or a zero width in its value, <c>outline-style: none</c> and a zero <c>outline-width</c>.
+    /// </summary>
+    private static IEnumerable<OutlineRemoval> OutlineRemovalsIn(string css)
+        => OutlineDeclaration().Matches(css)
+            .Where(static m => RemovesTheOutline(m.Groups["longhand"].Value, m.Groups["value"].Value))
+            .Select(m => new OutlineRemoval(m.Index, SelectorOf(css, m.Index), Collapsed(m.Value)));
+
+    private static bool RemovesTheOutline(string longhand, string value)
+    {
+        string[] words = WhiteSpaceRun().Split(value.Replace('!', ' ').Trim());
+        bool none = words.Contains("none", StringComparer.OrdinalIgnoreCase);
+        bool zero = words.Any(static word => ZeroLength().IsMatch(word));
+        if (string.Equals(longhand, "-style", StringComparison.OrdinalIgnoreCase))
+        {
+            return none;
+        }
+
+        return string.Equals(longhand, "-width", StringComparison.OrdinalIgnoreCase) ? zero : none || zero;
+    }
+
+    /// <summary>The selector of the innermost rule around <paramref name="index"/>, its white space collapsed.</summary>
+    private static string SelectorOf(string css, int index)
+    {
+        int open = css.LastIndexOf('{', index);
+        if (open < 0)
+        {
+            return string.Empty;
+        }
+
+        int start = open == 0 ? 0 : css.LastIndexOfAny(RuleBoundaries, open - 1) + 1;
+        return Collapsed(css[start..open]);
+    }
+
     private static IEnumerable<string> DeclaredVariablesIn(string css)
         => VariableDeclaration().Matches(css).Select(static m => m.Groups["name"].Value);
 
@@ -874,6 +1018,17 @@ public sealed partial class DesignSystemTests
     [GeneratedRegex(@"\banimation(?:-[a-z-]+)?\s*:|\btransition(?:-[a-z-]+)?\s*:|@keyframes\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex Motion();
 
+    /// <summary>
+    /// An <c>outline</c>, <c>outline-style</c> or <c>outline-width</c> declaration and its value; a custom
+    /// property (<c>--outline</c>), an attribute named for one and <c>outline-offset</c> are not one.
+    /// </summary>
+    [GeneratedRegex(@"(?<![\w-])outline(?<longhand>-style|-width)?\s*:\s*(?<value>[^;{}]*)", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex OutlineDeclaration();
+
+    /// <summary>A length that is zero: <c>0</c>, <c>0px</c>, <c>0.0rem</c>.</summary>
+    [GeneratedRegex(@"^[+-]?0*\.?0+(?:[a-zA-Z]+)?$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ZeroLength();
+
     /// <summary>A class attribute whose value is static: no <c>@</c> in it.</summary>
     [GeneratedRegex(@"\bclass\s*=\s*""(?<classes>[^""@]*)""", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex StaticClassAttribute();
@@ -905,6 +1060,9 @@ public sealed partial class DesignSystemTests
     private static partial Regex WhiteSpaceRun();
 
     private sealed record Hit(int Index, string Text);
+
+    /// <summary>A declaration that removes an outline: where it starts, the selector of its rule and the declaration itself.</summary>
+    private sealed record OutlineRemoval(int Index, string Selector, string Declaration);
 
     private sealed record ExportRun(int ExitCode, string Output, string Errors);
 
