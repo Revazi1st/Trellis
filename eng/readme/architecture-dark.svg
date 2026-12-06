@@ -48,11 +48,11 @@
   <text class="s16w600" x="466" y="1662" fill="#d7ded9">tools</text>
   <text class="s13" x="466" y="1682" fill="#9fa6a2">Aspire orchestration, the migrate-and-seed job, the RSLT001 analyzer</text>
   <!-- Trellis.Api -->
-  <rect x="48" y="176" width="272" height="416" rx="10" fill="#16232d" stroke="#d8e6f5" stroke-width="1" stroke-opacity="0.2"/>
+  <rect x="48" y="176" width="272" height="432" rx="10" fill="#16232d" stroke="#d8e6f5" stroke-width="1" stroke-opacity="0.2"/>
   <text class="s14w600" x="60" y="201" fill="#d8e6f5">Trellis.Api</text>
   <rect x="53" y="257" width="257.68" height="218" rx="5" fill="#273b36"/>
   <rect x="53" y="257" width="3" height="218" rx="1.5" fill="#a9dd8a"/>
-  <line x1="67" y1="238" x2="67" y2="472" stroke="#414e59" stroke-width="1" stroke-linecap="round"/>
+  <line x1="67" y1="238" x2="67" y2="492" stroke="#414e59" stroke-width="1" stroke-linecap="round"/>
   <line x1="83" y1="278" x2="83" y2="472" stroke="#414e59" stroke-width="1" stroke-linecap="round"/>
   <path d="M61 222.6 Q61 221 62.6 221 H65.4 L67 222.8 H71.4 Q73 222.8 73 224.4 V229.4 Q73 231 71.4 231 H62.6 Q61 231 61 229.4 Z" fill="#728194"/>
   <text class="m13" x="80" y="230.5" fill="#e6efe8">Features</text>
@@ -90,20 +90,22 @@
   <path d="M95 460.3 H100.4 L103.6 463.5 V470.9 Q103.6 471.9 102.6 471.9 H96 Q95 471.9 95 470.9 Z" fill="#273b36" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M100.4 460.3 V463.5 H103.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <text class="m13" x="112" y="470.5" fill="#e6efe8">VoidInvoice.cs</text>
-  <path d="M61 482.6 Q61 481 62.6 481 H65.4 L67 482.8 H71.4 Q73 482.8 73 484.4 V489.4 Q73 491 71.4 491 H62.6 Q61 491 61 489.4 Z" fill="#728194"/>
-  <text class="m13" x="80" y="490.5" fill="#e6efe8">Properties</text>
-  <path d="M63 500.3 H68.4 L71.6 503.5 V510.9 Q71.6 511.9 70.6 511.9 H64 Q63 511.9 63 510.9 Z" fill="#16232d" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M68.4 500.3 V503.5 H71.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text class="m13" x="80" y="510.5" fill="#e6efe8">appsettings.Development.json</text>
+  <path d="M77 482.6 Q77 481 78.6 481 H81.4 L83 482.8 H87.4 Q89 482.8 89 484.4 V489.4 Q89 491 87.4 491 H78.6 Q77 491 77 489.4 Z" fill="#728194"/>
+  <text class="m13" x="96" y="490.5" fill="#e6efe8">Outbox</text>
+  <path d="M61 502.6 Q61 501 62.6 501 H65.4 L67 502.8 H71.4 Q73 502.8 73 504.4 V509.4 Q73 511 71.4 511 H62.6 Q61 511 61 509.4 Z" fill="#728194"/>
+  <text class="m13" x="80" y="510.5" fill="#e6efe8">Properties</text>
   <path d="M63 520.3 H68.4 L71.6 523.5 V530.9 Q71.6 531.9 70.6 531.9 H64 Q63 531.9 63 530.9 Z" fill="#16232d" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M68.4 520.3 V523.5 H71.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text class="m13" x="80" y="530.5" fill="#e6efe8">appsettings.json</text>
+  <text class="m13" x="80" y="530.5" fill="#e6efe8">appsettings.Development.json</text>
   <path d="M63 540.3 H68.4 L71.6 543.5 V550.9 Q71.6 551.9 70.6 551.9 H64 Q63 551.9 63 550.9 Z" fill="#16232d" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M68.4 540.3 V543.5 H71.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text class="m13" x="80" y="550.5" fill="#e6efe8">Program.cs</text>
+  <text class="m13" x="80" y="550.5" fill="#e6efe8">appsettings.json</text>
   <path d="M63 560.3 H68.4 L71.6 563.5 V570.9 Q71.6 571.9 70.6 571.9 H64 Q63 571.9 63 570.9 Z" fill="#16232d" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M68.4 560.3 V563.5 H71.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text class="m13" x="80" y="570.5" fill="#e6efe8">Trellis.Api.http</text>
+  <text class="m13" x="80" y="570.5" fill="#e6efe8">Program.cs</text>
+  <path d="M63 580.3 H68.4 L71.6 583.5 V590.9 Q71.6 591.9 70.6 591.9 H64 Q63 591.9 63 590.9 Z" fill="#16232d" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68.4 580.3 V583.5 H71.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="m13" x="80" y="590.5" fill="#e6efe8">Trellis.Api.http</text>
   <!-- Trellis.Api.Common -->
   <rect x="352" y="176" width="224" height="232" rx="10" fill="#16232d" stroke="#d8e6f5" stroke-width="1" stroke-opacity="0.2"/>
   <text class="s14w600" x="364" y="201" fill="#d8e6f5">Trellis.Api.Common</text>
@@ -127,7 +129,7 @@
   <path d="M372.4 380.3 V383.5 H375.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <text class="m13" x="384" y="390.5" fill="#e6efe8">DependencyInjection.cs</text>
   <!-- Trellis.Api.Contracts -->
-  <rect x="608" y="176" width="216" height="136" rx="10" fill="#16232d" stroke="#d8e6f5" stroke-width="1" stroke-opacity="0.2"/>
+  <rect x="608" y="176" width="216" height="152" rx="10" fill="#16232d" stroke="#d8e6f5" stroke-width="1" stroke-opacity="0.2"/>
   <text class="s14w600" x="620" y="201" fill="#d8e6f5">Trellis.Api.Contracts</text>
   <rect x="613" y="257" width="201.14" height="38" rx="5" fill="#273b36"/>
   <rect x="613" y="257" width="3" height="38" rx="1.5" fill="#a9dd8a"/>
@@ -141,6 +143,8 @@
   <path d="M639 280.3 H644.4 L647.6 283.5 V290.9 Q647.6 291.9 646.6 291.9 H640 Q639 291.9 639 290.9 Z" fill="#273b36" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M644.4 280.3 V283.5 H647.6" fill="none" stroke="#8997a5" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <text class="m13" x="656" y="290.5" fill="#e6efe8">InvoiceContracts.cs</text>
+  <path d="M621 302.6 Q621 301 622.6 301 H625.4 L627 302.8 H631.4 Q633 302.8 633 304.4 V309.4 Q633 311 631.4 311 H622.6 Q621 311 621 309.4 Z" fill="#728194"/>
+  <text class="m13" x="640" y="310.5" fill="#e6efe8">Outbox</text>
   <!-- Trellis.UI.Common -->
   <rect x="856" y="176" width="280" height="216" rx="10" fill="#16232d" stroke="#d8e6f5" stroke-width="1" stroke-opacity="0.2"/>
   <text class="s14w600" x="868" y="201" fill="#d8e6f5">Trellis.UI.Common</text>
@@ -308,7 +312,7 @@
   <text class="m13" x="128" y="1526.5" fill="#e6efe8">IssueInvoiceCommandValidator.cs</text>
   <rect x="408.98" y="1093" width="370.16" height="318" rx="5" fill="#2f371f"/>
   <rect x="408.98" y="1093" width="3" height="318" rx="1.5" fill="#a9dd8a"/>
-  <line x1="422.98" y1="1094" x2="422.98" y2="1408" stroke="#4d493a" stroke-width="1" stroke-linecap="round"/>
+  <line x1="422.98" y1="1094" x2="422.98" y2="1428" stroke="#4d493a" stroke-width="1" stroke-linecap="round"/>
   <line x1="438.98" y1="1094" x2="438.98" y2="1408" stroke="#4d493a" stroke-width="1" stroke-linecap="round"/>
   <line x1="454.98" y1="1114" x2="454.98" y2="1168" stroke="#4d493a" stroke-width="1" stroke-linecap="round"/>
   <line x1="454.98" y1="1194" x2="454.98" y2="1248" stroke="#4d493a" stroke-width="1" stroke-linecap="round"/>
@@ -360,13 +364,15 @@
   <path d="M450.98 1396.3 H456.38 L459.58 1399.5 V1406.9 Q459.58 1407.9 458.58 1407.9 H451.98 Q450.98 1407.9 450.98 1406.9 Z" fill="#2f371f" stroke="#99927e" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M456.38 1396.3 V1399.5 H459.58" fill="none" stroke="#99927e" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
   <text class="m13" x="467.98" y="1406.5" fill="#e6efe8">InvoiceResponse.cs</text>
-  <path d="M416.98 1418.6 Q416.98 1417 418.58 1417 H421.38 L422.98 1418.8 H427.38 Q428.98 1418.8 428.98 1420.4 V1425.4 Q428.98 1427 427.38 1427 H418.58 Q416.98 1427 416.98 1425.4 Z" fill="#867b64"/>
-  <text class="m13" x="435.98" y="1426.5" fill="#e6efe8">Observability</text>
+  <path d="M432.98 1418.6 Q432.98 1417 434.58 1417 H437.38 L438.98 1418.8 H443.38 Q444.98 1418.8 444.98 1420.4 V1425.4 Q444.98 1427 443.38 1427 H434.58 Q432.98 1427 432.98 1425.4 Z" fill="#867b64"/>
+  <text class="m13" x="451.98" y="1426.5" fill="#e6efe8">Outbox</text>
   <path d="M416.98 1438.6 Q416.98 1437 418.58 1437 H421.38 L422.98 1438.8 H427.38 Q428.98 1438.8 428.98 1440.4 V1445.4 Q428.98 1447 427.38 1447 H418.58 Q416.98 1447 416.98 1445.4 Z" fill="#867b64"/>
-  <text class="m13" x="435.98" y="1446.5" fill="#e6efe8">Options</text>
-  <path d="M418.98 1456.3 H424.38 L427.58 1459.5 V1466.9 Q427.58 1467.9 426.58 1467.9 H419.98 Q418.98 1467.9 418.98 1466.9 Z" fill="#1f1e13" stroke="#99927e" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M424.38 1456.3 V1459.5 H427.58" fill="none" stroke="#99927e" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <text class="m13" x="435.98" y="1466.5" fill="#e6efe8">DependencyInjection.cs</text>
+  <text class="m13" x="435.98" y="1446.5" fill="#e6efe8">Observability</text>
+  <path d="M416.98 1458.6 Q416.98 1457 418.58 1457 H421.38 L422.98 1458.8 H427.38 Q428.98 1458.8 428.98 1460.4 V1465.4 Q428.98 1467 427.38 1467 H418.58 Q416.98 1467 416.98 1465.4 Z" fill="#867b64"/>
+  <text class="m13" x="435.98" y="1466.5" fill="#e6efe8">Options</text>
+  <path d="M418.98 1476.3 H424.38 L427.58 1479.5 V1486.9 Q427.58 1487.9 426.58 1487.9 H419.98 Q418.98 1487.9 418.98 1486.9 Z" fill="#1f1e13" stroke="#99927e" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M424.38 1476.3 V1479.5 H427.58" fill="none" stroke="#99927e" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="m13" x="435.98" y="1486.5" fill="#e6efe8">DependencyInjection.cs</text>
   <!-- Trellis.Domain -->
   <rect x="840" y="1032" width="296" height="336" rx="10" fill="#252316" stroke="#f5e5c3" stroke-width="1" stroke-opacity="0.2"/>
   <text class="s14w600" x="852" y="1057" fill="#f5e5c3">Trellis.Domain</text>
@@ -483,8 +489,8 @@
   <path d="M831 192.5 L824 196 L831 199.5 Z" fill="#a9dd8a" stroke="#a9dd8a" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M992 424 L992 398" fill="none" stroke="#a9dd8a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M995.5 399 L992 392 L988.5 399 Z" fill="#a9dd8a" stroke="#a9dd8a" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M320 432 L706 432 Q716 432 716 422 L716 318" fill="none" stroke="#a9dd8a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M719.5 319 L716 312 L712.5 319 Z" fill="#a9dd8a" stroke="#a9dd8a" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M320 432 L706 432 Q716 432 716 422 L716 334" fill="none" stroke="#a9dd8a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M719.5 335 L716 328 L712.5 335 Z" fill="#a9dd8a" stroke="#a9dd8a" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M56 632 L56 962" fill="none" stroke="#a9dd8a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M52.5 961 L56 968 L59.5 961 Z" fill="#a9dd8a" stroke="#a9dd8a" stroke-width="0.75" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M272 632 L272 666" fill="none" stroke="#a9dd8a" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>

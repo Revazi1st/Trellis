@@ -27,6 +27,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
     private const string NewInvoice = "invoices/new";
     private const string InvoiceDetail = "invoices/{id}";   // a draft the case creates through the New page
     private const string AccountPassword = "account/password";   // opened through the top bar, never typed into or submitted
+    private const string Outbox = "outbox";   // the Development seed's sample dead letter; opened through the top bar, never re-driven
 
     private const string Light = "light";
     private const string Dark = "dark";
@@ -98,7 +99,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
         "body { background: #ffffff; color: #000000; } .faint { color: #aaaaaa; } "
         + ".tiny { display: inline-block; width: 12px; height: 12px; padding: 0; border: 0; }";
 
-    private static readonly string[] Addresses = [Login, Register, InvoiceList, OverdueList, NewInvoice, InvoiceDetail, AccountPassword];
+    private static readonly string[] Addresses = [Login, Register, InvoiceList, OverdueList, NewInvoice, InvoiceDetail, AccountPassword, Outbox];
     private static readonly int[] Widths = [Phone, Laptop];
     private static readonly string[] Schemes = [Light, Dark];
 
@@ -337,6 +338,14 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
                 await page.ClickAsync("header.topbar a.nav-link:has-text('Account')");
                 await page.WaitForURLAsync("**/account/password", new() { Timeout = 15_000 });
                 await page.Locator("main h1", new() { HasText = "Change password" }).WaitForAsync(new() { Timeout = 15_000 });
+                break;
+
+            case Outbox:
+                // The seeded administrator holds outbox:operate, so the top bar has the link. The page loads before it
+                // shows the table: wait for a row, or for the alert a failed read shows in its place, which fails the case.
+                await page.ClickAsync("header.topbar a.nav-link:has-text('Outbox')");
+                await page.WaitForURLAsync("**/outbox", new() { Timeout = 15_000 });
+                await page.Locator("table.grid tbody tr").Or(page.Locator("p.error[role='alert']")).First.WaitForAsync(new() { Timeout = 15_000 });
                 break;
 
             default:

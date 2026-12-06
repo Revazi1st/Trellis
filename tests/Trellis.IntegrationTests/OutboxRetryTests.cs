@@ -74,6 +74,9 @@ public sealed partial class OutboxRetryTests(DatabaseFixture database) : Integra
         services.AddSingleton<IDomainEventHandler<InvoicePaidDomainEvent>>(_flaky);
         services.AddSingleton<IDomainEventHandler<InvoicePaidDomainEvent>>(_blocking);
 
+        // The operations adapter's log lines (event 1310), kept for the facts of OutboxRetryTests.Operations.cs.
+        services.AddSingleton<ILogger<OutboxOperations>>(_operationsLog);
+
         // Appended after the app's own interceptors; inert until a test names the row whose saves fail, or
         // takes the whole database away.
         services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_bookkeepingFault, _outage));

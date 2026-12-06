@@ -218,8 +218,9 @@ The markup stays sentence case; the stylesheet uppercases it.
 ### Table
 
 `.grid` is a full-width table with hairline rows; its headers are the label strip; `.num` right-aligns
-a numeric column with tabular figures. A column whose cells are links gets a header read by screen
-readers only: `.visually-hidden`. Every other cell carries `data-th` with its header's text.
+a numeric column with tabular figures. A column whose cells are links or buttons (the outbox's
+Re-drive) gets a header read by screen readers only: `.visually-hidden`. Every other cell carries
+`data-th` with its header's text.
 
 ```html
 <table class="grid">
@@ -232,12 +233,23 @@ readers only: `.visually-hidden`. Every other cell carries `data-th` with its he
 
 A repeated link names its target in an `aria-label`; like every link without a class of its own, it is
 accent text by the stylesheet's base `a` rule. Alone in its cell it is an inline block at least 24 px
-in both directions (`.grid td a`). Below the breakpoint the rows read as blocks: the
+in both directions (`.grid td a`). A button in a cell never wraps its label (`.grid td button`), so
+"Re-drive" stays on one line beside a long error. Below the breakpoint the rows read as blocks: the
 header row is left to screen readers, each row sits under a hairline, and each cell is a line led by
 its `data-th` in the label strip with its value at the end; the label keeps its width and a long value
 wraps beside it, so a phone never scrolls sideways and no label breaks. A cell under a
-`.visually-hidden` header, the row's link, carries no `data-th` and shows no label. A header and its
-cells' `data-th` change together.
+`.visually-hidden` header, the row's link or button, carries no `data-th` and shows no label. A header
+and its cells' `data-th` change together.
+
+A cell whose text can be one long unbroken run (an error message, a type name) carries `.long-text`, so
+the table narrows instead of the page scrolling sideways: it breaks the run anywhere
+(`overflow-wrap: anywhere`), which the cells below the breakpoint already do. Nothing is clamped or cut
+in the cell: a reader sees the whole text. Beside a long error such a column is squeezed first, so a
+name may break inside a word.
+
+```html
+<td data-th="Error" class="long-text">Unknown event type 'samples.retired-event.v1': …</td>
+```
 
 ### Status pill
 
@@ -254,7 +266,8 @@ sets its tone, `var(--tone)`, to a status colour, which draws the hairline and t
 
 The word is always in the pill: colour is never the only signal. An invoice's status maps in one
 helper the list and the detail page share: Paid is `.pill.success`, Voided `.pill.danger`, Draft and
-Issued the neutral `.pill`. A pill never wraps, in a table cell or a summary, at any width.
+Issued the neutral `.pill`. A count that wants attention takes the same chip, `.pill.danger` above zero
+(the outbox's dead letters). A pill never wraps, in a table cell or a summary, at any width.
 
 ### Summary list
 
@@ -438,7 +451,7 @@ overflow at the phone width, the page at `--page-width` on the laptop.
 
 With the optional `UiTests` project, CI takes that look on every run. `DesignSystemProofTests` opens
 each page (sign-in, create account, the invoice list and its Overdue filter, a new invoice, an invoice,
-the account's password page) at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
+the account's password page, the outbox page `/outbox` with the Development seed's sample dead letter) at both widths in both schemes and keeps a full-page screenshot of each; one more has Dark chosen in
 the [theme switch](#theme-switch) over a light system, and eight show the
 [reconnect dialog](#reconnect-dialog), brought up by closing the circuit's connection: while it counts
 down between attempts, and in the failed state with Retry, which the case sets itself on the open

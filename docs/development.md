@@ -548,8 +548,10 @@ Four failures do not explain themselves:
   died before it stored the response; the command did apply. Read the resource, or see
   [Idempotency keys](deployment.md#idempotency-keys) for when the key frees itself.
 - **A reaction has not happened** (no receipt, no metric). The event waits in `OutboxMessages`: in
-  back-off after a failure (`Attempts`, `Error`), leased by a processor, or dead-lettered;
-  [Outbox operations](deployment.md#outbox-operations) reads the row and re-drives it.
+  back-off after a failure (`Attempts`, `Error`), leased by a processor, or dead-lettered.
+  `GET /api/v1/outbox/dead-letters` (with the UI, the Outbox page) lists a dead letter with its error,
+  and the re-drive operation re-queues it; [Outbox operations](deployment.md#outbox-operations) has the
+  SQL for the rest.
 
 ## Vulnerable packages (NuGetAudit)
 

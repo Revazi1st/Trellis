@@ -551,6 +551,68 @@ public sealed class TenancyTests(DatabaseFixture database) : IAsyncLifetime
                 .Where(static invoice => invoice.CustomerName == OutboxRetryTests.WritingPaidHandler.CustomerName);
     }
 
+    /// <summary>
+    /// The outbox operations as a tenant's operator calls them: <c>OutboxMessages</c> is no aggregate root, so no
+    /// "Tenant" filter covers it, and the adapter writes the tenant condition into every statement itself.
+    /// </summary>
+    [Fact]
+    public async Task An_operator_sees_and_redrives_only_their_own_tenants_dead_letters()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        OutboxMessage ofA = DeadLetterOf(TenantA);
+        OutboxMessage ofB = DeadLetterOf(TenantB);
+        OutboxMessage ofNobody = DeadLetterOf(tenantId: null);
+        using (IServiceScope write = _system!.CreateScope())
+        {
+            AppDbContext context = write.ServiceProvider.GetRequiredService<AppDbContext>();
+            context.Set<OutboxMessage>().AddRange(ofA, ofB, ofNobody);
+            await context.SaveChangesAsync(ct);
+        }
+
+        // As tenant B: b's dead letter only, and a's id is the same "no such dead letter" as an unknown one.
+        using (IServiceScope asTenantB = _tenantB!.CreateScope())
+        {
+            IOutboxOperations outbox = asTenantB.ServiceProvider.GetRequiredService<IOutboxOperations>();
+            (await outbox.GetBacklogAsync(ct)).ShouldBe(new OutboxBacklog(0, null, 1));
+            PagedList<DeadLetter> page = await outbox.ListDeadLettersAsync(1, 20, ct);
+            page.TotalCount.ShouldBe(1);
+            page.Items.ShouldHaveSingleItem().Id.ShouldBe(ofB.Id);
+            (await outbox.RedriveAsync(ofA.Id, Now, ct)).ShouldBeFalse();
+            (await asTenantB.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(ct)).ShouldBeSuccess();
+        }
+
+        using (IServiceScope read = _system!.CreateScope())
+        {
+            OutboxMessage stored = await read.ServiceProvider.GetRequiredService<AppDbContext>().Set<OutboxMessage>()
+                .AsNoTracking()
+                .SingleAsync(message => message.Id == ofA.Id, ct);
+            stored.Status.ShouldBe(OutboxMessageStatus.DeadLettered);
+            stored.NextAttemptAtUtc.ShouldBe(ofA.NextAttemptAtUtc);
+        }
+
+        // A flow with no tenant sees the tenant-less row only.
+        using (IServiceScope asSystem = _system!.CreateScope())
+        {
+            IOutboxOperations outbox = asSystem.ServiceProvider.GetRequiredService<IOutboxOperations>();
+            (await outbox.GetBacklogAsync(ct)).ShouldBe(new OutboxBacklog(0, null, 1));
+            (await outbox.ListDeadLettersAsync(1, 20, ct)).Items.ShouldHaveSingleItem().Id.ShouldBe(ofNobody.Id);
+        }
+    }
+
+    private static OutboxMessage DeadLetterOf(string? tenantId)
+        => new()
+        {
+            Id = Guid.CreateVersion7(),
+            Type = "test.dead-letter.v1",
+            Content = "{}",
+            Status = OutboxMessageStatus.DeadLettered,
+            OccurredAtUtc = Now - TimeSpan.FromHours(1),
+            NextAttemptAtUtc = Now - TimeSpan.FromMinutes(55),
+            Attempts = 5,
+            Error = "downstream down",
+            TenantId = tenantId,
+        };
+
     private static OutboxProcessor NewProcessor(ServiceProvider host)
         => new(
             host.GetRequiredService<IServiceScopeFactory>(),

@@ -62,6 +62,7 @@ export const routes = {
   'features/invoices.md': 'features/invoices',
   'features/auth.md': 'features/auth',
   'features/exchange-rates.md': 'features/exchange-rates',
+  'features/outbox.md': 'features/outbox',
   'overview.md': 'start/what-you-get',
   'faq.md': 'start/faq',
   // The agent entry point: in the sidebar (Agent toolkit), searchable off.

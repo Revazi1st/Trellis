@@ -10,6 +10,21 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Added
 
+- **An operations API and page for the outbox.** `GET /api/v1/outbox` (how many events wait, when the
+  oldest was raised, how many were dead-lettered), `GET /api/v1/outbox/dead-letters` (each with its
+  last error, cut at 2,000 characters, never its payload) and
+  `POST /api/v1/outbox/dead-letters/{id}/redrive`, which does what the runbook's single-row statement
+  does: a fresh retry budget, with the handlers that already succeeded left alone. A message that is
+  no longer a dead letter is a 404, a lost race a 409, and a repeat with the same `Idempotency-Key`
+  replays the 204; event 1310 records each re-drive asked for. With the UI, an **Outbox** page shows
+  the same and re-drives with one click. All of it needs a new permission, `outbox:operate`, which
+  Administrator holds. **In a deployed project** no migration is needed: the migration job grants the
+  permission at its next run, and an administrator who is signed in sees the page after their next
+  token refresh (15 minutes at most). With `--use-multitenancy` an operator sees their own tenant's
+  messages. In Development the seed adds one sample dead letter, so the page has something to show;
+  re-driving it shows what an `unknown_type` dead letter does. ADR-0023 has the amendment; the SQL
+  runbook stays for bulk re-drives and for giving a message up
+  ([docs/features/outbox.md](docs/features/outbox.md)).
 - **`docs/overview.md`, *What you get*.** Every capability of the generated solution in a few words,
   with the doc that explains it and the decision behind it, the capabilities each option adds, and
   how to make the solution yours (add a feature, remove the sample, call a third-party API, record a
@@ -279,6 +294,11 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Fixed
 
+- **The same notification shown again is announced again** (with the UI). A second identical sentence
+  within the time the first stays up changed nothing in the layout's live region, so a screen reader
+  said nothing: "Invoice paid." twice, or a dead letter re-driven row after row. Each notification now
+  has an identity and the live region is keyed on it. In a project you already generated, take
+  `Services/INotificationService.cs` and `Layout/Notifications.razor` of `UI.Common`.
 - **A list of strings in a contract is documented with what it holds.** The OpenAPI document described an
   `IReadOnlyList<string>` member as a bare `{"type":"array"}`, because the transformer that keeps NUL out of
   string schemas left the list's item schema empty; it now writes `items: {type: string}`, and

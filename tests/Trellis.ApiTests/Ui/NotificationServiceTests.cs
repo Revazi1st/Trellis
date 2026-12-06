@@ -28,7 +28,7 @@ public sealed class NotificationServiceTests
         circuit.Notifications.Changed += (_, _) => changes++;
 
         circuit.Notifications.Success("Invoice issued.");
-        circuit.Notifications.Current.ShouldBe(new Notification("Invoice issued."));
+        circuit.Notifications.Current.ShouldNotBeNull().Message.ShouldBe("Invoice issued.");
 
         circuit.Clock.Advance(ShowFor - TimeSpan.FromMilliseconds(1));
         circuit.Notifications.Current.ShouldNotBeNull();
@@ -48,7 +48,7 @@ public sealed class NotificationServiceTests
         circuit.Notifications.Success("Invoice issued.");
         circuit.Clock.Advance(TimeSpan.FromSeconds(5));   // the first message's time is up, not this one's
 
-        circuit.Notifications.Current.ShouldBe(new Notification("Invoice issued."));
+        circuit.Notifications.Current.ShouldNotBeNull().Message.ShouldBe("Invoice issued.");
         circuit.Clock.Advance(TimeSpan.FromSeconds(3));
         circuit.Notifications.Current.ShouldBeNull();
     }
@@ -81,6 +81,23 @@ public sealed class NotificationServiceTests
         shown.ShouldContain("aria-label=\"Dismiss notification\"");
     }
 
+    [Fact]
+    public async Task The_same_sentence_again_changes_the_live_region_so_it_is_announced_again()
+    {
+        await using var circuit = new Circuit();
+        await using var region = new ClickRenderer(circuit.Services);
+        await region.RenderAsync<Notifications>();
+
+        await region.Dispatcher.InvokeAsync(() => circuit.Notifications.Success("Message re-driven."));
+        await region.Dispatcher.InvokeAsync(() => circuit.Notifications.Success("Message re-driven."));
+
+        // A live region announces what changes in its DOM: a render that edits nothing is silent.
+        IReadOnlyList<IReadOnlyList<string>> batches = region.Batches;
+        batches.Count.ShouldBe(3, "the empty region, the first message, the second");
+        batches[1].ShouldNotBeEmpty("the first message appears in the region");
+        batches[2].ShouldNotBeEmpty("the same sentence a second time changes the region's DOM, so a screen reader hears it again");
+    }
+
     /// <summary>One circuit's services over a clock whose timers fire only when the test moves it.</summary>
     private sealed class Circuit : IAsyncDisposable
     {
@@ -101,6 +118,9 @@ public sealed class NotificationServiceTests
         public SteppedClock Clock { get; } = new(UiHarness.Start);
 
         public INotificationService Notifications => _scope.ServiceProvider.GetRequiredService<INotificationService>();
+
+        /// <summary>The circuit's scope, which a renderer renders the region over.</summary>
+        public IServiceProvider Services => _scope.ServiceProvider;
 
         public async Task<string> RenderAsync<TComponent>()
             where TComponent : IComponent

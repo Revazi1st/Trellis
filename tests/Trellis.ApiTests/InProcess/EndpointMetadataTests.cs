@@ -93,6 +93,9 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         ["POST invoices/{id}/issue"] = Permissions.Invoices.Write,
         ["POST invoices/{id}/pay"] = Permissions.Invoices.Write,
         ["POST invoices/{id}/void"] = Permissions.Invoices.Write,
+        ["GET outbox"] = Permissions.Outbox.Operate,
+        ["GET outbox/dead-letters"] = Permissions.Outbox.Operate,
+        ["POST outbox/dead-letters/{id}/redrive"] = Permissions.Outbox.Operate,
     };
 
     /// <summary>
@@ -198,6 +201,9 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
     [InlineData("POST", "invoices/{id}/issue", HttpStatusCode.NotFound)]
     [InlineData("POST", "invoices/{id}/pay", HttpStatusCode.NotFound)]
     [InlineData("POST", "invoices/{id}/void", HttpStatusCode.NotFound)]
+    [InlineData("GET", "outbox", HttpStatusCode.OK)]
+    [InlineData("GET", "outbox/dead-letters", HttpStatusCode.OK)]
+    [InlineData("POST", "outbox/dead-letters/{id}/redrive", HttpStatusCode.NotFound)]
     public async Task Each_endpoint_admits_its_one_permission_and_refuses_every_other(string method, string route, HttpStatusCode admitted)
     {
         // Wire-level, beside the table above: the permission alone gets the endpoint's own answer (a 404

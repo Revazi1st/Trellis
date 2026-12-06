@@ -91,6 +91,18 @@ internal sealed class PageHost : IAsyncDisposable
             return root.ToHtmlString();
         });
 
+    /// <summary>
+    /// Starts rendering <typeparamref name="TPage"/> and returns without waiting for its loads, so a fact can read the
+    /// page while a call it made is still at the API (<see cref="CurrentHtmlAsync"/>); <see cref="LoadedAsync"/> then
+    /// waits for the rest.
+    /// </summary>
+    public Task StartRenderingAsync<TPage>()
+        where TPage : IComponent
+        => _renderer.Dispatcher.InvokeAsync(() => { _page = _renderer.BeginRenderingComponent<TPage>(); });
+
+    /// <summary>Waits until the page <see cref="StartRenderingAsync{TPage}"/> started has finished its loads.</summary>
+    public Task LoadedAsync() => (_page ?? throw new InvalidOperationException("Render a page first.")).QuiescenceTask;
+
     /// <summary>The HTML of the page <see cref="RenderAsync{TPage}"/> rendered, as it stands now (after a submit, say).</summary>
     public Task<string> CurrentHtmlAsync()
         => _renderer.Dispatcher.InvokeAsync(() => (_page ?? throw new InvalidOperationException("Render a page first.")).ToHtmlString());

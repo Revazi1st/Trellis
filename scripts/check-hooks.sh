@@ -624,6 +624,20 @@ JSON
   if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
     fail "docs-drift.sh: the web host's session code changed with the Auth feature's doc still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
   fi
+  # The outbox operations' adapter sits outside the feature's folders (it is Persistence's): the check
+  # maps it to the Outbox feature by name, so a change to it asks for the feature's doc.
+  repo="$work/drift-outbox-adapter"
+  mkdir -p "$repo/scripts" "$repo/src/Infrastructure/Acme.Persistence/Outbox" "$repo/docs/features"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf 'namespace Acme;\n' > "$repo/src/Infrastructure/Acme.Persistence/Outbox/OutboxOperations.cs"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-outbox-adapter","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Infrastructure/Acme.Persistence/Outbox/OutboxOperations.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_outbox_adapter"}
+JSON
+  expect "the outbox operations' adapter changed without the Outbox feature's doc" docs-drift.sh remind "docs/features/outbox.md"
+  printf '# Outbox\n' > "$repo/docs/features/outbox.md"
+  expect "the outbox operations' adapter changed with the Outbox feature's doc" docs-drift.sh silent
   # A feature with an aggregate (a Domain/<Feature>/ folder) keeps the headings the add-feature skill
   # names: a copy of invoices.md without its closing table's heading is reported, naming it. A project
   # that removed the reference slice has no invoices.md, and the headings alone stand in for it.

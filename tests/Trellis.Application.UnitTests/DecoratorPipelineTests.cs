@@ -165,8 +165,8 @@ public sealed class DecoratorPipelineTests : IDisposable
                 .OfType<Type>()
                 .Select(handler => (Message: t, HandlerService: handler)))];
 
-        // Auth (5) + Invoices (7) today — a floor so a refactor that hides slices from the scan fails loudly.
-        useCases.Count.ShouldBeGreaterThanOrEqualTo(12);
+        // Auth (8) + Invoices (7) + Outbox (3) today — a floor so a refactor that hides slices from the scan fails loudly.
+        useCases.Count.ShouldBeGreaterThanOrEqualTo(18);
 
         foreach ((Type message, Type handlerService) in useCases)
         {

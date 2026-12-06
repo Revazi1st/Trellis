@@ -14,6 +14,7 @@ using Trellis.Api.Common.Results;
 using Trellis.Api.Contracts.Auth;
 using Trellis.Api.Contracts.Common;
 using Trellis.Api.Contracts.Invoices;
+using Trellis.Application.Authorization;
 using Trellis.Domain.Invoices;
 using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Results;
@@ -441,6 +442,20 @@ public sealed class ProblemDetailsContractTests(ApiFactory factory, RequestLimit
         ProblemResponse problem = await ShouldBeProblemAsync(response, HttpStatusCode.NotFound, "Invoice.NotFound", $"/api/v1/invoices/{id}", ct);
         problem.Title.ShouldBe("Not found");
         problem.Detail.ShouldNotBeNull().ShouldContain(id.ToString());
+    }
+
+    [Fact]
+    public async Task Unknown_dead_letter_is_a_404_problem_that_does_not_echo_the_id()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient operatorClient = factory.CreateClientWithPermissions(Permissions.Outbox.Operate);
+        string path = $"/api/v1/outbox/dead-letters/{Guid.NewGuid()}/redrive";
+
+        HttpResponseMessage response = await operatorClient.PostAsync(path, content: null, ct);
+
+        ProblemResponse problem = await ShouldBeProblemAsync(response, HttpStatusCode.NotFound, "Outbox.DeadLetterNotFound", path, ct);
+        problem.Title.ShouldBe("Not found");
+        problem.Detail.ShouldBe("No dead-lettered message has this id; it may already have been re-driven or removed.");
     }
 
     [Fact]

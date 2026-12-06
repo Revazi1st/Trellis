@@ -1,0 +1,187 @@
+@page "/outbox"
+@using System.Globalization
+@inherits ProtectedPage
+@inject IOutboxApiClient OutboxApi
+@inject INotificationService Notifier
+
+<PageTitle>Outbox — Trellis</PageTitle>
+
+<h1>Outbox</h1>
+
+@if (_error is not null)
+{
+    <p class="error" role="alert">@_error</p>
+}
+else if (_summary is null || _letters is null)
+{
+    <p role="status" aria-live="polite">Loading…</p>
+}
+else
+{
+    @* The age is counted from the API's clock (AsOfUtc), never this host's, so it is the age the numbers had. *@
+    <dl class="summary">
+        <dt>Pending</dt><dd>@_summary.Pending</dd>
+        <dt>Oldest pending</dt><dd>@Age(_summary.OldestPendingOccurredAtUtc, _summary.AsOfUtc)</dd>
+        <dt>Dead-lettered</dt><dd><span class="@DeadLetteredPill(_summary.DeadLettered)">@_summary.DeadLettered</span></dd>
+    </dl>
+
+    @* A re-drive's failure, above the table it came from; it stays when the list read again is empty. *@
+    @if (_redriveError is not null)
+    {
+        <p class="error" role="alert">@_redriveError</p>
+    }
+
+    @if (_letters.TotalCount == 0)
+    {
+        <p>No dead letters.</p>
+    }
+    else
+    {
+        <p class="callout">Fix the cause before you re-drive: a re-driven message gets a fresh retry budget, and a handler that still fails will dead-letter it again. Handlers that already succeeded are not run again.</p>
+
+        @* Each cell's data-th repeats its header for the phone layout; the button's cell has none, as its header is
+           for screen readers only. A type name and an error can be one unbroken run: long-text lets them wrap. *@
+        <table class="grid">
+            <thead>
+                <tr><th>Event</th><th>Occurred</th><th class="num">Attempts</th><th>Error</th><th><span class="visually-hidden">Actions</span></th></tr>
+            </thead>
+            <tbody>
+                @foreach (DeadLetterDto letter in _letters.Items)
+                {
+                    <tr @key="letter.Id">
+                        <td data-th="Event" class="long-text">@letter.Type</td>
+                        <td data-th="Occurred">@Occurred(letter)</td>
+                        <td data-th="Attempts" class="num">@letter.Attempts</td>
+                        <td data-th="Error" class="long-text">@ErrorText(letter)</td>
+                        <td><button class="secondary" @onclick="() => RedriveAsync(letter)" disabled="@_busy" aria-label="@($"Re-drive the {letter.Type} message of {Occurred(letter)}")">Re-drive</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <nav class="pager" aria-label="Pagination">
+            <button class="secondary" @onclick="() => PageAsync(_letters!.Page - 1)" disabled="@(_busy || !_letters.HasPreviousPage)">Previous</button>
+            <span aria-live="polite">Page @_letters.Page of @_letters.TotalPages (@Count(_letters.TotalCount, "dead letter"))</span>
+            <button class="secondary" @onclick="() => PageAsync(_letters!.Page + 1)" disabled="@(_busy || !_letters.HasNextPage)">Next</button>
+        </nav>
+    }
+}
+
+@code {
+    protected override string RequiredPermission => "outbox:operate";
+
+    private OutboxSummaryDto? _summary;
+    private PagedResponse<DeadLetterDto>? _letters;
+    private string? _error;
+    private string? _redriveError;
+    private bool _busy;
+
+    /// <summary>
+    /// How long the oldest pending message has waited at <paramref name="asOf"/>, the API's clock when it read the
+    /// backlog: "none", "under a minute", or whole minutes, hours or days.
+    /// </summary>
+    internal static string Age(DateTimeOffset? oldest, DateTimeOffset asOf)
+    {
+        if (oldest is not { } raised)
+        {
+            return "none";
+        }
+
+        TimeSpan age = asOf - raised;
+        if (age < TimeSpan.FromMinutes(1))
+        {
+            return "under a minute";
+        }
+
+        if (age < TimeSpan.FromHours(1))
+        {
+            return Count((int)age.TotalMinutes, "minute");
+        }
+
+        return age < TimeSpan.FromDays(1) ? Count((int)age.TotalHours, "hour") : Count((int)age.TotalDays, "day");
+    }
+
+    protected override Task OnAuthorizedAsync() => LoadAsync(1);
+
+    /// <summary>The backlog and a page of the dead letters; a failure of either is the page's one alert.</summary>
+    private async Task LoadAsync(int page)
+    {
+        ApiResult<OutboxSummaryDto> summary = await OutboxApi.GetSummaryAsync();
+        if (!summary.IsSuccess)
+        {
+            _error = summary.Error;
+            return;
+        }
+
+        ApiResult<PagedResponse<DeadLetterDto>> letters = await OutboxApi.ListDeadLettersAsync(page);
+        if (letters.IsSuccess && letters.Value!.Items.Count == 0 && page > 1)
+        {
+            // The last rows of a later page were re-driven: show the page that is now the last.
+            letters = await OutboxApi.ListDeadLettersAsync(Math.Max(1, letters.Value.TotalPages));
+        }
+
+        if (!letters.IsSuccess)
+        {
+            _error = letters.Error;
+            return;
+        }
+
+        _summary = summary.Value;
+        _letters = letters.Value;
+        _error = null;
+    }
+
+    /// <summary>
+    /// The pager's press: another page, without the alert of a re-drive on this one. Not in <see cref="LoadAsync"/>,
+    /// which a refused re-drive calls and whose alert must outlast that re-read. Disabled while a re-drive runs, so
+    /// its read never races the re-drive's own.
+    /// </summary>
+    private Task PageAsync(int page)
+    {
+        _redriveError = null;
+        return LoadAsync(page);
+    }
+
+    /// <summary>
+    /// Re-drives one dead letter. A press while one runs sends nothing (the buttons are disabled too). After a
+    /// re-drive, and after a 404 (it is no longer a dead letter) or a 409 (another re-drive won), the page is read
+    /// again; any other failure leaves it as it is.
+    /// </summary>
+    private async Task RedriveAsync(DeadLetterDto letter)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _redriveError = null;
+        ApiResult<bool> result = await OutboxApi.RedriveAsync(letter.Id);
+        if (result.IsSuccess)
+        {
+            Notifier.Success("Message re-driven.");
+        }
+        else
+        {
+            _redriveError = result.Error;
+        }
+
+        if (result.IsSuccess || result.StatusCode is 404 or 409)
+        {
+            await LoadAsync(_letters?.Page ?? 1);
+        }
+
+        _busy = false;
+    }
+
+    private static string DeadLetteredPill(long count) => count > 0 ? "pill danger" : "pill";
+
+    private static string Occurred(DeadLetterDto letter)
+        => letter.OccurredAtUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+
+    private static string ErrorText(DeadLetterDto letter)
+        => letter.ErrorTruncated ? $"{letter.Error} (cut)" : letter.Error ?? "—";
+
+    private static string Count(long count, string noun)
+        => string.Create(CultureInfo.InvariantCulture, $"{count} {noun}{(count == 1 ? string.Empty : "s")}");
+}

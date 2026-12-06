@@ -16,6 +16,7 @@ Agent entry point — read only what the task needs.
 - [features/invoices.md](features/invoices.md) — the canonical "copy me" vertical slice
 - [features/auth.md](features/auth.md) — Identity + JWT, refresh rotation/revocation and the session cut-off, permissions, lockout, password change, step-up
 - [features/exchange-rates.md](features/exchange-rates.md) — the reference outbound HTTP integration (typed client, per-client resilience, cached probe)
+- [features/outbox.md](features/outbox.md) — the outbox operations: the backlog, the dead letters (never a payload) and the re-drive of one, under `outbox:operate`
 - [threat-model.md](threat-model.md) — assets, mitigations that exist today, known gaps to decide before production
 - [api/openapi.v1.json](api/openapi.v1.json) — the committed OpenAPI contract, regenerated with `UPDATE_OPENAPI_SNAPSHOT=1` and checked against the served document on every test run (ADR-0025)
 <!--#if (TemplateSource) -->
@@ -106,7 +107,7 @@ Numbered by the template and updated by template upgrades; record your own from 
 - [0020](adr/0020-outbound-http-integrations.md) — outbound HTTP integrations: typed client, per-client resilience, validated options
 - [0021](adr/0021-api-hardening-defaults.md) — API hardening defaults: deny-by-default group + allowlist test, forwarded-header trust never widens, rate limits by credential type, headers, limits
 - [0022](adr/0022-tenant-on-the-principal.md) — tenant on the principal: membership on the user, claim-only resolution (no header), fail-closed tokens, convention-based scoping of every aggregate root
-- [0023](adr/0023-outbox-lease-and-checkpoints.md) — outbox processor semantics: lease-based claim with dispatch outside the transaction, per-handler checkpoints, token-keyed cancellation, validated `Outbox` options, backlog gauges, SQL re-drive runbook
+- [0023](adr/0023-outbox-lease-and-checkpoints.md) — outbox processor semantics: lease-based claim with dispatch outside the transaction, per-handler checkpoints, token-keyed cancellation, validated `Outbox` options, backlog gauges, SQL re-drive runbook (amended: re-drive through the API)
 - [0024](adr/0024-problem-details-v2.md) — problem details v2: `code`/`type`/`correlationId`/`instance` on every problem, human titles, `errors[]` of `{field, code, description}`, one writer (`CustomResults` + `ProblemCatalog`/`WriteProblemAsync`), status-code pages, malformed requests as 400 problems
 - [0025](adr/0025-openapi-truth.md) — OpenAPI truth: one generated document per API version (transformers, no versioning-OpenAPI package), `operationId` = endpoint class, problem responses by shape from the Contracts schema, conditional GET and paging declared as served, typed status/money/version, snapshot-gated committed document
 - [0026](adr/0026-read-caching.md) — read caching: HybridCache cache-aside in the endpoint, keys only from the scoped `CacheKeys` service (tenant-scoped under multi-tenancy), L1 30 s / L2 5 min as the staleness bound, post-commit eviction, misses never pinned
