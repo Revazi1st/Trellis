@@ -225,11 +225,13 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
     }
 
     /// <summary>
-    /// Pins the gap <c>docs/threat-model.md</c> names (<i>A rotated token stays a replay trigger after a sign-out
-    /// everywhere</i>) over HTTP: whoever closes it changes this fact and that bullet together.
+    /// The gap <c>docs/threat-model.md</c> named (<i>A rotated token stays a replay trigger after a sign-out
+    /// everywhere</i>), closed, over HTTP: a copy of a token rotated before the sign-out everywhere is still the
+    /// stolen-token signal (event 1107), and ends nothing, since the session the laptop started afterwards began after
+    /// the cut-off.
     /// </summary>
     [Fact]
-    public async Task RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewSession()
+    public async Task RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         HttpClient laptop = factory.CreateClient();
@@ -247,18 +249,143 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         old.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         (await ProblemCodeAsync(old, ct)).ShouldBe("Auth.InvalidRefreshToken");
 
-        // The sign-out everywhere left the rotated token a replay: it revoked the pair the laptop signed in with since.
-        HttpResponseMessage laptopRefresh = await laptop.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(fresh.RefreshToken), ct);
-        laptopRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await ProblemCodeAsync(laptopRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+        // The rotated token is a replay still, and the pair the laptop signed in with since goes on.
+        (await RefreshAsync(laptop, fresh.RefreshToken, ct)).RefreshToken.ShouldNotBe(fresh.RefreshToken, StringComparer.Ordinal);
 
-        // One replay (the phone's old copy), then the laptop's token, which the replay revoked.
+        // One replay (the phone's old copy), which ended nothing; no revoked token was presented.
         IReadOnlyList<CapturedLog> events = factory.Logs.ForUser(userId);
         CapturedLog replay = events.Where(static e => e.EventName == "RefreshTokenReplayDetected").ShouldHaveSingleItem();
         replay.Level.ShouldBe(LogLevel.Warning);
-        replay.Message.ShouldContain("revoked 1 outstanding", Case.Sensitive);
-        events.Where(static e => e.EventName == "RevokedRefreshTokenPresented").ShouldHaveSingleItem()
-            .Level.ShouldBe(LogLevel.Information);
+        replay.Message.ShouldContain("revoked 0 outstanding", Case.Sensitive);
+        replay.Message.ShouldContain("ended every session: False", Case.Insensitive);
+        events.ShouldNotContain(static e => e.EventName == "RevokedRefreshTokenPresented");
+    }
+
+    /// <summary>
+    /// The attack the cut-off holds, over HTTP, twenty trials with a fresh user each: whoever stole a live refresh token
+    /// sends it twice at once. Exactly one request rotates it and the other is the replay, which moves the cut-off. In
+    /// even trials the thief's next refresh comes before the owner presents the token, in odd trials after it; either
+    /// way the chain is never kept, and the owner's copy is a replay ("replay detected") every time. A trial "raced" when
+    /// the thief's own replay ran before the rotation saved its successor (it revoked nothing): the interleaving that
+    /// kept the chain before the cut-off existed. The count is said, in the output and in every failure; a run in which no
+    /// trial raced proves nothing, so it fails, saying the count.
+    /// </summary>
+    [Fact]
+    public async Task Refresh_AStolenLiveTokenSentTwice_NeverKeepsItsChain()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const int Trials = 20;
+        int raced = 0, kept = 0, ownerCopyNotAReplay = 0;
+
+        for (int trial = 0; trial < Trials; trial++)
+        {
+            HttpClient owner = factory.CreateClient();
+            HttpClient thiefA = factory.CreateClient();
+            HttpClient thiefB = factory.CreateClient();
+            (string email, Guid userId) = await RegisterWithIdAsync(owner, ct);
+            TokenResponse t1 = await LoginAsync(owner, email, ct);   // the owner holds t1; the thief copied it
+
+            HttpResponseMessage[] answers = await Task.WhenAll(
+                thiefA.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(t1.RefreshToken), ct),
+                thiefB.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(t1.RefreshToken), ct));
+            answers.Count(static answer => answer.StatusCode == HttpStatusCode.OK)
+                .ShouldBe(1, $"trial {trial}: of two presentations of one token exactly one rotates it");
+            HttpClient winner = answers[0].StatusCode == HttpStatusCode.OK ? thiefA : thiefB;
+            TokenResponse t2 = (await answers.Single(static answer => answer.StatusCode == HttpStatusCode.OK)
+                .Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+            if (ReplaysOf(userId).Any(static e => e.Message.Contains("revoked 0 outstanding", StringComparison.Ordinal)))
+            {
+                raced++;
+            }
+
+            bool thiefFirst = trial % 2 == 0;
+            if (thiefFirst && await RefreshesAsync(winner, t2.RefreshToken, ct))
+            {
+                kept++;
+            }
+
+            int before = ReplaysOf(userId).Count;
+            (await owner.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(t1.RefreshToken), ct))
+                .StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"trial {trial}: the owner's copy is a rotated token");
+            if (ReplaysOf(userId).Count == before)
+            {
+                ownerCopyNotAReplay++;
+            }
+
+            if (!thiefFirst && await RefreshesAsync(winner, t2.RefreshToken, ct))
+            {
+                kept++;
+            }
+        }
+
+        string counts = $"{Trials} trials, {raced} raced (the thief's own replay ran before the successor was saved), "
+            + $"{kept} kept the chain, {ownerCopyNotAReplay} with an owner's copy that was no replay";
+        TestContext.Current.TestOutputHelper?.WriteLine(counts);
+        kept.ShouldBe(0, counts);
+        ownerCopyNotAReplay.ShouldBe(0, counts);
+        raced.ShouldBeGreaterThan(0, $"a run in which no trial raced proves nothing: {counts}");
+    }
+
+    /// <summary>
+    /// The other form of the attack, twenty trials with a fresh user each: the thief rotated the stolen token, and sends
+    /// its next refresh and a sign-out everywhere (with the access token that rotation answered) at once. Whenever the
+    /// refresh won, the token it answered is refused; the owner's copy of the first token is a replay in every trial;
+    /// the chain is never kept. A run in which the refresh never won the race proves nothing, so it fails, saying the
+    /// count.
+    /// </summary>
+    [Fact]
+    public async Task RevokeAll_RacedWithARefresh_NeverKeepsTheChain()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        const int Trials = 20;
+        int refreshWon = 0, kept = 0, ownerCopyNotAReplay = 0;
+
+        for (int trial = 0; trial < Trials; trial++)
+        {
+            HttpClient owner = factory.CreateClient();
+            HttpClient thiefA = factory.CreateClient();
+            HttpClient thiefB = factory.CreateClient();
+            (string email, Guid userId) = await RegisterWithIdAsync(owner, ct);
+            TokenResponse t1 = await LoginAsync(owner, email, ct);
+            TokenResponse t2 = await RefreshAsync(thiefA, t1.RefreshToken, ct);
+
+            using var revokeAll = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/revoke-all");
+            revokeAll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", t2.AccessToken);
+            Task<HttpResponseMessage> rotating = thiefA.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(t2.RefreshToken), ct);
+            Task<HttpResponseMessage> revoking = thiefB.SendAsync(revokeAll, ct);
+            await Task.WhenAll(rotating, revoking);
+            (await revoking).StatusCode.ShouldBe(HttpStatusCode.NoContent, $"trial {trial}: the sign-out everywhere");
+
+            HttpResponseMessage rotated = await rotating;
+            if (rotated.StatusCode == HttpStatusCode.OK)
+            {
+                refreshWon++;
+                TokenResponse t3 = (await rotated.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+                if (await RefreshesAsync(thiefA, t3.RefreshToken, ct))
+                {
+                    kept++;
+                }
+            }
+            else
+            {
+                rotated.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"trial {trial}: a refresh that lost the race");
+            }
+
+            int before = ReplaysOf(userId).Count;
+            (await owner.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(t1.RefreshToken), ct))
+                .StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"trial {trial}: the owner's copy is a rotated token");
+            if (ReplaysOf(userId).Count == before)
+            {
+                ownerCopyNotAReplay++;
+            }
+        }
+
+        string counts = $"{Trials} trials, the refresh won the race in {refreshWon}, {kept} kept the chain, "
+            + $"{ownerCopyNotAReplay} with an owner's copy that was no replay";
+        TestContext.Current.TestOutputHelper?.WriteLine(counts);
+        kept.ShouldBe(0, counts);
+        ownerCopyNotAReplay.ShouldBe(0, counts);
+        refreshWon.ShouldBeGreaterThan(0, $"a run in which the refresh never won the race proves nothing: {counts}");
     }
 
     [Fact]
@@ -547,10 +674,56 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         factory.Hasher.Verifications.ShouldBe(before);
     }
 
+    /// <summary>
+    /// Two right passwords for one account with a wrong one on its count (two devices, or a double submit), the first
+    /// held inside its verification while the second signs in and resets the count: the first one's reset then loses
+    /// to the second one's update, which is event 1106, and its sign-in stands all the same. Both are answered their
+    /// pair, and both chains rotate. A refused reset that stayed in the change tracker would fail the sign-in's unit of
+    /// work instead, a 409 for a right password.
+    /// </summary>
+    [Theory]
+    [InlineData("login")]
+    [InlineData("reauthenticate")]
+    public async Task SignIn_RightPasswordWhoseCountResetLosesToAnother_StandsAndLogs1106(string route)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient first = factory.CreateClient();
+        HttpClient second = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(first, ct);
+        TokenResponse session = await LoginAsync(first, email, ct);
+        (await second.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, WrongGuess), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized, "a wrong password on the count");
+
+        HeldVerification held = factory.Hasher.HoldNextVerification(ct);
+        Task<HttpResponseMessage> holding = SignInByAsync(route, first, email, session.AccessToken, ct);
+        HttpResponseMessage resetting;
+        try
+        {
+            await WaitUntilHeldAsync(held, holding, ct);
+            resetting = await SignInByAsync(route, second, email, session.AccessToken, ct);
+        }
+        finally
+        {
+            held.Release();
+        }
+
+        HttpResponseMessage heldAnswer = await holding;
+        resetting.StatusCode.ShouldBe(HttpStatusCode.OK, await resetting.Content.ReadAsStringAsync(ct));
+        heldAnswer.StatusCode.ShouldBe(HttpStatusCode.OK, await heldAnswer.Content.ReadAsStringAsync(ct));
+
+        CapturedLog notReset = factory.Logs.ForUser(userId).Where(static e => e.EventName == "FailedSignInCountNotReset").ShouldHaveSingleItem();
+        notReset.Level.ShouldBe(LogLevel.Warning);
+        TokenResponse heldPair = (await heldAnswer.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+        TokenResponse resetPair = (await resetting.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+        (await RefreshesAsync(first, heldPair.RefreshToken, ct)).ShouldBeTrue("the sign-in whose reset lost stands");
+        (await RefreshesAsync(second, resetPair.RefreshToken, ct)).ShouldBeTrue();
+    }
+
     [Fact]
     public async Task ChangePassword_WithTheCurrentPassword_AnswersANewPairAndTheOldPasswordStopsWorking()
     {
-        // A registered account is a Member: signed in is the whole requirement, no permission is asked (EndpointMetadataTests.AuthenticatedOnly).
+        // A registered account is a Member: no permission is asked (EndpointMetadataTests.AuthenticatedOnly), and without a second
+        // factor a session of the account's current epoch is all step-up asks of it (EndpointMetadataTests.StepUpEndpoints).
         CancellationToken ct = TestContext.Current.CancellationToken;
         HttpClient client = factory.CreateClient();
         string email = await RegisterAsync(client, ct);
@@ -596,13 +769,13 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
     }
 
     /// <summary>
-    /// Pins the gap <c>docs/threat-model.md</c> names (<i>A rotated token stays a replay trigger after a sign-out
-    /// everywhere or a password change</i>) for a password change: a token rotated before it is no live token, so the
-    /// change leaves it as it is, and a copy of it turning up afterwards is a replay that revokes the pair the change
-    /// answered. Whoever closes the gap changes this fact and that bullet together.
+    /// The gap <c>docs/threat-model.md</c> named (<i>A rotated token stays a replay trigger after a sign-out everywhere
+    /// or a password change</i>), closed for a password change: a token rotated before it is no live token, so the change
+    /// leaves it as it is, and a copy of it turning up afterwards is still the stolen-token signal (event 1107), which
+    /// ends nothing: the pair the change answered was issued at the cut-off the change moved.
     /// </summary>
     [Fact]
-    public async Task ChangePassword_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewPair()
+    public async Task ChangePassword_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         HttpClient laptop = factory.CreateClient();
@@ -619,14 +792,71 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         old.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         (await ProblemCodeAsync(old, ct)).ShouldBe("Auth.InvalidRefreshToken");
 
-        // The change left the rotated token a replay: it revoked the pair the change answered.
-        HttpResponseMessage laptopRefresh = await laptop.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(pair.RefreshToken), ct);
-        laptopRefresh.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        (await ProblemCodeAsync(laptopRefresh, ct)).ShouldBe("Auth.InvalidRefreshToken");
+        // The rotated token is a replay still, and the pair the change answered goes on.
+        (await RefreshAsync(laptop, pair.RefreshToken, ct)).RefreshToken.ShouldNotBe(pair.RefreshToken, StringComparer.Ordinal);
 
         CapturedLog replay = factory.Logs.ForUser(userId).Where(static e => e.EventName == "RefreshTokenReplayDetected").ShouldHaveSingleItem();
         replay.Level.ShouldBe(LogLevel.Warning);
-        replay.Message.ShouldContain("revoked 1 outstanding", Case.Sensitive);
+        replay.Message.ShouldContain("revoked 0 outstanding", Case.Sensitive);
+        replay.Message.ShouldContain("ended every session: False", Case.Insensitive);
+    }
+
+    /// <summary>
+    /// A sign-in with the old password in flight when the change commits: it read the account (the old hash, the old
+    /// epoch) and is held inside its verification while the change runs to its end. It is answered its pair, the
+    /// password having been right when it was read, but that pair begins its chain at the epoch the change ended: the
+    /// refresh token is refused at once and the access token is refused at step-up. The old password signs
+    /// in no more, and the pair the change answered goes on. With a wrong password on the count the sign-in's reset
+    /// loses to the change's update (event 1106); the epoch it answers is still the one read with the hash, never the
+    /// account read again, which would hand the old password a live chain.
+    /// </summary>
+    [Theory]
+    [InlineData("login", false)]
+    [InlineData("login", true)]
+    [InlineData("reauthenticate", true)]
+    public async Task ChangePassword_ASignInWithTheOldPasswordInFlight_GetsAChainThatNeverRotates(string route, bool withACountToReset)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient owner = factory.CreateClient();
+        HttpClient thief = factory.CreateClient();
+        HttpClient later = factory.CreateClient();
+        (string email, Guid userId) = await RegisterWithIdAsync(owner, ct);
+        TokenResponse ownersSession = await LoginAsync(owner, email, ct);
+        TokenResponse thiefsSession = await LoginAsync(thief, email, ct);
+        if (withACountToReset)
+        {
+            (await thief.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, WrongGuess), ct))
+                .StatusCode.ShouldBe(HttpStatusCode.Unauthorized, "a wrong password on the count");
+        }
+
+        HeldVerification held = factory.Hasher.HoldNextVerification(ct);
+        Task<HttpResponseMessage> signingIn = SignInByAsync(route, thief, email, thiefsSession.AccessToken, ct);
+        TokenResponse pair;
+        try
+        {
+            await WaitUntilHeldAsync(held, signingIn, ct);
+            pair = await ChangedAsync(owner, ownersSession.AccessToken, ct);
+        }
+        finally
+        {
+            held.Release();
+        }
+
+        HttpResponseMessage signIn = await signingIn;
+        signIn.StatusCode.ShouldBe(HttpStatusCode.OK, await signIn.Content.ReadAsStringAsync(ct));
+        TokenResponse got = (await signIn.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+        (await RefreshesAsync(thief, got.RefreshToken, ct)).ShouldBeFalse("the chain begun with the old password is of the ended epoch");
+        using (var stepUp = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/step-up"))
+        {
+            stepUp.Headers.Authorization = new AuthenticationHeaderValue("Bearer", got.AccessToken);
+            (await thief.SendAsync(stepUp, ct)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized, "its access token is of the ended epoch too");
+        }
+
+        (await RefreshesAsync(thief, thiefsSession.RefreshToken, ct)).ShouldBeFalse();
+        (await later.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, Password), ct))
+            .StatusCode.ShouldBe(HttpStatusCode.Unauthorized, "the old password signs in no more");
+        (await RefreshesAsync(owner, pair.RefreshToken, ct)).ShouldBeTrue("the pair the change answered goes on");
+        factory.Logs.ForUser(userId).Count(static e => e.EventName == "FailedSignInCountNotReset").ShouldBe(withACountToReset ? 1 : 0);
     }
 
     /// <summary>
@@ -754,13 +984,14 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
     }
 
     /// <summary>
-    /// Pins the gap <c>docs/threat-model.md</c> names (<i>Access tokens cannot be revoked before expiry</i>): nothing
-    /// checks an access token against a store, so one issued before the change works until it expires. The call is an
-    /// endpoint of the Auth feature, so the fact outlives the sample feature. Whoever makes old access tokens die changes
-    /// this fact and that sentence together.
+    /// Pins the gap <c>docs/threat-model.md</c> names (<i>Access tokens cannot be revoked before expiry</i>), narrowed:
+    /// outside step-up nothing checks an access token against the account, so one issued before the change works until
+    /// it expires. The call is a read the registered member may make, outside step-up; the endpoints under step-up
+    /// refuse the same token (<c>StepUpTests.An_access_token_from_before_a_cut_off_is_refused_under_step_up_and_nowhere_else</c>).
+    /// Whoever makes old access tokens die everywhere changes this fact and that sentence together.
     /// </summary>
     [Fact]
-    public async Task ChangePassword_AnAccessTokenIssuedBeforeIt_IsStillAccepted()
+    public async Task ChangePassword_AnAccessTokenIssuedBeforeIt_IsStillAcceptedOutsideStepUp()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         HttpClient client = factory.CreateClient();
@@ -769,9 +1000,9 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
 
         _ = await ChangedAsync(client, session.AccessToken, ct);   // only the change matters here
 
-        using var revokeAll = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/revoke-all");
-        revokeAll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
-        (await client.SendAsync(revokeAll, ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var read = new HttpRequestMessage(HttpMethod.Get, "/api/v1/invoices");
+        read.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        (await client.SendAsync(read, ct)).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 #if (IncludeUI)
 
@@ -824,6 +1055,39 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return (await response.Content.ReadFromJsonAsync<TokenResponse>(ct))!;
     }
+
+    /// <summary>Whether the refresh token still rotates: a 200, or (anything else) a refusal.</summary>
+    private static async Task<bool> RefreshesAsync(HttpClient client, string refreshToken, CancellationToken ct)
+        => (await client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(refreshToken), ct)).StatusCode == HttpStatusCode.OK;
+
+    /// <summary>
+    /// A right password (<see cref="Password"/>) sent as a sign-in (<c>login</c>) or, with the caller's bearer, as a
+    /// re-authentication (<c>reauthenticate</c>); the answer, whatever it is.
+    /// </summary>
+    private static async Task<HttpResponseMessage> SignInByAsync(
+        string route, HttpClient client, string email, string accessToken, CancellationToken ct)
+    {
+        if (route == "login")
+        {
+            return await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, Password), ct);
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/reauthenticate")
+        {
+            Content = JsonContent.Create(new ReauthenticateRequest(Password)),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return await client.SendAsync(request, ct);
+    }
+
+    /// <summary>Waits until the request is held inside its verification; a request that ended first fails the test.</summary>
+    private static async Task WaitUntilHeldAsync(HeldVerification held, Task<HttpResponseMessage> request, CancellationToken ct)
+        => (await Task.WhenAny(held.Entered, request).WaitAsync(ct))
+            .ShouldBeSameAs(held.Entered, "the request must reach its verification before the test lets the others run");
+
+    /// <summary>The user's replay events (1107) so far, by name.</summary>
+    private IReadOnlyList<CapturedLog> ReplaysOf(Guid userId)
+        => [.. factory.Logs.ForUser(userId).Where(static e => e.EventName == "RefreshTokenReplayDetected")];
 
     private static async Task RevokeAllAsync(HttpClient client, string accessToken, CancellationToken ct)
     {
@@ -920,7 +1184,7 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         }
     }
 
-    /// <summary>System time plus an offset a test can move forward and reset.</summary>
+    /// <summary>System time plus an offset a test can move either way and reset (back, before a sign-in, to age it: StepUpTests).</summary>
     public sealed class AdjustableClock : TimeProvider
     {
         private long _offsetTicks;
@@ -932,20 +1196,54 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow().AddTicks(Interlocked.Read(ref _offsetTicks));
     }
 
-    /// <summary>The real hasher, counting verifications.</summary>
+    /// <summary>The real hasher, counting verifications, and holding the next one when a test asks it to.</summary>
     public sealed class CountingPasswordHasher : IPasswordHasher<ApplicationUser>
     {
         private readonly PasswordHasher<ApplicationUser> _inner = new();
         private int _verifications;
+        private HeldVerification? _held;
 
         public int Verifications => Volatile.Read(ref _verifications);
+
+        /// <summary>
+        /// Holds the next verification, whichever request makes it, until the handle is released: the request has read
+        /// the account (its hash and its epoch) and waits there, while the test lets other requests run to the end.
+        /// </summary>
+        public HeldVerification HoldNextVerification(CancellationToken cancellationToken)
+        {
+            var held = new HeldVerification(cancellationToken);
+            Volatile.Write(ref _held, held);
+            return held;
+        }
 
         public string HashPassword(ApplicationUser user, string password) => _inner.HashPassword(user, password);
 
         public PasswordVerificationResult VerifyHashedPassword(ApplicationUser user, string hashedPassword, string providedPassword)
         {
             Interlocked.Increment(ref _verifications);
+            Interlocked.Exchange(ref _held, null)?.WaitForRelease();
             return _inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
+        }
+    }
+
+    /// <summary>
+    /// One verification held by <see cref="CountingPasswordHasher.HoldNextVerification"/>; a test releases it in a
+    /// <c>finally</c>, so a failure never leaves a request waiting.
+    /// </summary>
+    public sealed class HeldVerification(CancellationToken cancellationToken)
+    {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes once the held request is waiting inside its verification.</summary>
+        public Task Entered => _entered.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        internal void WaitForRelease()
+        {
+            _entered.TrySetResult();
+            _released.Task.Wait(cancellationToken);
         }
     }
 

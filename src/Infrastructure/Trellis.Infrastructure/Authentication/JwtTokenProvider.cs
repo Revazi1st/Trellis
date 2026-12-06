@@ -10,8 +10,9 @@ using Trellis.Application.Options;
 namespace Trellis.Infrastructure.Authentication;
 
 /// <summary>
-/// Mints HMAC-SHA256 access tokens carrying the user's permissions as "permission" claims, plus
-/// opaque, high-entropy refresh tokens (only their SHA-256 hash is ever persisted).
+/// Mints HMAC-SHA256 access tokens carrying the user's permissions as "permission" claims and what the chain's
+/// origin says of its sign-in (<c>auth_time</c>, <c>amr</c>, <c>session_epoch</c>), plus opaque, high-entropy
+/// refresh tokens (only their SHA-256 hash is ever persisted).
 /// </summary>
 internal sealed class JwtTokenProvider(TimeProvider timeProvider, AuthTokenOptions options) : ITokenProvider
 {
@@ -19,7 +20,7 @@ internal sealed class JwtTokenProvider(TimeProvider timeProvider, AuthTokenOptio
         new SymmetricSecurityKey(Encoding.UTF8.GetBytes(options.SigningKey)),
         SecurityAlgorithms.HmacSha256);
 
-    public string CreateAccessToken(AuthenticatedUser user)
+    public string CreateAccessToken(AuthenticatedUser user, SessionOrigin origin)
     {
         DateTime now = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -37,9 +38,22 @@ internal sealed class JwtTokenProvider(TimeProvider timeProvider, AuthTokenOptio
             .. user.Permissions.Select(permission => new Claim(AuthClaims.Permission, permission)),
         ];
 
+        // When, how and under which epoch the chain signed in. Through the descriptor's claims, which keep a value's
+        // JSON type: a single Claim of a type is written as a string, and RFC 8176 defines amr as an array of strings.
+        Dictionary<string, object> session = new(StringComparer.Ordinal)
+        {
+            [AuthClaims.AuthenticationMethods] = AuthClaims.NamesOf(origin.Methods).ToArray(),
+            [AuthClaims.SessionEpoch] = origin.Epoch,
+        };
+        if (origin.AuthenticatedAtUtc is { } authenticatedAt)
+        {
+            session[AuthClaims.AuthenticationTime] = authenticatedAt.ToUnixTimeSeconds();
+        }
+
         var descriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),
+            Claims = session,
             Issuer = options.Issuer,
             Audience = options.Audience,
             IssuedAt = now,

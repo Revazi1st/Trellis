@@ -14,7 +14,7 @@ Agent entry point — read only what the task needs.
 - [switching-database.md](switching-database.md) — moving to another relational engine: the places that are specific to PostgreSQL (the C# files among them on a list a test holds), the SQL Server equivalent where one is known, what is blocked or not verified, the behaviour to prove again, an order of work
 - [faq.md](faq.md) — short answers with their sources: the database, the packages that are refused, the sample feature, changing an option, template versions
 - [features/invoices.md](features/invoices.md) — the canonical "copy me" vertical slice
-- [features/auth.md](features/auth.md) — Identity + JWT, refresh rotation/revocation, permissions, lockout, password change
+- [features/auth.md](features/auth.md) — Identity + JWT, refresh rotation/revocation and the session cut-off, permissions, lockout, password change, step-up
 - [features/exchange-rates.md](features/exchange-rates.md) — the reference outbound HTTP integration (typed client, per-client resilience, cached probe)
 - [threat-model.md](threat-model.md) — assets, mitigations that exist today, known gaps to decide before production
 - [api/openapi.v1.json](api/openapi.v1.json) — the committed OpenAPI contract, regenerated with `UPDATE_OPENAPI_SNAPSHOT=1` and checked against the served document on every test run (ADR-0025)
@@ -23,7 +23,7 @@ Agent entry point — read only what the task needs.
 <!--#endif -->
 
 ## Layer rules (`.claude/rules/`, loaded when you touch a file their glob matches)
-- [api.md](../.claude/rules/api.md) — `src/Presentation/Api/**/*.cs`: one endpoint per use case, problem details, secure by default, rate limits, idempotency, caching, paging, OpenAPI
+- [api.md](../.claude/rules/api.md) — `src/Presentation/Api/**/*.cs`: one endpoint per use case, problem details, secure by default, rate limits, step-up, idempotency, caching, paging, OpenAPI
 - [application.md](../.claude/rules/application.md) — `src/Core/Trellis.Application/**/*.cs`: slices, handlers, validators, ports, event handlers, one aggregate per command, multi-aggregate commands, handler failures and idempotency keys, per-record authorization, telemetry names, the pipeline
 - [dependencies.md](../.claude/rules/dependencies.md) — `Directory.Packages.props`, `Directory.Build.props`, `global.json`, `.github/dependabot.yml`, `scripts/sdk-image/**`, `.config/dotnet-tools.json`: asking before a package, the license ceilings and the two targets that enforce them, central versions and Dependabot groups, the order to answer a NuGetAudit advisory in, bumping the SDK, a .NET major as a migration
 - [domain.md](../.claude/rules/domain.md) — `src/Core/Trellis.Domain/**/*.cs`: aggregates, lifecycle rules, value objects and what they guarantee, IDs, events, specifications, choosing an `ErrorType`
@@ -56,7 +56,7 @@ Agent entry point — read only what the task needs.
 - [code-reviewer](../.claude/agents/code-reviewer.md) — any change under `src/`: correctness (a `catch` that swallows included), the conventions of the layers touched, whether the change is tested at all, the feature doc, the OpenAPI snapshot and the CHANGELOG line it owes
 - [architecture-guard](../.claude/agents/architecture-guard.md) — a change that adds a project, a reference or a package, or crosses a layer: the dependency flow, the Infrastructure ∥ Persistence peer rule, each layer's purity, the licence ceilings, a new project anchored in `ArchitectureRules.cs`
 - [test-reviewer](../.claude/agents/test-reviewer.md) — a change that adds or changes a test or fixes a bug: the tier, a bug fix's test failing without the fix for the expected reason, `ShouldBeSuccess()`, factories and drivers, time without sleeping, names, fixtures, positive controls, the narrowed run
-- [security-reviewer](../.claude/agents/security-reviewer.md) — a change to authentication, identity, hardening or the Auth feature, or to who may call an endpoint: the allowlists and permissions, tokens, credential rate limits, what reaches a log or a problem, secrets, the hardening defaults, checked against `docs/threat-model.md`
+- [security-reviewer](../.claude/agents/security-reviewer.md) — a change to authentication, identity, hardening or the Auth feature, or to who may call an endpoint: the allowlists and permissions, tokens, the session cut-off and step-up, credential rate limits, what reaches a log or a problem, secrets, the hardening defaults, checked against `docs/threat-model.md`
 <!--#if (IncludeUI) -->
 - [ui-reviewer](../.claude/agents/ui-reviewer.md) — a change under `src/Presentation/UI/` (a page, a layout, a form, a stylesheet): the design system, `ui.md`, accessibility, voice, both themes and two widths, in a browser through the `playwright` MCP server when one is running
 <!--#endif -->
@@ -121,6 +121,7 @@ Numbered by the template and updated by template upgrades; record your own from 
 - [0032](adr/0032-ui-design-system.md) — a design system for the UI: two files (tokens and components), role names, one `light-dark()` pair per colour, the existing classes as the components, the doc as the source of names held by tests both ways, the starting palette
 <!--#endif -->
 - [0033](adr/0033-postgresql-system-of-record.md) — PostgreSQL is the system of record and the one engine: what ties the solution to it, what stands in the way of each other engine, the rule that engine-specific code has named homes, held by a test (`PostgresDialect`, the test database, a `long` version), a document store only as an outbox-fed read model
+- [0034](adr/0034-authentication-factors.md) — authentication factors and recent authentication: a per-user session epoch every refresh token carries (a sign-out everywhere, a password change and a replay end every chain that began before, a refresh in flight included), a chain's origin inherited on rotation, `auth_time`/`amr`/`session_epoch` in the access token, step-up (`RequireStepUp()`, RFC 9470's 401, `auth/reauthenticate`)
 
 ## Project decisions (docs/adr/, 0100 and up)
 

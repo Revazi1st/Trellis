@@ -12,6 +12,7 @@
 - **Amended**: 2026-11-29 — the web UI keeps its session on the server behind a cookie; "demo-grade" no longer describes it (see *Amendment (2026-11-29): the web session* below)
 <!--#endif -->
 - **Amended**: 2026-11-29 — password change: the current password verified as at sign-in, every live refresh token revoked with the new password, a new pair for the caller (see *Amendment (2026-11-29): password change* below)
+- **Amended**: 2026-12-06 — a session ends at the account's cut-off; a rotated token ends its epoch once (see *Amendment (2026-12-06): the session cut-off* below)
 - **Prior art**: [ASP.NET Core](https://github.com/dotnet/aspnetcore) Identity's `MapIdentityApi` by Microsoft (MIT): a refused password change answered as a 400 validation problem, not a 401 (the password-change amendment)
 - **Prior art**: [Phoenix](https://github.com/phoenixframework/phoenix)'s `phx.gen.auth` by Chris McCord (MIT): every session of the user ended when the password changes, and the caller signed in again with a fresh token (the password-change amendment)
 
@@ -291,3 +292,44 @@ now open to a caller other than sign-in, so the web host bounds how many session
 <!--#endif -->
 Guidance read for this: OWASP ASVS 5.0 (6.2.3, 7.2.4, 7.4.3) and NIST SP 800-63B-4. Fitness:
 `PasswordChangeTests`, `AuthFlowTests`, `EndpointMetadataTests`, `AuthRateLimitTests`.
+
+## Amendment (2026-12-06): the session cut-off
+
+The amendment on revoked tokens left two things open and named them: a refresh in flight escaped a
+revocation, and a rotated token stayed a replay trigger after a sign-out everywhere. Both are closed by
+ADR-0034, and what that amendment says of a rotated token changes in one respect.
+
+- **Still true**: a row carries one marker at most; a revoked token presented is a plain refusal
+  (event 1108); a rotated token presented is the stolen-token signal every time (event 1107); a logout
+  writes nothing on a rotated token; every refusal is the same 401.
+- **No longer true**: that a replay "revokes whatever is live then", each time, and the paragraph *What
+  it does not close*. A replay moves the account's session epoch when its token belongs to the current
+  one, and that ends every chain of the epoch, saved yet or not. Presented again, the same token belongs
+  to an earlier epoch: it is logged, and it ends nothing. So a copy of a rotated token signs its user out
+  once, and never after a later cut-off. A token saved after the epoch moved (the successor of a
+  rotation that was in flight, or a sign-in that read the account before a password change committed)
+  carries the epoch it began under and is refused at its first refresh (event 1113, or 1108 when the
+  cut-off's marking saw it). What the amendment on `MapIdentityApi` says of a consumed token presented
+  again ("revoking every token of the user") is true of its first presentation in the current epoch.
+- **Sign-out everywhere and a password change** move the epoch first and mark the live tokens revoked
+  second; the pair a password change answers begins at the new epoch. A sign-out everywhere is event
+  1114, written once the move has run, whether or not the caller stays; a password change writes it
+  beside 1109 after each commit the database acknowledges: a commit whose acknowledgement was lost
+  leaves one pair for the two moves it and its retry made, and a change whose commit was never
+  acknowledged stands without either (ADR-0034).
+- **What the password-change amendment left open is closed with it**: a refresh or a sign-in in flight
+  when a change commits no longer keeps its token, and a copy of a token rotated before the change, when
+  it turns up, is logged and no longer revokes the pair the change issued. Access tokens issued before
+  the change still work until they expire, except at the endpoints under step-up, which compare the
+  token's `session_epoch` with the account's. Its *Step-up* paragraph is what ADR-0034 decides: an
+  endpoint filter on `auth/change-password` and `auth/revoke-all`, decided before the handler runs, and
+  a pair issued by a password change that records the password alone.
+
+`IRefreshTokenStore.ConsumeAsync` answers the origin of the token it consumed, and the new token is
+stored with it: the handler never asks the account for its epoch. Fitness: the facts that pinned the
+two gaps, turned round (`AuthSecurityTests.A_rotation_in_flight_when_a_revocation_runs_does_not_outlive_it`,
+`AuthSecurityTests.A_token_rotated_before_a_sign_out_everywhere_is_a_replay_that_ends_nothing_afterwards`,
+`AuthFlowTests.RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing`,
+`AuthFlowTests.ChangePassword_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing`), and
+`AuthSecurityTests.A_rotated_token_whose_replay_found_nothing_live_is_a_replay_again_once_its_successor_is_saved`,
+which holds the attack that marking rotated tokens revoked would open.

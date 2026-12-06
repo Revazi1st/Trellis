@@ -20,15 +20,17 @@ you build on top.
 
 | Threat | Mitigation | Where |
 | --- | --- | --- |
-| Credential stuffing / brute force | Stricter fixed-window rate limit on the auth endpoints, partitioned per authenticated user or client IP: an anonymous sign-in or registration is counted against its source, a password change against its user; a sign-in or registration sent with a valid access token is counted against that token's user (*Known gaps*) | `ApiHardeningExtensions` |
-| Password guessing against one account | Account lockout: 5 failed passwords lock the account for 15 minutes (403 `Auth.AccountLockedOut`); lockout is checked before the password, so a 403 never confirms a password; a successful sign-in resets the counter; the current password of a password change is under the same count and the same check | `IdentityService.ValidateCredentialsAsync`, `IdentityService.ChangePasswordAsync`, Identity options in `AddPersistence` |
+| Credential stuffing / brute force | Stricter fixed-window rate limit on the auth endpoints, partitioned per authenticated user or client IP: an anonymous sign-in or registration is counted against its source, a password change or a re-authentication against its user; a sign-in or registration sent with a valid access token is counted against that token's user (*Known gaps*) | `ApiHardeningExtensions` |
+| Password guessing against one account | Account lockout: 5 failed passwords lock the account for 15 minutes (403 `Auth.AccountLockedOut`); lockout is checked before the password, so a 403 never confirms a password; a successful sign-in resets the counter; the current password of a password change and the password of a re-authentication are under the same count and the same check | `IdentityService.ValidateCredentialsAsync`, `IdentityService.ChangePasswordAsync`, `IdentityService.ReauthenticateAsync`, Identity options in `AddPersistence` |
 | Account enumeration through login timing | An unknown e-mail costs the same password-hash verification as a wrong password, and both answer 401 `Auth.InvalidCredentials` | `IdentityService`, `DummyPasswordHash` |
 | Anyone on the internet self-registering into read access | Registration is closed unless configured (`Registration:Mode`, default `Closed`; Development opts in); closed answers 403 `Auth.RegistrationClosed` and creates nothing | `RegistrationOptions`, `RegisterCommandHandler` |
 | Missing or oversized auth input reaching Identity or the hasher | Validators bound e-mail (254, the Domain's `EmailAddress.MaxLength`, which also fits Identity's 256-character columns), password (128) and refresh token (512) and reject missing fields with 400 before any lookup, hash or token hash runs | `Features/Auth/*/*Validator` |
-| Brute force going unnoticed | Structured security events with stable ids: 1101 sign-in failed, 1102 no such account (masked e-mail: the first character as a reader sees it, then the domain, `j***@example.com`), 1103 account locked out (Warning), 1104 rejected while locked, 1105 a failed sign-in the lockout could not count and 1106 a count not reset after a good sign-in (both Warning, Identity error codes only); 1107 a rotated refresh token presented again (Warning, with how many outstanding tokens that revoked) and 1108 a revoked one presented (Information); 1109 password changed (with how many refresh tokens that revoked), 1110 a wrong current password, 1111 a change refused while locked, 1112 a change Identity refused to save (Warning, Identity error codes only). User id or masked e-mail only, never a password | `SecurityEventLog` |
+| Brute force going unnoticed | Structured security events with stable ids: 1101 sign-in failed, 1102 no such account (masked e-mail: the first character as a reader sees it, then the domain, `j***@example.com`), 1103 account locked out (Warning), 1104 rejected while locked, 1105 a failed sign-in the lockout could not count and 1106 a count not reset after a good sign-in (both Warning, Identity error codes only); 1107 a rotated refresh token presented again (Warning, with how many tokens that marked and whether it ended the user's sessions) and 1108 a revoked one presented (Information); 1109 password changed (with how many refresh tokens that revoked), 1110 a wrong current password, 1111 a change refused while locked, 1112 a change Identity refused to save (Warning, Identity error codes only); 1113 a token of an ended session presented (Warning), 1114 a user's sessions ended on purpose (Information). User id or masked e-mail only, never a password | `SecurityEventLog` |
 | A development signing key shared by every project | `dotnet new` writes a fresh random Development key into each generated project (`dev-only-` + 64 hex characters); no other environment has a committed key, and the API refuses to boot without one | `appsettings.Development.json`, `RequireValidTokenOptions` |
-| Stolen refresh token replayed | Refresh tokens are single-use; presenting one that was already rotated revokes every outstanding token of that user (OAuth security BCP) and writes event 1107, every time it is presented until its row is swept. A token that was revoked (a logout, a sign-out everywhere, a replay's own revocation) carries a marker of its own: presenting it is refused and noted (event 1108) and revokes nothing, so whoever turns up with a token its owner gave up cannot sign the owner out of a session started since. A row carries one marker at most, and no path marks a rotated token revoked: whoever has rotated a stolen token cannot turn the owner's copy of it into a plain refusal, by a logout, a sign-out everywhere or a replay of their own, so that copy turning up still exposes the theft (a rotated token turning up after a sign-out everywhere also ends the session started since: *Known gaps*). Every rejection is the same 401 `Auth.InvalidRefreshToken` (one `AuthErrors` member, returned by the store and the handler alike), whether the token was unknown, expired, consumed, revoked or its user deleted | `IRefreshTokenStore.ConsumeAsync`, `RefreshTokenCommandHandler`, `AuthSecurityTests` |
-| A stolen access token, or a signed-in browser left unattended, used to change the password and keep the account | The change needs the current password, verified as at sign-in: lockout is checked first, a wrong one counts toward it (five in sequence lock the account for 15 minutes; a burst is bounded by the rate limit) and answers 400 `Auth.CurrentPasswordIncorrect`, and the endpoint is under the `auth` rate limit per user. A success revokes every live refresh token of the user in the same transaction as the new password, so a refresh token issued before the change no longer refreshes (but for a refresh or a sign-in in flight, *Known gaps*), writes event 1109, and gives the caller a new pair (in the web UI: a new session id). The pair it issues can still be revoked by a copy of a token rotated before the change turning up (*Known gaps*). The answer is never stored for replay, and no log line carries either password | `ChangePasswordCommandHandler`, `IdentityService.ChangePasswordAsync`, `PasswordChangeTests`, `AuthFlowTests`, `EndpointMetadataTests` |
+| Stolen refresh token replayed | Refresh tokens are single-use, and each carries the session epoch its chain began under; a token is honoured only while that epoch is the account's. Presenting one that was already rotated is the stolen-token signal every time (event 1107): the first presentation moves the account's epoch, which ends every session of the user, a refresh in flight included; later presentations are logged and end nothing, so a copy of an old token cannot sign its user out again. No path marks a rotated token revoked: whoever holds a stolen token cannot turn the owner's copy of it into a plain refusal, and sending the stolen token twice at once ends the chain it was meant to keep. A replay that moved the epoch is recorded even when its caller goes away before the answer. A revoked token presented is refused and noted (event 1108); an unmarked token of an earlier epoch (saved after a cut-off marked the others: a refresh or a sign-in in flight) is refused and noted at Warning (event 1113). Every rejection is the same 401 `Auth.InvalidRefreshToken` (one `AuthErrors` member, returned by the store and the handler alike), whether the token was unknown, expired, consumed, revoked, of an ended session or its user deleted | `IRefreshTokenStore.ConsumeAsync`, `RefreshTokenCommandHandler`, `ApplicationUser.SessionEpoch`, `AuthSecurityTests`, `AuthFlowTests` |
+| A stolen access token, or a signed-in browser left unattended, used to change the password and keep the account | The change needs the current password, verified as at sign-in: lockout is checked first, a wrong one counts toward it (five in sequence lock the account for 15 minutes; a burst is bounded by the rate limit) and answers 400 `Auth.CurrentPasswordIncorrect`, and the endpoint is under the `auth` rate limit per user. A success moves the account's session epoch in the same transaction as the new password, so no refresh token issued before the change refreshes again, one in flight at that instant included, writes events 1109 and 1114 after each commit the database acknowledges (a change whose commit was never acknowledged stands without them), and gives the caller a new pair at the new epoch (in the web UI: a new session id); a copy of a token rotated before the change, turning up, is a 1107 that leaves that pair alone. The endpoint is under step-up: it asks for the second factor of an account that has one, and refuses an access token from before the account's last cut-off. The answer is never stored for replay, and no log line carries either password | `ChangePasswordCommandHandler`, `IdentityService.ChangePasswordAsync`, `PasswordChangeTests`, `AuthFlowTests`, `EndpointMetadataTests`, `StepUpTests` |
+| A sensitive account change made with a stolen session | `auth/revoke-all` asks for a sign-in within `Authentication:StepUpMinutes` (10 minutes), by the second factor when the account has one; `auth/change-password`, whose request carries the current password, asks for a recent sign-in with the second factor on an account that has one, and for nothing more on one that has none. The window is counted from the sign-in the session began with: a refresh does not renew it. The refusal (401 `Auth.StepUpRequired`, RFC 9470's challenge) is decided by an endpoint filter before the handler runs, so it costs no lockout strike; the way to satisfy it, `auth/reauthenticate`, takes the password under the lockout and the per-user `auth` limit, so it is no way round either; the pair a password change answers is a sign-in by password alone. A table test holds the list of endpoints under step-up to the routing table | `StepUpFilter`, `StepUpPolicy`, `EndpointMetadataTests`, `StepUpTests` |
+| An access token from before a sign-out everywhere or a password change used to change the account | Under step-up the token's `session_epoch` is compared with the account's: an older one, or one without the claim, is a 401 (`Auth.Unauthenticated`, `invalid_token`). Everywhere else an access token works until it expires (*Known gaps*) | `StepUpFilter`, `StepUpTests` |
 | SMTP relay credentials leaked from configuration or logs (mail sent as your domain: phishing, a burnt sender reputation) | User-secrets in Development, the platform's secret store in production (`Email__Smtp__UserName` / `__Password`), never appsettings: the shipped `appsettings.json` has no `UserName` or `Password` key to fill in. While `Email:Provider` is `Smtp`, boot refuses half a credential pair and credentials without STARTTLS; the sender logs neither them nor the relay's reply | `SmtpOptions`, `SmtpOptionsValidator`, `SmtpEmailSender` |
 | Tokens forged with a weak or absent key | Signing key must be ≥ 32 chars; the API refuses to boot otherwise | `RequireValidTokenOptions`, `AuthTokenOptions` |
 | Refresh tokens readable from a database dump | Only SHA-256 hashes are persisted | `JwtTokenProvider.HashRefreshToken` |
@@ -72,8 +74,9 @@ you build on top.
   and registration (whose 409 `Auth.EmailAlreadyInUse` is the cheaper enumeration path) is closed
   by default. Hiding the lockout would show a legitimate user "wrong password" for 15 minutes.
 - **A stolen access token can lock its owner out, and a locked account cannot change its password.**
-  Five wrong current passwords sent to `auth/change-password` lock the account for 15 minutes, as five
-  wrong passwords at sign-in do for anyone who knows the e-mail, and for as long as the thief's session
+  Five wrong current passwords sent to `auth/change-password`, or five wrong passwords sent to
+  `auth/reauthenticate`, lock the account for 15 minutes, as five wrong passwords at sign-in do for
+  anyone who knows the e-mail, and for as long as the thief's session
   lasts the lock can be renewed. While it holds, the signed-in owner's own change answers 403 too; the
   same caller can spend the account's ten attempts a minute, and the owner's change then answers 429.
   Accepted for the reason sign-in's lockout is: not counting would give the token's holder unlimited
@@ -125,7 +128,8 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   *open*. The `auth` policy keys a request by its user whenever its token is valid, on the anonymous
   endpoints too (ADR-0021, decision 3). Each account a caller holds is therefore ten more sign-in or
   registration attempts a minute from one address, and where registration is open the accounts are
-  theirs to make; ten such calls sent with a user's token also spend that user's ten password changes.
+  theirs to make; ten such calls sent with a user's token also spend that user's ten password changes and
+  re-authentications.
   Lockout still bounds guesses against one account. Closing it: key the policy's anonymous endpoints by
   address only (`ApiHardeningExtensions`).
 - **The web UI's Content-Security-Policy restricts scripts, styles, plugins, the base address, form
@@ -186,10 +190,15 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   SP 800-63B-4 and OWASP ASVS 5.0 advise the opposite: no composition rules, a blocklist, a longer
   minimum where the password is the only factor. The rules are `options.Password` in `AddPersistence`;
   a blocklist is an `IPasswordValidator`, which both use cases run.
-- **Access tokens cannot be revoked before expiry** — *open*. Revocation applies to refresh tokens;
-  an access token stays valid for its (short) lifetime. Shorten `AccessTokenMinutes` if that window
-  matters. A password change and a sign-out everywhere are no exception: an access token issued before
-  one, a stolen one included, works until it expires (`AuthFlowTests` pins it).
+- **Access tokens cannot be revoked before expiry** — *open*, narrowed. Revocation applies to refresh
+  tokens; an access token stays valid for its (short) lifetime. Shorten `AccessTokenMinutes` if that
+  window matters. A password change and a sign-out everywhere are no exception: an access token issued
+  before one, a stolen one included, works until it expires. The endpoints under step-up refuse one
+  issued before the account's cut-off; every other endpoint honours it
+  (`StepUpTests.An_access_token_from_before_a_cut_off_is_refused_under_step_up_and_nowhere_else` pins
+  both halves). A project that needs every request checked compares the token's `session_epoch` with the
+  account's in `OnTokenValidated`, at one query per request (`docs/features/auth.md`, *Recent
+  authentication (step-up)*).
 - **Nobody is told when a password changes** — *open*. No e-mail goes to the account's address;
   security event 1109 is the record. An account taken over by someone who knows its password and
   changes it is noticed when its owner can no longer sign in, and nothing in the template gives it
@@ -197,51 +206,35 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   recovery path that fit your users.
 - **No absolute session lifetime at the API** — *open*. A refresh chain can rotate indefinitely (each
   token lives `RefreshTokenDays`). A web session is bounded by the web host (30 days,
-  `Session:AbsoluteLifetimeDays`); any other client of the API is not.
+  `Session:AbsoluteLifetimeDays`); any other client of the API is not. Each token carries when its chain
+  signed in (`AuthenticatedAtUtc`), which is what a bound would compare.
 - **Logout shared the replay marker** — *addressed*. A revoked token has a marker of its own
   (`RevokedAtUtc`): presenting one is refused and revokes nothing. A database deployed before this
   change keeps the tokens revoked earlier marked as consumed, so one of those presented again still
   counts as a replay, each time, until its row is swept (at most `Retention:DeadRefreshTokenAge` after
-  it was revoked, 30 days by default).
-- **A refresh in flight escapes a revocation** — *open*. Rotation marks the old token at once and saves
-  the new one when its request commits. A sign-out everywhere, a replay's revocation or a password
-  change that runs between the two cannot see the new token, which stays live and rotates on; a sign-in
-  with the old password that was verified before a password change and saved after it escapes the
-  change the same way. The caller of `revoke-all` or `change-password` cannot tell that it happened, and
-  a replay that ran in such a window is an event 1107 whose count does not show it (0 only when the user
-  had no other live token). Signing out everywhere again ends such a chain, unless that revocation lands
-  in such a window too: whoever holds a stolen refresh token and rotates it without pause is inside one
-  for much of every request, so neither a sign-out everywhere nor a password change is proof that a
-  thief's chain ended. Before a revoked token had a marker of its own, the next refresh of any session
-  the sign-out had ended counted as a replay and ended such a chain by accident; it is now a plain
-  refusal (event 1108), so only another sign-out everywhere or a rotated copy does. A copy of a token
-  rotated before the revocation, turning up later, is a replay again (the next bullet) and ends the chain
-  unless it lands in such a window too. Closing it takes a per-user "no session older than" instant that
-  every refresh is checked against, with each token carrying when its chain signed in.
-  `AuthSecurityTests.A_rotation_in_flight_when_a_revocation_runs_keeps_its_new_token` pins the gap:
-  whoever closes it changes that fact and this bullet together.
-- **A rotated token stays a replay trigger after a sign-out everywhere or a password change** — *open*.
-  Whoever holds a copy of a refresh token that has been rotated since can present it until the row is
-  swept (`Retention:DeadRefreshTokenAge`, 30 days by default): each presentation is event 1107 and
-  revokes every live token of the user, the pair of a sign-in made after the sign-out everywhere
-  included, and the pair a password change just issued: changing the password does not end it. It
-  closes with the in-flight gap above, by a per-user cut-off on the instant a chain was authenticated,
-  and is named here so that nobody closes it by retiring rotated tokens: that lets the holder of a
-  stolen token erase the one signal that exposes the theft. The user cannot end it: signing in again,
-  signing out everywhere or changing the password leaves the copy a replay. An operator sees it as event 1107 repeating for one
-  user and can shorten `Retention:DeadRefreshTokenAge`, though not below `Authentication:RefreshTokenDays`
-  (at that floor a rotated token is still a replay for as long as it could have lived, and a longer
-  window lengthens this gap); deleting that user's rotated rows by hand ends it at once and gives up
-  the theft signal for the chains they were rotated into. Sent twice at once, a stolen live token is
-  rotated by one request and is a replay in the other, whose revocation misses the successor not saved
-  yet; were the rotated token then marked revoked, its owner's copy would be refused as revoked and
-  expose nothing.
+  it was revoked, 30 days by default); since the session cut-off (below) it ends the user's sessions
+  once, not each time.
+- **A refresh in flight escapes a revocation** — *addressed* (ADR-0034). A chain ends at the
+  account's session epoch, which a sign-out everywhere, a password change and a replay move before they
+  mark any token; a token saved afterwards carries the old epoch and is refused (event 1113, or 1108
+  when the cut-off's marking saw it), and so is the token of a sign-in that verified the old password
+  just before a change committed, since it carries the epoch read with the hash. A database deployed
+  before this change starts every account and token at epoch 0: no session is lost in the upgrade.
+  While two versions run side by side, an instance of the earlier one still rotates without the test:
+  replace every instance at once.
+  `AuthSecurityTests.A_rotation_in_flight_when_a_revocation_runs_does_not_outlive_it` and
+  `AuthSecurityTests.A_chain_saved_with_an_epoch_the_account_has_left_is_refused` hold it.
+- **A rotated token stays a replay trigger after a sign-out everywhere or a password change** —
+  *addressed* (ADR-0034). A rotated token ends its own epoch, once. After any cut-off it is still event
+  1107 and ends nothing: the pair of a sign-in made since and the pair a password change issued go on.
+  It was not closed by retiring rotated tokens, which would let the holder of a stolen token erase the
+  one signal that exposes the theft.
+  `AuthSecurityTests.A_token_rotated_before_a_sign_out_everywhere_is_a_replay_that_ends_nothing_afterwards`,
+  `AuthFlowTests.RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing` and
+  `AuthFlowTests.ChangePassword_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing` hold it;
   `AuthSecurityTests.A_rotated_token_whose_replay_found_nothing_live_is_a_replay_again_once_its_successor_is_saved`
-  holds that attack failing; `AuthSecurityTests.A_token_rotated_before_a_sign_out_everywhere_is_still_a_replay_and_revokes_the_next_sign_in`
-  and `AuthFlowTests.RevokeAll_ThenATokenRotatedBeforeItIsPresented_IsAReplayAndRevokesTheNewSession`,
-  with the last step of `AuthSecurityTests.A_token_carries_one_marker_and_a_token_a_replay_revoked_is_no_second_replay`,
-  pin the gap, and so does `AuthFlowTests`' fact for a token rotated before a password change, which
-  revokes the pair the change issued: whoever closes it changes those facts and this bullet together.
+  and `AuthFlowTests.Refresh_AStolenLiveTokenSentTwice_NeverKeepsItsChain` hold the attack that an
+  earlier way of closing it opened.
 - **Rate limiting is per-instance, in-memory** — *open*. Behind N replicas the effective limit is
   N×. Move to a shared store if the limit is a security control rather than a politeness control.
 - **`/health` and `/alive` are anonymous** so orchestrators can reach them — *open*. Readiness
@@ -251,8 +244,9 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   (`127.0.0.1:18888`), so it is reached over an SSH tunnel with the token it prints at start-up; the
   signing key and the seed password come from `.env` as parameters, never from the YAML.
 - **The security-event log is partial** — *open*. Sign-in failures, lockouts, a refresh-token replay,
-  a revoked token presented, a password change and its refusals are structured events (1101–1112); registration, revocation itself and
-  role or permission changes are ordinary application logs, and nothing ships them to a
+  a revoked token or a token of an ended session presented, a password change and its refusals, and
+  every cut-off made on purpose are structured events (1101–1114); registration, a logout and role or
+  permission changes are ordinary application logs, and nothing ships them to a
   tamper-evident store. A signed-in caller's lines carry their id (the `CallerUserId` scope) and their
   request spans `enduser.id`, so a rejected command can at least be traced to an account by its outcome
   line and a 403 by its span; a 403 from a missing permission writes no log line at the shipped levels,

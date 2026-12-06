@@ -322,13 +322,16 @@ filter per state, an invoice's own page adds lines, issues, pays or voids it, an
 |---|---|---|
 | **Register**: a Member account, while `Registration:Mode` is `Open` (Development opens it) | `POST /api/v1/auth/register` | anyone |
 | **Login**: a short-lived access token and a single-use refresh token | `POST /api/v1/auth/login` | anyone |
-| **RefreshToken**: a new pair for a refresh token; presenting a spent one revokes all of the user's tokens | `POST /api/v1/auth/refresh` | whoever holds the token |
+| **RefreshToken**: a new pair for a refresh token; presenting a spent one ends every session of the user once, and nothing after a later cut-off | `POST /api/v1/auth/refresh` | whoever holds the token |
 | **Logout**: revoke the refresh token presented | `POST /api/v1/auth/logout` | whoever holds the token |
-| **RevokeSessions**: sign out everywhere | `POST /api/v1/auth/revoke-all` | a signed-in user |
+| **RevokeSessions**: sign out everywhere, a refresh in flight included | `POST /api/v1/auth/revoke-all` | a signed-in user with a recent sign-in |
 | **ChangePassword**: a new password for the signed-in user, who gets a new token pair while every live refresh token of the account is revoked | `POST /api/v1/auth/change-password` | a signed-in user |
+| **Reauthenticate**: the password again, for a fresh token pair whose sign-in is recent, which is what step-up asks for | `POST /api/v1/auth/reauthenticate` | a signed-in user |
+| **GetStepUpStatus**: what the caller's session satisfies (a recent sign-in, the second factor), the window and the ways to step up | `GET /api/v1/auth/step-up` | a signed-in user |
 
 Repeated wrong passwords lock an account, and the `auth` rate limit caps attempts from one source, or
-from one user for a request that carries a valid access token (a password change always does)
+from one user for a request that carries a valid access token (a password change and a
+re-authentication always do)
 ([docs/features/auth.md](docs/features/auth.md)). One more piece is reference material rather than a
 use case: `IExchangeRateProvider`, a port with a typed HTTP client behind it, shows how to depend on an
 API you do not own
@@ -460,7 +463,9 @@ public static RouteHandlerBuilder Map(IEndpointRouteBuilder app) => app
 
 The other shapes follow the same how-to
 ([docs/features/auth.md](docs/features/auth.md#protecting-an-endpoint)): an action on the caller's own
-account needs only a signed-in caller (`revoke-all`, `change-password`); an anonymous endpoint calls `.AllowAnonymous()`
+account needs a signed-in caller, and a recent sign-in when it changes credentials or sessions
+(`revoke-all`; `change-password`, whose request carries the password, asks for one only on an account
+that has a second factor, and then with that factor); an anonymous endpoint calls `.AllowAnonymous()`
 and joins the allowlist, with the `auth` rate limit when it takes a guessable credential; a permission
 plus a further condition stacks a named policy beside it; and a rule about *which* record (its owner,
 a team) belongs to the feature and answers 404, as for a record that does not exist. A new permission
@@ -699,7 +704,7 @@ against are not listed (ADR-0002 names them).
 - [Aspire ServiceDefaults](https://github.com/dotnet/aspire) project template by Microsoft (MIT): the shape and method names of `Trellis.ServiceDefaults/Extensions.cs`.
 - [ASP.NET Core](https://github.com/dotnet/aspnetcore)'s Blazor Web App project template by Microsoft (MIT): the shape of the reconnect dialog, a static `<dialog>` under the id Blazor looks for, opened and closed by a module script on the `components-reconnect-state-changed` event, from its `ReconnectModal` component (`Components/Layout/ReconnectModal.razor` and its script, whose steps ours follows: reconnect, then resume the circuit, then reload, and again when the tab is visible; rewritten, and the sentences, the states shown and the styles are our own), and closing the circuit's connection through the framework's test hook in a browser test, from its `ServerReconnectionCustomUITest`; and the three fields of its change-password page with their `autocomplete` values (`Components/Account/Pages/Manage/ChangePassword.razor`). Also, read from the framework's source: how a server circuit learns who opened it, the connection's user handed to an `IHostEnvironmentAuthenticationStateProvider` at start, reconnect and resume, as its own `ServerAuthenticationStateProvider` takes it (`SessionAuthenticationStateProvider`, rewritten: ours reads a session id from that user and nothing else); and, from its documentation ([AspNetCore.Docs](https://github.com/dotnet/AspNetCore.Docs), CC BY 4.0, its code MIT) and its `BlazorWebAppOidcBffServer` sample ([blazor-samples](https://github.com/dotnet/blazor-samples), its code MIT, its text CC BY 4.0): a static form that posts with `<AntiforgeryToken />` and a hidden return address (the sample's sign-out form, `LogInOrOut.razor`; ours is the last step of a sign-in, `Authentication/SessionForm.razor`), a full page load at sign-out, and checking `Origin` on the circuit's WebSocket, which CORS does not cover (rewritten; the sample keeps the tokens in the cookie's ticket, ours keeps them on the server).
 - [ASP.NET Core](https://github.com/dotnet/aspnetcore) Identity's `MapIdentityApi` by Microsoft (MIT): answering a refused password change as a 400 validation problem and not a 401 (`IdentityApiEndpointRouteBuilderExtensions.cs`).
-- [Phoenix](https://github.com/phoenixframework/phoenix) by Chris McCord (MIT): flagging security-relevant changes in the changelog of code a generator writes once and never updates, the practice of its `phx.gen.auth` (*Versions and support* in `docs/upgrading.md`); and, from the same generator, ending every session of a user when their password changes and signing the browser that changed it in again with a fresh token.
+- [Phoenix](https://github.com/phoenixframework/phoenix) by Chris McCord (MIT): flagging security-relevant changes in the changelog of code a generator writes once and never updates, the practice of its `phx.gen.auth` (*Versions and support* in `docs/upgrading.md`); and, from the same generator, ending every session of a user when their password changes and signing the browser that changed it in again with a fresh token; and, from the same generator again, asking for a recent sign-in before a change to the account (its `require_sudo_mode` plug, "sudo mode") and carrying the instant of authentication into every renewed session token (`build_session_token`), which became step-up and the sign-in instant a refresh token inherits (ADR-0034).
 - [react-starter-kit](https://github.com/laravel/react-starter-kit) by Laravel (MIT, as its `composer.json` declares): a rate limit on the password update (`throttle:6,1` in `routes/settings.php`, which Laravel keys by the signed-in user), which is why change-password takes the `auth` limit per user.
 
 **Agent setups we learned from**

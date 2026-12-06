@@ -2,8 +2,9 @@
 # Fails if code changed without the doc that describes it changing too (ADR-0014):
 #   - a feature's code                                         -> docs/features/<feature>.md
 #   - authentication, authorization (the role grants), hardening, identity or the Auth feature, the
-#     web host's security headers (UI.Web's Program.cs) or the UI's session code (UI.Common's Auth/,
-#     and the lock and the seams in its Services/: TokenGate, ITokenStore, ISessionHost)
+#     reader of the access token's claims (Api.Common's Http/CurrentUser.cs), the web host's security
+#     headers (UI.Web's Program.cs) or the UI's session code (UI.Common's Auth/, and the lock and the
+#     seams in its Services/: TokenGate, ITokenStore, ISessionHost)
 #                                                              -> docs/threat-model.md
 #   - the UI's stylesheets and layout, and the web host's
 #     layout components (its reconnect dialog)                 -> docs/design-system.md
@@ -199,7 +200,7 @@ if [ -n "$design_changed" ] && ! grep -qxF 'docs/design-system.md' <<< "$changed
   fail=1
 fi
 
-security_changed="$(printf '%s\n' "$changed" | grep -E '^src/.*/(Authentication|Authorization|Hardening|Identity|Features/Auth)/|^src/Presentation/UI/[^/]+\.UI\.Web/Program\.cs$|^src/Presentation/UI/[^/]+\.UI\.Common/Auth/|^src/Presentation/UI/[^/]+\.UI\.Common/Services/(TokenGate|ITokenStore|ISessionHost)\.cs$' || true)"
+security_changed="$(printf '%s\n' "$changed" | grep -E '^src/.*/(Authentication|Authorization|Hardening|Identity|Features/Auth)/|^src/Presentation/Api/[^/]+\.Api\.Common/Http/CurrentUser\.cs$|^src/Presentation/UI/[^/]+\.UI\.Web/Program\.cs$|^src/Presentation/UI/[^/]+\.UI\.Common/Auth/|^src/Presentation/UI/[^/]+\.UI\.Common/Services/(TokenGate|ITokenStore|ISessionHost)\.cs$' || true)"
 if [ -n "$security_changed" ] && ! grep -qxF 'docs/threat-model.md' <<< "$changed"; then
   report "Authentication, authorization, hardening, identity or session code, or the web host's security headers, changed without a docs/threat-model.md update:"
   printf '%s\n' "$security_changed" | sed 's/^/  /'

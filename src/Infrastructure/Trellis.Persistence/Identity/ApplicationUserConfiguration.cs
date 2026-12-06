@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Trellis.Persistence.Identity;
@@ -13,5 +14,12 @@ internal sealed class ApplicationUserConfiguration : IEntityTypeConfiguration<Ap
     public const string UserNameIndexName = "UserNameIndex";
 
     public void Configure(EntityTypeBuilder<ApplicationUser> builder)
-        => builder.HasIndex(static user => user.NormalizedUserName).HasDatabaseName(UserNameIndexName).IsUnique();
+    {
+        builder.HasIndex(static user => user.NormalizedUserName).HasDatabaseName(UserNameIndexName).IsUnique();
+
+        // Identity saves the whole row as the scope loaded it (its store attaches the user and updates every column):
+        // a scope that loaded the account before a cut-off and then counted a wrong password would write the old epoch
+        // back, with a concurrency stamp the cut-off never changed. Only the cut-off's own conditional statements write it.
+        builder.Property(static user => user.SessionEpoch).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+    }
 }

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -32,7 +33,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         await RegisterAsync();
         var log = new CapturingLogger();
 
-        Result<AuthenticatedUser> signedIn = await SignInAsync(log, "wrong-password");
+        Result<VerifiedUser> signedIn = await SignInAsync(log, "wrong-password");
 
         signedIn.Error.ShouldBe(AuthErrors.InvalidCredentials);
         CapturedEntry entry = log.Entries.Where(static e => e.EventId.Id == 1105).ShouldHaveSingleItem();
@@ -47,7 +48,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         await RegisterAsync();
         var log = new CapturingLogger();
 
-        Result<AuthenticatedUser> signedIn = await SignInAsync(log, Password);
+        Result<VerifiedUser> signedIn = await SignInAsync(log, Password);
 
         signedIn.ShouldBeSuccess();
         CapturedEntry entry = log.Entries.Where(static e => e.EventId.Id == 1106).ShouldHaveSingleItem();
@@ -61,7 +62,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         await RegisterAsync();
         var log = new CapturingLogger();
 
-        Result<AuthenticatedUser> changed = await ChangePasswordAsync(log, "wrong-password");
+        Result<VerifiedUser> changed = await ChangePasswordAsync(log, "wrong-password");
 
         changed.Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect);
         changed.Error.ShouldNotBeNull().Type.ShouldBe(ErrorType.Validation);
@@ -74,14 +75,12 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
     public async Task A_count_identity_cannot_reset_leaves_the_change_standing_and_logs_event_1106()
     {
         Guid userId = await RegisterAsync();
-        IRefreshTokenStore store = Services.GetRequiredService<IRefreshTokenStore>();
-        await store.StoreAsync(userId, "hash-bookkeeping", Now.AddDays(7), TestContext.Current.CancellationToken);
-        (await Services.GetRequiredService<IUnitOfWork>().CommitAsync(TestContext.Current.CancellationToken)).ShouldBeSuccess();
+        await StoreSignedInTokenAsync(userId, "hash-bookkeeping");
         var log = new CapturingLogger();
 
-        Result<AuthenticatedUser> changed = await ChangePasswordAsync(log, Password);
+        Result<VerifiedUser> changed = await ChangePasswordAsync(log, Password);
 
-        changed.ShouldBeSuccess().Id.ShouldBe(userId);
+        changed.ShouldBeSuccess().User.Id.ShouldBe(userId);
         CapturedEntry entry = log.Entries.Where(static e => e.EventId.Id == 1106).ShouldHaveSingleItem();
         entry.Level.ShouldBe(LogLevel.Warning);
         entry.Message.ShouldContain(nameof(IdentityErrorDescriber.ConcurrencyFailure));
@@ -98,12 +97,10 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
     public async Task A_change_identity_refuses_to_save_is_a_500_that_changes_nothing_and_logs_event_1112_with_codes_only()
     {
         Guid userId = await RegisterAsync();
-        IRefreshTokenStore store = Services.GetRequiredService<IRefreshTokenStore>();
-        await store.StoreAsync(userId, "hash-unsaved", Now.AddDays(7), TestContext.Current.CancellationToken);
-        (await Services.GetRequiredService<IUnitOfWork>().CommitAsync(TestContext.Current.CancellationToken)).ShouldBeSuccess();
+        await StoreSignedInTokenAsync(userId, "hash-unsaved");
         var log = new CapturingLogger();
 
-        Result<AuthenticatedUser> changed;
+        Result<VerifiedUser> changed;
         using (IServiceScope scope = CreateScope())
         {
             changed = await new IdentityService(
@@ -126,7 +123,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         (await after.ServiceProvider.GetRequiredService<IIdentityService>()
             .ValidateCredentialsAsync(Email, Password, TestContext.Current.CancellationToken)).ShouldBeSuccess();
         (await after.ServiceProvider.GetRequiredService<IRefreshTokenStore>()
-            .ConsumeAsync("hash-unsaved", TestContext.Current.CancellationToken)).ShouldBeSuccess().ShouldBe(userId);
+            .ConsumeAsync("hash-unsaved", TestContext.Current.CancellationToken)).ShouldBeSuccess().UserId.ShouldBe(userId);
     }
 
     private async Task<Guid> RegisterAsync()
@@ -136,14 +133,25 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
             .ShouldBeSuccess();
     }
 
-    private async Task<Result<AuthenticatedUser>> SignInAsync(ILogger<IdentityService> logger, string password)
+    /// <summary>A sign-in's token, stored and committed at the account's session epoch as read now.</summary>
+    private async Task StoreSignedInTokenAsync(Guid userId, string tokenHash)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int epoch = await Services.GetRequiredService<AppDbContext>().Set<ApplicationUser>()
+            .Where(u => u.Id == userId).Select(static u => u.SessionEpoch).SingleAsync(ct);
+        await Services.GetRequiredService<IRefreshTokenStore>()
+            .StoreAsync(userId, tokenHash, Now.AddDays(7), new SessionOrigin(epoch, Now, AuthenticationMethods.Password), ct);
+        (await Services.GetRequiredService<IUnitOfWork>().CommitAsync(ct)).ShouldBeSuccess();
+    }
+
+    private async Task<Result<VerifiedUser>> SignInAsync(ILogger<IdentityService> logger, string password)
     {
         using IServiceScope scope = CreateScope();
         return await CountRefusingService(scope.ServiceProvider, logger)
             .ValidateCredentialsAsync(Email, password, TestContext.Current.CancellationToken);
     }
 
-    private async Task<Result<AuthenticatedUser>> ChangePasswordAsync(ILogger<IdentityService> logger, string currentPassword)
+    private async Task<Result<VerifiedUser>> ChangePasswordAsync(ILogger<IdentityService> logger, string currentPassword)
     {
         using IServiceScope scope = CreateScope();
         Guid userId = (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(Email)).ShouldNotBeNull().Id;

@@ -521,6 +521,24 @@ JSON
   if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
     fail "docs-drift.sh: the web host's headers changed with the threat model still drift (its record is left in .git/claude-hooks/docs-drift.last)"
   fi
+  # Api.Common's Http/CurrentUser.cs reads the access token's claims (the session epoch, auth_time and amr) that
+  # step-up decides on, which docs/threat-model.md answers for.
+  repo="$work/drift-current-user"
+  mkdir -p "$repo/scripts" "$repo/src/Presentation/Api/Acme.Api.Common/Http" "$repo/docs"
+  git init -q --template= "$repo"
+  cp "$root/scripts/check-docs-drift.sh" "$repo/scripts/"
+  printf 'namespace Acme;\n' > "$repo/src/Presentation/Api/Acme.Api.Common/Http/CurrentUser.cs"
+  project="$repo"
+  payload <<JSON
+{"session_id":"session-current-user","transcript_path":"$work/none.jsonl","cwd":"$repo","permission_mode":"default","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"$repo/src/Presentation/Api/Acme.Api.Common/Http/CurrentUser.cs","old_string":"a","new_string":"b","replace_all":false},"tool_response":{"success":true},"tool_use_id":"toolu_drift_current_user"}
+JSON
+  expect "the reader of the access token's claims changed without the threat model" docs-drift.sh remind "docs/threat-model.md"
+  printf '# Threat model\n' > "$repo/docs/threat-model.md"
+  expect "the reader of the access token's claims changed with the threat model" docs-drift.sh silent
+  cases=$((cases + 1))
+  if [ -e "$repo/.git/claude-hooks/docs-drift.last" ]; then
+    fail "docs-drift.sh: the reader of the access token's claims changed with the threat model still drifts (its record is left in .git/claude-hooks/docs-drift.last)"
+  fi
   # The web host's Components/Layout holds the reconnect dialog, whose markup docs/design-system.md quotes.
   repo="$work/drift-host-layout"
   mkdir -p "$repo/scripts" "$repo/src/Presentation/UI/Acme.UI.Web/Components/Layout" "$repo/docs"

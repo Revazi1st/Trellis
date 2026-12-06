@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
@@ -35,24 +37,31 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
 
     private readonly LostCommitAcknowledgement _lostAcknowledgement = new();
     private readonly FailingTransactionStart _failingStart = new();
+    private readonly RefusedCommit _refusedCommit = new();
+    private readonly EventLog _events = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
-    /// Both inert until a test arms one: then the next commit stands and its caller is told it timed out, or the next
-    /// transaction fails to start, before anything was written.
+    /// The interceptors inert until a test arms one: then the next commit stands and its caller is told it timed out, the
+    /// next transaction fails to start, before anything was written, or the next commit is refused, so the transaction
+    /// rolls back. The security events of the change and of the store reach one log.
     /// </summary>
     protected override void ConfigureServices(IServiceCollection services)
-        => services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_lostAcknowledgement, _failingStart));
+    {
+        services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_lostAcknowledgement, _failingStart, _refusedCommit));
+        services.AddSingleton<ILogger<IdentityService>>(_events);
+        services.AddSingleton<ILogger<RefreshTokenStore>>(_events);
+    }
 
     [Fact]
     public async Task A_changed_password_signs_in_and_the_old_one_does_not()
     {
         (string email, Guid userId) = await RegisterUserAsync("changed");
 
-        (await ChangeAsync(userId, Password, NewPassword)).ShouldBeSuccess().Id.ShouldBe(userId);
+        (await ChangeAsync(userId, Password, NewPassword)).ShouldBeSuccess().User.Id.ShouldBe(userId);
 
-        (await SignInAsync(email, NewPassword)).ShouldBeSuccess().Id.ShouldBe(userId);
+        (await SignInAsync(email, NewPassword)).ShouldBeSuccess().User.Id.ShouldBe(userId);
         (await SignInAsync(email, Password)).Error.ShouldBe(AuthErrors.InvalidCredentials);
     }
 
@@ -73,10 +82,10 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         // Both of the user's tokens are dead, and presenting them is no replay: the pair stored afterwards rotates.
         (await ConsumeAsync("hash-laptop")).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
         (await ConsumeAsync("hash-phone")).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
-        (await ConsumeAsync("hash-after")).ShouldBeSuccess().ShouldBe(userId);
+        (await ConsumeAsync("hash-after")).ShouldBeSuccess().UserId.ShouldBe(userId);
 
         // Another user's session is not touched.
-        (await ConsumeAsync("hash-other")).ShouldBeSuccess().ShouldBe(otherId);
+        (await ConsumeAsync("hash-other")).ShouldBeSuccess().UserId.ShouldBe(otherId);
     }
 
     /// <summary>
@@ -106,7 +115,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         (await SignInAsync(email, NewPassword)).Error.ShouldBe(AuthErrors.InvalidCredentials);
 
         // Neither the refusals nor the lockout touched the user's sessions.
-        (await ConsumeAsync("hash-kept")).ShouldBeSuccess().ShouldBe(userId);
+        (await ConsumeAsync("hash-kept")).ShouldBeSuccess().UserId.ShouldBe(userId);
     }
 
     [Fact]
@@ -171,7 +180,68 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         // The password Identity saved and the revocation that ran went back together.
         (await SignInAsync(email, Password)).ShouldBeSuccess();
         (await SignInAsync(email, NewPassword)).Error.ShouldBe(AuthErrors.InvalidCredentials);
-        (await ConsumeAsync("hash-live")).ShouldBeSuccess().ShouldBe(userId);
+        (await ConsumeAsync("hash-live")).ShouldBeSuccess().UserId.ShouldBe(userId);
+    }
+
+    /// <summary>
+    /// The cut-off runs inside the change's transaction, so it is the change that records it, after its commit: event
+    /// 1114 beside 1109, with the epoch the change moved to. A change rolled back after its cut-off ran records none, and
+    /// leaves the epoch where it was.
+    /// </summary>
+    [Fact]
+    public async Task A_change_records_its_cut_off_after_its_commit_and_one_rolled_back_records_none()
+    {
+        (_, Guid userId) = await RegisterUserAsync("recorded");
+        await StoreAsync(userId, "hash-live");
+        int epoch = await EpochOfAsync(userId);
+
+        using (IServiceScope scope = CreateScope())
+        {
+            IServiceProvider services = scope.ServiceProvider;
+            var identityService = new IdentityService(
+                services.GetRequiredService<AppDbContext>(),
+                services.GetRequiredService<UserManager<ApplicationUser>>(),
+                services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
+                new RevokingThenFailingStore(services.GetRequiredService<IRefreshTokenStore>()),
+                _events);
+
+            await Should.ThrowAsync<InvalidOperationException>(() => identityService.ChangePasswordAsync(userId, Password, NewPassword, Ct));
+        }
+
+        _events.Entries.ShouldNotContain(static e => e.EventId.Id == 1114, "a cut-off that was rolled back is no cut-off");
+        (await EpochOfAsync(userId)).ShouldBe(epoch);
+
+        (await ChangeAsync(userId, Password, NewPassword)).ShouldBeSuccess().SessionEpoch.ShouldBe(epoch + 1);
+
+        EventLogEntry ended = _events.Entries.Where(static e => e.EventId is { Id: 1114, Name: "SessionsEnded" }).ShouldHaveSingleItem();
+        ended.Level.ShouldBe(LogLevel.Information);
+        ended.Message.ShouldContain("Sessions ended for user", Case.Sensitive);
+        ended.Message.ShouldContain($"session epoch {epoch + 1}", Case.Sensitive);
+        ended.Message.ShouldContain("revoked 1 refresh tokens", Case.Sensitive);
+        _events.Entries.Where(static e => e.EventId is { Id: 1109, Name: "PasswordChanged" }).ShouldHaveSingleItem();
+    }
+
+    /// <summary>
+    /// The rollback that comes after the cut-off has returned to the change, at the commit itself: the commit is refused,
+    /// so the transaction rolls back. The change records neither its cut-off (1114) nor itself (1109), and leaves the
+    /// epoch, the live token and the old password as they were.
+    /// </summary>
+    [Fact]
+    public async Task A_change_whose_commit_is_refused_after_its_cut_off_records_none()
+    {
+        (string email, Guid userId) = await RegisterUserAsync("refused-commit");
+        await StoreAsync(userId, "hash-live");
+        int epoch = await EpochOfAsync(userId);
+
+        _refusedCommit.Arm();
+        await Should.ThrowAsync<InvalidOperationException>(() => ChangeAsync(userId, Password, NewPassword));
+
+        _refusedCommit.Fired.ShouldBeTrue("the change reached its commit, after its cut-off ran");
+        _events.Entries.ShouldNotContain(static e => e.EventId.Id == 1114, "a cut-off that was rolled back is no cut-off");
+        _events.Entries.ShouldNotContain(static e => e.EventId.Id == 1109, "a change that was rolled back is no change");
+        (await EpochOfAsync(userId)).ShouldBe(epoch);
+        (await ConsumeAsync("hash-live")).ShouldBeSuccess().UserId.ShouldBe(userId);
+        (await SignInAsync(email, Password)).ShouldBeSuccess();
     }
 
     [Fact]
@@ -179,7 +249,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
     {
         (string email, Guid userId) = await RegisterUserAsync("stale");
 
-        Result<AuthenticatedUser> changed;
+        Result<VerifiedUser> changed;
         using (IServiceScope scope = CreateScope())
         {
             IServiceProvider services = scope.ServiceProvider;
@@ -242,19 +312,24 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
     /// The case the execution strategy's retry would get wrong on its own: the commit stood and its acknowledgement
     /// was lost, so the retried attempt finds the new password in force and the current one wrong. It counts nothing,
     /// revokes again and answers the success the change was, so the caller is not told a false "incorrect". The token
-    /// stored between the commit and the retry is what shows the second revocation: the first one never saw it.
+    /// stored between the commit and the retry is what shows the second revocation: the first one never saw it. The
+    /// retried attempt moves the cut-off a second time, and the pair the change answers is issued at that epoch.
     /// </summary>
     [Fact]
     public async Task A_change_whose_commit_was_not_acknowledged_is_answered_as_the_success_it_was_and_counts_nothing()
     {
         (string email, Guid userId) = await RegisterUserAsync("retried");
         await StoreAsync(userId, "hash-before");
+        int epoch = await EpochOfAsync(userId);
 
         _lostAcknowledgement.Arm(beforeTheFault: () => StoreAsync(userId, "hash-between"));
-        Result<AuthenticatedUser> changed = await ChangeAsync(userId, Password, NewPassword);
+        Result<VerifiedUser> changed = await ChangeAsync(userId, Password, NewPassword);
 
         _lostAcknowledgement.Fired.ShouldBeTrue("the commit's acknowledgement was lost once, so the strategy retried");
-        changed.ShouldBeSuccess().Id.ShouldBe(userId);
+        VerifiedUser verified = changed.ShouldBeSuccess();
+        verified.User.Id.ShouldBe(userId);
+        verified.SessionEpoch.ShouldBe(epoch + 2, "each attempt that reached its commit moved the cut-off");
+        verified.SessionEpoch.ShouldBe(await EpochOfAsync(userId));
         (await AccessFailedCountAsync(userId)).ShouldBe(0);
         (await ConsumeAsync("hash-before")).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
         (await ConsumeAsync("hash-between")).Error.ShouldBe(
@@ -274,12 +349,12 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         await StoreAsync(userId, "hash-kept");
 
         _failingStart.Arm();
-        Result<AuthenticatedUser> changed = await ChangeAsync(userId, WrongPassword, NewPassword);
+        Result<VerifiedUser> changed = await ChangeAsync(userId, WrongPassword, NewPassword);
 
         _failingStart.Fired.ShouldBeTrue("the first attempt's transaction failed to start, so the strategy retried");
         changed.Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect);
         (await AccessFailedCountAsync(userId)).ShouldBe(1);
-        (await ConsumeAsync("hash-kept")).ShouldBeSuccess().ShouldBe(userId);
+        (await ConsumeAsync("hash-kept")).ShouldBeSuccess().UserId.ShouldBe(userId);
         (await SignInAsync(email, Password)).ShouldBeSuccess();
     }
 
@@ -295,13 +370,13 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         await StoreAsync(userId, "hash-kept");
 
         _failingStart.Arm();
-        Result<AuthenticatedUser> changed = await ChangeAsync(userId, WrongPassword, Password);
+        Result<VerifiedUser> changed = await ChangeAsync(userId, WrongPassword, Password);
 
         _failingStart.Fired.ShouldBeTrue("the first attempt's transaction failed to start, so the strategy retried");
         changed.IsFailure.ShouldBeTrue("no attempt of this call reached a commit, so the wrong current password is a wrong one");
         changed.Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect);
         (await AccessFailedCountAsync(userId)).ShouldBe(1);
-        (await ConsumeAsync("hash-kept")).ShouldBeSuccess().ShouldBe(userId);
+        (await ConsumeAsync("hash-kept")).ShouldBeSuccess().UserId.ShouldBe(userId);
         (await SignInAsync(email, Password)).ShouldBeSuccess();
     }
 
@@ -316,7 +391,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         (string email, Guid userId) = await RegisterUserAsync("retried-replaced");
 
         _lostAcknowledgement.Arm(beforeTheFault: async () => (await ChangeAsync(userId, NewPassword, ThirdPassword)).ShouldBeSuccess());
-        Result<AuthenticatedUser> changed = await ChangeAsync(userId, Password, NewPassword);
+        Result<VerifiedUser> changed = await ChangeAsync(userId, Password, NewPassword);
 
         _lostAcknowledgement.Fired.ShouldBeTrue("the commit's acknowledgement was lost once, so the strategy retried");
         changed.IsFailure.ShouldBeTrue("the password this call set is no longer the one in force, so its retry is no lost success");
@@ -348,30 +423,39 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         return (email, userId);
     }
 
-    private async Task<Result<AuthenticatedUser>> ChangeAsync(Guid userId, string current, string next)
+    private async Task<Result<VerifiedUser>> ChangeAsync(Guid userId, string current, string next)
     {
         using IServiceScope scope = CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IIdentityService>().ChangePasswordAsync(userId, current, next, Ct);
     }
 
-    private async Task<Result<AuthenticatedUser>> SignInAsync(string email, string password)
+    private async Task<Result<VerifiedUser>> SignInAsync(string email, string password)
     {
         using IServiceScope scope = CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IIdentityService>().ValidateCredentialsAsync(email, password, Ct);
     }
 
-    /// <summary>A token stored and committed, as a sign-in's unit of work leaves it.</summary>
+    /// <summary>A token stored and committed, as a sign-in's unit of work leaves it: at the account's epoch as read now.</summary>
     private async Task StoreAsync(Guid userId, string tokenHash)
     {
+        var origin = new SessionOrigin(await EpochOfAsync(userId), Now, AuthenticationMethods.Password);
         using IServiceScope scope = CreateScope();
-        await scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>().StoreAsync(userId, tokenHash, Now.AddDays(7), Ct);
+        await scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>().StoreAsync(userId, tokenHash, Now.AddDays(7), origin, Ct);
         (await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(Ct)).ShouldBeSuccess();
     }
 
-    private async Task<Result<Guid>> ConsumeAsync(string tokenHash)
+    private async Task<Result<ConsumedRefreshToken>> ConsumeAsync(string tokenHash)
     {
         using IServiceScope scope = CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>().ConsumeAsync(tokenHash, Ct);
+    }
+
+    /// <summary>The account's session epoch as the database holds it, by projection.</summary>
+    private async Task<int> EpochOfAsync(Guid userId)
+    {
+        using IServiceScope scope = CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>().Set<ApplicationUser>()
+            .Where(u => u.Id == userId).Select(static u => u.SessionEpoch).SingleAsync(Ct);
     }
 
     private async Task EndLockoutAsync(Guid userId)
@@ -389,23 +473,48 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         return await users.GetAccessFailedCountAsync((await users.FindByIdAsync(userId.ToString())).ShouldNotBeNull());
     }
 
-    /// <summary>The real store, except that revoking everything runs and then fails: a fault between the password and the commit.</summary>
+    /// <summary>The real store, except that a cut-off runs and then fails: a fault between the password and the commit.</summary>
     private sealed class RevokingThenFailingStore(IRefreshTokenStore inner) : IRefreshTokenStore
     {
-        public Task StoreAsync(Guid userId, string tokenHash, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken)
-            => inner.StoreAsync(userId, tokenHash, expiresAtUtc, cancellationToken);
+        public Task StoreAsync(Guid userId, string tokenHash, DateTimeOffset expiresAtUtc, SessionOrigin origin, CancellationToken cancellationToken)
+            => inner.StoreAsync(userId, tokenHash, expiresAtUtc, origin, cancellationToken);
 
-        public Task<Result<Guid>> ConsumeAsync(string tokenHash, CancellationToken cancellationToken)
+        public Task<Result<ConsumedRefreshToken>> ConsumeAsync(string tokenHash, CancellationToken cancellationToken)
             => inner.ConsumeAsync(tokenHash, cancellationToken);
 
         public Task RevokeAsync(string tokenHash, CancellationToken cancellationToken)
             => inner.RevokeAsync(tokenHash, cancellationToken);
 
-        public async Task<int> RevokeAllAsync(Guid userId, CancellationToken cancellationToken)
+        public async Task<SessionCutOff> RevokeAllAsync(Guid userId, CancellationToken cancellationToken)
         {
-            await inner.RevokeAllAsync(userId, cancellationToken);
+            _ = await inner.RevokeAllAsync(userId, cancellationToken);   // what it answered never reaches anyone: the fault follows
             throw new InvalidOperationException("Simulated: the revocation ran and the request failed before its commit.");
         }
+
+        public async Task<SessionCutOff> RevokeAllInTransactionAsync(Guid userId, CancellationToken cancellationToken)
+        {
+            _ = await inner.RevokeAllInTransactionAsync(userId, cancellationToken);   // as above
+            throw new InvalidOperationException("Simulated: the revocation ran and the request failed before its commit.");
+        }
+    }
+
+    private sealed record EventLogEntry(LogLevel Level, EventId EventId, string Message);
+
+    /// <summary>The security events the change and the store write, in the order written.</summary>
+    private sealed class EventLog : ILogger<IdentityService>, ILogger<RefreshTokenStore>
+    {
+        private readonly ConcurrentQueue<EventLogEntry> _entries = new();
+
+        public IReadOnlyList<EventLogEntry> Entries => [.. _entries];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => _entries.Enqueue(new EventLogEntry(logLevel, eventId, formatter(state, exception)));
     }
 
     /// <summary>
@@ -484,6 +593,32 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
             }
 
             await base.TransactionCommittedAsync(transaction, eventData, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Refuses the next commit with a fault no strategy retries, so the transaction rolls back when it is disposed: a
+    /// rollback that comes after everything before the commit has run.
+    /// </summary>
+    private sealed class RefusedCommit : DbTransactionInterceptor
+    {
+        private int _armed;
+        private int _fired;
+
+        public bool Fired => Volatile.Read(ref _fired) == 1;
+
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                Volatile.Write(ref _fired, 1);
+                throw new InvalidOperationException("Simulated: the commit was refused.");
+            }
+
+            return base.TransactionCommittingAsync(transaction, eventData, result, cancellationToken);
         }
     }
 

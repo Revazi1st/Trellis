@@ -63,26 +63,33 @@ internal static partial class SecurityEventLog
 
     /// <summary>
     /// A refresh token that had already been rotated was presented again: either it was stolen, or a client lost the
-    /// answer to its refresh and retried. Every outstanding token of the user was revoked; the count is how many. A
-    /// count of 0 is no all-clear: a refresh whose new token was not saved yet escapes the revocation, and the next
-    /// presentation of the same rotated token is this event again.
+    /// answer to its refresh and retried, or the server retried a consume whose acknowledgement was lost. Written every
+    /// time such a token is presented, whatever its epoch. "Ended every session: True" when this presentation moved the
+    /// account's cut-off (the account was still at the token's epoch): every session of the user that began before is
+    /// over, a refresh in flight included. "False" when an earlier cut-off had already ended the token's epoch: nothing
+    /// that began since is touched. The count is how many tokens of an earlier epoch were still unmarked and are marked
+    /// revoked now (a successor saved late among them); a count of 0 with True is a replay that found nothing saved yet,
+    /// which ended the chain all the same. After a statement the server retried, its acknowledgement lost, the flag or
+    /// the count can understate; a False with no earlier 1114 or 1107 True for the user is a move that went unrecorded:
+    /// a statement retried after its acknowledgement was lost, or a fault between the move and its record.
     /// </summary>
     [LoggerMessage(EventId = 1107, EventName = "RefreshTokenReplayDetected", Level = LogLevel.Warning,
-        Message = "Refresh-token replay detected for user {UserId}; revoked {RevokedCount} outstanding sessions")]
-    public static partial void RefreshTokenReplayDetected(ILogger logger, Guid userId, int revokedCount);
+        Message = "Refresh-token replay detected for user {UserId}; revoked {RevokedCount} outstanding sessions (ended every session: {EndedSessions})")]
+    public static partial void RefreshTokenReplayDetected(ILogger logger, Guid userId, int revokedCount, bool endedSessions);
 
     /// <summary>
-    /// A revoked refresh token was presented: one its owner gave up (a logout, a sign-out everywhere, a password
-    /// change), or one a replay revoked. A rotated token is never revoked, so this is what a browser that was signed
-    /// out elsewhere presents in normal use; repeated for one user, it is someone holding a token they should not.
+    /// A revoked refresh token was presented: one its owner gave up (a logout), or one marked after a cut-off (a sign-out
+    /// everywhere, a password change, a replay). A rotated token is never revoked. After a cut-off this is what a browser
+    /// that was signed out elsewhere presents; repeated for one user, it is someone holding a token they should not.
     /// </summary>
     [LoggerMessage(EventId = 1108, EventName = "RevokedRefreshTokenPresented", Level = LogLevel.Information,
         Message = "A revoked refresh token was presented for user {UserId}")]
     public static partial void RevokedRefreshTokenPresented(ILogger logger, Guid userId);
 
     /// <summary>
-    /// The password was changed: the new hash, its security stamp and the revocation of the user's live refresh tokens
-    /// committed together; the count is how many it revoked. The caller is given a new pair after it. An attempt retried
+    /// The password was changed: the new hash, its security stamp and the account's session cut-off (event 1114, written
+    /// beside this one after the commit) committed together; the count is how many refresh tokens the cut-off marked
+    /// revoked. The caller is given a new pair after it, at the epoch the cut-off answered. An attempt retried
     /// after its commit was acknowledged writes it again, with what the retry revoked (usually none), so two lines can
     /// be one change.
     /// </summary>
@@ -106,6 +113,29 @@ internal static partial class SecurityEventLog
     [LoggerMessage(EventId = 1112, EventName = "PasswordChangeNotSaved", Level = LogLevel.Warning,
         Message = "Password change for user {UserId} was not saved: Identity refused the update ({IdentityErrorCodes})")]
     public static partial void PasswordChangeNotSaved(ILogger logger, Guid userId, string identityErrorCodes);
+
+    /// <summary>
+    /// A refresh token that carries no marker and has not expired was refused because its chain began before the
+    /// account's cut-off: a successor or a sign-in saved after a sign-out everywhere, a password change or a replay moved
+    /// the cut-off and marked the tokens it found (a refresh or a sign-in in flight at that instant), whose session
+    /// ended with it. No working client produces it outside such a race, or after an operator moved the epoch by hand.
+    /// Nothing else is revoked.
+    /// </summary>
+    [LoggerMessage(EventId = 1113, EventName = "RefreshTokenOfAnEndedSessionPresented", Level = LogLevel.Warning,
+        Message = "A refresh token of an ended session was presented for user {UserId}")]
+    public static partial void RefreshTokenOfAnEndedSessionPresented(ILogger logger, Guid userId);
+
+    /// <summary>
+    /// A deliberate cut-off: the account's session epoch moved, which ended every session of the user that began before,
+    /// a refresh in flight included; the count is how many unmarked tokens were marked revoked. A sign-out everywhere
+    /// writes it as it happens; a cut-off inside a transaction (a password change, beside 1109) is written by its caller
+    /// after the commit, so a change that was rolled back writes none. A password change retried after a commit whose
+    /// acknowledgement was lost moves the epoch again, and the line is the last attempt's. After a statement the server
+    /// retried, its acknowledgement lost, the count can understate: the retry finds marked what the first run marked.
+    /// </summary>
+    [LoggerMessage(EventId = 1114, EventName = "SessionsEnded", Level = LogLevel.Information,
+        Message = "Sessions ended for user {UserId}; session epoch {SessionEpoch}, revoked {RevokedCount} refresh tokens")]
+    public static partial void SessionsEnded(ILogger logger, Guid userId, int sessionEpoch, int revokedCount);
 
     /// <summary>
     /// Every control character left after <see cref="string.ReplaceLineEndings(string)"/> (the sanitiser the analysers

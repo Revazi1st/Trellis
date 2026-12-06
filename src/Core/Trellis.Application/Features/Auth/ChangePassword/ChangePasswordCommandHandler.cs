@@ -20,10 +20,10 @@ internal sealed class ChangePasswordCommandHandler(
             return Result.Failure<AuthTokens>(AuthErrors.InvalidCredentials);
         }
 
-        // One unit in the port: the new hash, the new security stamp and the revocation of every live
-        // refresh token of the user commit together or not at all. The handler knows which member it passed, so
-        // it is the one that names the field.
-        Result<AuthenticatedUser> changed = (await identityService.ChangePasswordAsync(
+        // One unit in the port: the new hash, the new security stamp and the account's session cut-off
+        // commit together or not at all. The handler knows which member it passed, so it is the one that
+        // names the field.
+        Result<VerifiedUser> changed = (await identityService.ChangePasswordAsync(
                 userId, command.CurrentPassword, command.NewPassword, cancellationToken))
             .AtField(nameof(command.CurrentPassword), AuthErrors.CurrentPasswordIncorrect)
             .AtField(nameof(command.NewPassword), AuthErrors.PasswordRejected);
@@ -33,9 +33,12 @@ internal sealed class ChangePasswordCommandHandler(
             return Result.Failure<AuthTokens>(changed.Error);
         }
 
-        // The pair that keeps this caller signed in. Issued after the revocation, so it is not among the
-        // tokens the change revoked; saved by the command's unit of work, like a sign-in's.
+        // The pair that keeps this caller signed in: a new chain at the epoch the change's cut-off answered,
+        // so it is not among the sessions the change ended, signed in now by the password just verified and
+        // by nothing else, whatever the caller's session had. Saved by the command's unit of work, like a
+        // sign-in's.
+        var origin = new SessionOrigin(changed.Value.SessionEpoch, timeProvider.GetUtcNow(), changed.Value.Methods);
         return await TokenIssuer.IssueAsync(
-            changed.Value, tokenProvider, refreshTokenStore, timeProvider, options, cancellationToken);
+            changed.Value.User, origin, tokenProvider, refreshTokenStore, timeProvider, options, cancellationToken);
     }
 }

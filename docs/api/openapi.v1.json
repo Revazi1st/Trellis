@@ -1084,7 +1084,7 @@
           "Auth"
         ],
         "summary": "Change the caller's password and revoke every live refresh token they hold",
-        "description": "Verifies the current password (a wrong one counts toward the account lockout), sets the new one and revokes every live refresh token of the caller, then returns a new access + refresh token pair so that this client stays signed in. Access tokens issued earlier stay valid until they expire. The endpoint asks for no permission: its 403 is a locked account, Auth.AccountLockedOut. Rate limited more strictly than the rest of the API, per user.",
+        "description": "Verifies the current password (a wrong one counts toward the account lockout), sets the new one and ends every session of the caller, a refresh in flight included (every live refresh token is revoked), then returns a new access + refresh token pair so that this client stays signed in. Access tokens issued earlier stay valid until they expire, except on the endpoints that ask for a recent sign-in. On an account with a second factor it asks for a recent sign-in made with that factor (401 Auth.StepUpRequired with an insufficient_user_authentication challenge); on any other the current password is the proof. An access token issued before the account's sessions were last ended is answered 401 Auth.Unauthenticated. The endpoint asks for no permission: its 403 is a locked account, Auth.AccountLockedOut. Rate limited more strictly than the rest of the API, per user.",
         "operationId": "ChangePassword",
         "requestBody": {
           "content": {
@@ -1139,6 +1139,73 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/step-up": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Say what the caller's session satisfies of step-up",
+        "description": "Answers whether the caller's session holds a recent sign-in, made with the second factor when the account has one (recentSignIn), whether it satisfies the endpoints that ask for the second factor only when one is enrolled (secondFactorIfEnrolled), the window in seconds (maxAgeSeconds) and the ways this account can step up (factors), so a client can ask before it shows a form. A refresh does not renew a sign-in. An access token issued before the account's sessions were last ended is answered 401 Auth.Unauthenticated with an invalid_token challenge.",
+        "operationId": "GetStepUpStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1312,13 +1379,100 @@
         }
       }
     },
+    "/api/v1/auth/reauthenticate": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Prove again who you are and get a fresh token pair",
+        "description": "Verifies the signed-in caller's password again and returns a new access + refresh token pair: a new session, signed in now, which satisfies step-up (the endpoints that change the account itself answer 401 Auth.StepUpRequired with an insufficient_user_authentication challenge to a sign-in that is not recent). A wrong password is a 400 Auth.CurrentPasswordIncorrect at the field password and counts toward the account lockout; its 403 is a locked account, Auth.AccountLockedOut. The session the caller held is not ended: a client that replaces it logs the old one out. Rate limited more strictly than the rest of the API, per user.",
+        "operationId": "Reauthenticate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReauthenticateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or the request could not be read; `errors[]` names each offending field (`field` is null for a whole-request error).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/v1/auth/refresh": {
       "post": {
         "tags": [
           "Auth"
         ],
         "summary": "Rotate a refresh token for a new token pair",
-        "description": "Exchanges a refresh token for a new token pair. Refresh tokens are single-use: presenting a consumed one is treated as a replay and revokes every outstanding token for that user.",
+        "description": "Exchanges a refresh token for a new token pair. Refresh tokens are single-use; presenting a consumed one is treated as a replay: it ends every session of that user that began before, once.",
         "operationId": "Refresh",
         "requestBody": {
           "content": {
@@ -1472,7 +1626,7 @@
           "Auth"
         ],
         "summary": "Sign out everywhere: invalidate all of the caller's refresh tokens",
-        "description": "Invalidates every live refresh token belonging to the caller, signing them out on all devices. Use after a suspected token compromise; changing the password does it by itself.",
+        "description": "Ends every session of the caller, on all devices and this one included: the account's sessions end at a cut-off, which also ends a refresh in flight, and every live refresh token is revoked. Needs a recent sign-in (within Authentication:StepUpMinutes, made with the second factor when the account has one), else 401 Auth.StepUpRequired with an insufficient_user_authentication challenge; an access token issued before the account's sessions were last ended is answered 401 Auth.Unauthenticated. Use after a suspected token compromise; changing the password does it by itself.",
         "operationId": "RevokeSessions",
         "responses": {
           "204": {
@@ -1910,6 +2064,18 @@
         },
         "description": "RFC 9457 problem document (ADR-0024): every 4xx/5xx response. Branch on `code` (`type` is `urn:problem-type:{code}`); `title` and `detail` are for people; `errors[]` is present on a 400 produced from a Result and on a 400 whose body held a value of the wrong type or a string holding U+0000 (`Request.InvalidValue`), absent otherwise; `correlationId` equals the X-Correlation-ID response header."
       },
+      "ReauthenticateRequest": {
+        "required": [
+          "password"
+        ],
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "description": "The signed-in caller's password, sent again to satisfy step-up."
+      },
       "RefreshRequest": {
         "required": [
           "refreshToken"
@@ -1947,6 +2113,38 @@
             "format": "uuid"
           }
         }
+      },
+      "StepUpStatusResponse": {
+        "required": [
+          "recentSignIn",
+          "secondFactorIfEnrolled",
+          "maxAgeSeconds",
+          "factors"
+        ],
+        "type": "object",
+        "properties": {
+          "recentSignIn": {
+            "type": "boolean"
+          },
+          "secondFactorIfEnrolled": {
+            "type": "boolean"
+          },
+          "maxAgeSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "factors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "What the caller's session satisfies of step-up: a recent sign-in (by the second factor when the account has one),\na second factor if one is enrolled, the window in seconds, and the ways this account can step up."
       },
       "TokenResponse": {
         "required": [

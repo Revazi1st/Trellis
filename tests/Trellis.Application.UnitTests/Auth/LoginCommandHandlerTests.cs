@@ -32,8 +32,8 @@ public sealed class LoginCommandHandlerTests
     public async Task Valid_credentials_mint_tokens_and_store_hashed_refresh_token()
     {
         _identity.ValidateCredentialsAsync("member@acme.com", "pw", Arg.Any<CancellationToken>())
-            .Returns(Result.Success(User));
-        _tokens.CreateAccessToken(User).Returns("access-token");
+            .Returns(Result.Success(new VerifiedUser(User, 0, AuthenticationMethods.Password)));
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("access-token");
         _tokens.CreateRefreshToken().Returns("refresh-token");
         _tokens.HashRefreshToken("refresh-token").Returns("hashed");
 
@@ -45,21 +45,43 @@ public sealed class LoginCommandHandlerTests
         result.Value.RefreshToken.ShouldBe("refresh-token");
         result.Value.ExpiresInSeconds.ShouldBe(15 * 60);
         await _refreshStore.Received(1).StoreAsync(
-            User.Id, "hashed", Now.AddDays(7), Arg.Any<CancellationToken>());
+            User.Id, "hashed", Now.AddDays(7), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// A sign-in begins a new chain: the epoch the port read with the password, the handler's clock, and the methods the
+    /// port verified. The access token and the stored refresh token say the same.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_begins_a_chain_with_what_the_port_verified_at_the_handlers_clock()
+    {
+        _identity.ValidateCredentialsAsync("member@acme.com", "pw", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new VerifiedUser(User, 4, AuthenticationMethods.Password)));
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("access-token");
+        _tokens.CreateRefreshToken().Returns("refresh-token");
+        _tokens.HashRefreshToken("refresh-token").Returns("hashed");
+        _time.Advance(TimeSpan.FromMinutes(3));
+
+        (await CreateHandler().Handle(new LoginCommand("member@acme.com", "pw"), TestContext.Current.CancellationToken))
+            .ShouldBeSuccess();
+
+        var expected = new SessionOrigin(4, Now.AddMinutes(3), AuthenticationMethods.Password);
+        _tokens.Received(1).CreateAccessToken(User, expected);
+        await _refreshStore.Received(1).StoreAsync(User.Id, "hashed", Arg.Any<DateTimeOffset>(), expected, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Invalid_credentials_fail_without_minting_or_storing_anything()
     {
         _identity.ValidateCredentialsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AuthenticatedUser>(AuthErrors.InvalidCredentials));
+            .Returns(Result.Failure<VerifiedUser>(AuthErrors.InvalidCredentials));
 
         var result = await CreateHandler().Handle(
             new LoginCommand("member@acme.com", "wrong"), TestContext.Current.CancellationToken);
 
         result.Error.ShouldBe(AuthErrors.InvalidCredentials);
-        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!);
+        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!, default!);
         await _refreshStore.DidNotReceiveWithAnyArgs().StoreAsync(
-            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
     }
 }

@@ -32,6 +32,15 @@ public static class AuthErrors
     public static readonly Error PasswordRejected =
         Error.Validation("Auth.PasswordRejected", "The new password cannot be used.");
 
+    /// <summary>
+    /// Step-up's refusal: the caller's session is current, but its sign-in is not recent enough, or not made with the
+    /// account's second factor, for a change to the account itself. Written by the endpoint filter alone, with RFC
+    /// 9470's challenge beside it (<c>insufficient_user_authentication</c>); a refresh would not help, since a refresh
+    /// does not renew a sign-in, so the client signs in again (<c>POST /auth/reauthenticate</c>).
+    /// </summary>
+    public static readonly Error StepUpRequired =
+        Error.Unauthorized("Auth.StepUpRequired", "Confirm that it is you: sign in again to continue.");
+
     /// <summary>Identity refused the update for a reason the caller cannot fix: a fault on our side, 500.</summary>
     public static readonly Error PasswordChangeFailed =
         Error.Failure("Auth.PasswordChangeFailed", "The password could not be changed. Try again later.");

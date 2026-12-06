@@ -28,13 +28,15 @@ public sealed class RefreshTokenCommandHandlerTests
 
     private RefreshTokenCommandHandler CreateHandler() => new(_identity, _tokens, _refreshStore, _time, _options);
 
+    private static readonly SessionOrigin Origin = new(0, Now.AddHours(-1), AuthenticationMethods.Password);
+
     [Fact]
     public async Task Valid_token_is_consumed_and_a_fresh_pair_is_issued()
     {
         _tokens.HashRefreshToken("presented").Returns("hashed");
-        _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(User.Id));
+        _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(new ConsumedRefreshToken(User.Id, Origin)));
         _identity.GetUserAsync(User.Id, Arg.Any<CancellationToken>()).Returns(Result.Success(User));
-        _tokens.CreateAccessToken(User).Returns("new-access");
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("new-access");
         _tokens.CreateRefreshToken().Returns("new-refresh");
         _tokens.HashRefreshToken("new-refresh").Returns("new-hashed");
 
@@ -44,7 +46,29 @@ public sealed class RefreshTokenCommandHandlerTests
         result.ShouldBeSuccess();
         result.Value.AccessToken.ShouldBe("new-access");
         await _refreshStore.Received(1).ConsumeAsync("hashed", Arg.Any<CancellationToken>());
-        await _refreshStore.Received(1).StoreAsync(User.Id, "new-hashed", Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+        await _refreshStore.Received(1).StoreAsync(User.Id, "new-hashed", Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// The new pair carries the consumed token's origin, all of it: not the handler's clock (hours later here), and
+    /// nothing read from the account now. A successor saved after a cut-off then carries the epoch the cut-off ended.
+    /// </summary>
+    [Fact]
+    public async Task The_new_token_inherits_the_consumed_tokens_origin()
+    {
+        var origin = new SessionOrigin(3, Now.AddHours(-5), AuthenticationMethods.Password | AuthenticationMethods.OneTimePassword | AuthenticationMethods.MultipleFactors);
+        _tokens.HashRefreshToken("presented").Returns("hashed");
+        _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(new ConsumedRefreshToken(User.Id, origin)));
+        _identity.GetUserAsync(User.Id, Arg.Any<CancellationToken>()).Returns(Result.Success(User));
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("new-access");
+        _tokens.CreateRefreshToken().Returns("new-refresh");
+        _tokens.HashRefreshToken("new-refresh").Returns("new-hashed");
+
+        (await CreateHandler().Handle(new RefreshTokenCommand("presented"), TestContext.Current.CancellationToken))
+            .ShouldBeSuccess();
+
+        _tokens.Received(1).CreateAccessToken(User, origin);
+        await _refreshStore.Received(1).StoreAsync(User.Id, "new-hashed", Arg.Any<DateTimeOffset>(), origin, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -52,7 +76,7 @@ public sealed class RefreshTokenCommandHandlerTests
     {
         _tokens.HashRefreshToken(Arg.Any<string>()).Returns("hashed");
         _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<Guid>(AuthErrors.InvalidRefreshToken));
+            .Returns(Result.Failure<ConsumedRefreshToken>(AuthErrors.InvalidRefreshToken));
 
         var result = await CreateHandler().Handle(
             new RefreshTokenCommand("stale"), TestContext.Current.CancellationToken);
@@ -60,14 +84,14 @@ public sealed class RefreshTokenCommandHandlerTests
         result.Error.ShouldBe(AuthErrors.InvalidRefreshToken);
         await _identity.DidNotReceiveWithAnyArgs().GetUserAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
         await _refreshStore.DidNotReceiveWithAnyArgs().StoreAsync(
-            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task A_valid_token_whose_user_is_gone_is_the_same_opaque_rejection()
     {
         _tokens.HashRefreshToken(Arg.Any<string>()).Returns("hashed");
-        _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(User.Id));
+        _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(new ConsumedRefreshToken(User.Id, Origin)));
         _identity.GetUserAsync(User.Id, Arg.Any<CancellationToken>())
             .Returns(Result.Failure<AuthenticatedUser>(Error.NotFound("Auth.UserNotFound", "No such user.")));
 
@@ -77,6 +101,6 @@ public sealed class RefreshTokenCommandHandlerTests
         // Not a 404 naming the user: the caller learns only that the token is no good.
         result.Error.ShouldBe(AuthErrors.InvalidRefreshToken);
         await _refreshStore.DidNotReceiveWithAnyArgs().StoreAsync(
-            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
     }
 }

@@ -94,8 +94,9 @@ public sealed class ChangePasswordCommandHandlerTests
     [Fact]
     public async Task A_changed_password_issues_a_pair_for_the_user_after_the_port_returned()
     {
-        _identity.ChangePasswordAsync(User.Id, "old-pw", "new-pw", Arg.Any<CancellationToken>()).Returns(Result.Success(User));
-        _tokens.CreateAccessToken(User).Returns("access-token");
+        _identity.ChangePasswordAsync(User.Id, "old-pw", "new-pw", Arg.Any<CancellationToken>())
+            .Returns(Result.Success(new VerifiedUser(User, 6, AuthenticationMethods.Password)));
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("access-token");
         _tokens.CreateRefreshToken().Returns("refresh-token");
         _tokens.HashRefreshToken("refresh-token").Returns("hashed");
 
@@ -106,24 +107,28 @@ public sealed class ChangePasswordCommandHandlerTests
         pair.AccessToken.ShouldBe("access-token");
         pair.RefreshToken.ShouldBe("refresh-token");
         pair.ExpiresInSeconds.ShouldBe(15 * 60);
-        await _refreshStore.Received(1).StoreAsync(User.Id, "hashed", Now.AddDays(7), Arg.Any<CancellationToken>());
 
-        // The port revokes every live refresh token of the user, so the one this pair carries is stored after it returned.
+        // A sign-in by the password just verified, at the epoch the change's own cut-off answered and the handler's clock.
+        var origin = new SessionOrigin(6, Now, AuthenticationMethods.Password);
+        _tokens.Received(1).CreateAccessToken(User, origin);
+        await _refreshStore.Received(1).StoreAsync(User.Id, "hashed", Now.AddDays(7), origin, Arg.Any<CancellationToken>());
+
+        // The port moves the account's cut-off, so the token this pair carries is stored after it returned.
         Received.InOrder(() =>
         {
             _ = _identity.ChangePasswordAsync(User.Id, "old-pw", "new-pw", Arg.Any<CancellationToken>());   // the order is the assertion
-            _ = _refreshStore.StoreAsync(User.Id, "hashed", Now.AddDays(7), Arg.Any<CancellationToken>());
+            _ = _refreshStore.StoreAsync(User.Id, "hashed", Now.AddDays(7), origin, Arg.Any<CancellationToken>());
         });
     }
 
     private void PortAnswers(Error error)
         => _identity.ChangePasswordAsync(User.Id, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(Result.Failure<AuthenticatedUser>(error));
+            .Returns(Result.Failure<VerifiedUser>(error));
 
     private async Task NothingWasStoredAsync()
     {
-        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!);
+        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!, default!);
         await _refreshStore.DidNotReceiveWithAnyArgs().StoreAsync(
-            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
     }
 }

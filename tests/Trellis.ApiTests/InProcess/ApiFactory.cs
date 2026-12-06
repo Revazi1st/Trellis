@@ -179,7 +179,9 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
         string token;
         using (IServiceScope scope = Services.CreateScope())
         {
-            token = scope.ServiceProvider.GetRequiredService<ITokenProvider>().CreateAccessToken(user);
+            // A chain signed in by password now, at epoch 0: what a fresh sign-in of a new account carries.
+            token = scope.ServiceProvider.GetRequiredService<ITokenProvider>()
+                .CreateAccessToken(user, new SessionOrigin(0, Time.GetUtcNow(), AuthenticationMethods.Password));
         }
 
         HttpClient client = CreateClient();

@@ -197,9 +197,10 @@ public static class ApiHardeningExtensions
                 ClientKey(context),
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 100, Window = TimeSpan.FromMinutes(1) }));
 
-        // For endpoints that accept a GUESSABLE credential (login, register, change-password). The partition is
-        // ClientKey: a signed-in call (change-password) is counted per user, an anonymous one per source, and a
-        // call that carries a valid access token is counted per user on the anonymous endpoints too.
+        // For endpoints that accept a GUESSABLE credential (login, register, change-password, reauthenticate). The
+        // partition is ClientKey: a signed-in call (change-password, reauthenticate) is counted per user, an anonymous
+        // one per source, and a call that carries a valid access token is counted per user on the anonymous endpoints
+        // too.
         // Endpoints that accept an unguessable token (refresh, logout) stay under the global limiter only:
         // throttling a 256-bit random value per source buys nothing, and a shared source (a Blazor Server
         // host) would turn ordinary silent refreshes into 429s (ADR-0021).

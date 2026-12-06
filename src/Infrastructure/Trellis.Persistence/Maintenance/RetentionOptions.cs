@@ -12,7 +12,7 @@ namespace Trellis.Persistence.Maintenance;
 /// <c>Program.cs</c>): a zero <see cref="SweepInterval"/> would hot-loop the sweep, a negative one
 /// would stop the host, and a zero or negative window would delete rows that are still doing their
 /// job (an idempotency key a client is about to retry with, a consumed refresh token whose replay
-/// must still revoke its family).
+/// must still be seen and end its user's sessions).
 /// </para>
 /// </summary>
 public sealed class RetentionOptions
@@ -45,8 +45,8 @@ public sealed class RetentionOptions
     /// <summary>
     /// Consumed, revoked and expired refresh tokens, kept a while for incident forensics, each counted from
     /// the earliest of those instants it carries. A consumed token is also
-    /// what makes a replay detectable (the replay revokes the whole family): keep this at least as long
-    /// as <c>Authentication:RefreshTokenDays</c>.
+    /// what makes a replay detectable (a replay ends every session of its user that began before it):
+    /// keep this at least as long as <c>Authentication:RefreshTokenDays</c>.
     /// </summary>
     [TimeSpanRange("1.00:00:00", "365.00:00:00", ErrorMessage = "Retention:DeadRefreshTokenAge must be between {1} and {2}.")]
     public TimeSpan DeadRefreshTokenAge { get; init; } = TimeSpan.FromDays(30);
