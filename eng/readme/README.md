@@ -247,7 +247,7 @@ under *What it looks like*, and the site's landing page shows them in a block of
 `.github/workflows/ci.yml`) takes them: its step "Keep pictures of the first run" runs one browser
 test in a test run of its own, which starts the application on a database that holds only the seed,
 and the job uploads the four files with the rest of its screenshots as the `ui-screenshots` artifact.
-The current set comes from run 47581852319, CI on `main` at `43e3501`.
+The current set comes from run 47603532794, CI on `main` at `7166b6e`.
 
 Nothing regenerates them, and nothing compares them: a screenshot is looked at, never diffed
 (`tests/Trellis.UiTests/DesignSystemProofTests.cs` says why). Refresh them by hand from the newest
