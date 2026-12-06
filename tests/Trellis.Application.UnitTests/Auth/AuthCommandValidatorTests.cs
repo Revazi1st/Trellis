@@ -5,6 +5,7 @@ using Trellis.Application.Features.Auth;
 using Trellis.Application.Features.Auth.ChangePassword;
 using Trellis.Application.Features.Auth.Login;
 using Trellis.Application.Features.Auth.Logout;
+using Trellis.Application.Features.Auth.Reauthenticate;
 using Trellis.Application.Features.Auth.RefreshToken;
 using Trellis.Domain.Common;
 using Xunit;
@@ -125,6 +126,18 @@ public sealed class AuthCommandValidatorTests
             .ShouldContain(static error => error.PropertyName == nameof(ChangePasswordCommand.NewPassword));
     }
 
+    [Fact]
+    public void Reauthenticate_IsBoundedAsASignIn()
+    {
+        // A password of any shape up to the sign-in's bound; empty and one character more are refused at the field.
+        Validate(new ReauthenticateCommand("x")).IsValid.ShouldBeTrue();
+        Validate(new ReauthenticateCommand(new string('p', AuthInputLimits.PasswordMaxLength))).IsValid.ShouldBeTrue();
+        Validate(new ReauthenticateCommand(null!)).Errors.ShouldContain(static error => error.PropertyName == nameof(ReauthenticateCommand.Password));
+        Validate(new ReauthenticateCommand("")).Errors.ShouldContain(static error => error.PropertyName == nameof(ReauthenticateCommand.Password));
+        Validate(new ReauthenticateCommand(new string('p', AuthInputLimits.PasswordMaxLength + 1))).Errors
+            .ShouldContain(static error => error.PropertyName == nameof(ReauthenticateCommand.Password));
+    }
+
     private static ValidationResult Validate(LoginCommand command) => new LoginCommandValidator().Validate(command);
 
     private static ValidationResult Validate(RefreshTokenCommand command) => new RefreshTokenCommandValidator().Validate(command);
@@ -132,4 +145,6 @@ public sealed class AuthCommandValidatorTests
     private static ValidationResult Validate(LogoutCommand command) => new LogoutCommandValidator().Validate(command);
 
     private static ValidationResult Validate(ChangePasswordCommand command) => new ChangePasswordCommandValidator().Validate(command);
+
+    private static ValidationResult Validate(ReauthenticateCommand command) => new ReauthenticateCommandValidator().Validate(command);
 }

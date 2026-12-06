@@ -14,15 +14,17 @@ internal sealed class LoginCommandHandler(
 {
     public async Task<Result<AuthTokens>> Handle(LoginCommand command, CancellationToken cancellationToken)
     {
-        Result<AuthenticatedUser> user = await identityService.ValidateCredentialsAsync(
+        Result<VerifiedUser> verified = await identityService.ValidateCredentialsAsync(
             command.Email, command.Password, cancellationToken);
 
-        if (user.IsFailure)
+        if (verified.IsFailure)
         {
-            return Result.Failure<AuthTokens>(user.Error);
+            return Result.Failure<AuthTokens>(verified.Error);
         }
 
+        // A new chain: the epoch read with the password, now, and how the user signed in.
+        var origin = new SessionOrigin(verified.Value.SessionEpoch, timeProvider.GetUtcNow(), verified.Value.Methods);
         return await TokenIssuer.IssueAsync(
-            user.Value, tokenProvider, refreshTokenStore, timeProvider, options, cancellationToken);
+            verified.Value.User, origin, tokenProvider, refreshTokenStore, timeProvider, options, cancellationToken);
     }
 }

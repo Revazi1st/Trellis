@@ -9,6 +9,7 @@
 - **Prior art**: the Blazor Web App project template of [ASP.NET Core](https://github.com/dotnet/aspnetcore) by Microsoft (MIT): the reconnect dialog as a static `<dialog>` under the id Blazor looks for, and the steps of its script, rewritten (the 2026-11-28 amendment)
 <!--#endif -->
 - **Amended**: 2026-11-29 — decision 3: change-password is a third credential endpoint, limited per user; decision 1: it is the second authenticated-only endpoint (see *Amendment (2026-11-29): change-password takes the `auth` limit, per user* below)
+- **Amended**: 2026-12-06 — decision 3: re-authentication takes the `auth` limit, per user; decision 1: two more authenticated-only endpoints; a step-up refusal is a 401 with its own challenge (see *Amendment (2026-12-06): step-up* below)
 - **Prior art**: [react-starter-kit](https://github.com/laravel/react-starter-kit) by Laravel (MIT, as its `composer.json` declares): a rate limit on the password update keyed by the signed-in user (the change-password amendment)
 
 ## Context
@@ -274,3 +275,28 @@ user and ends the least recently used when one more starts: what it holds in mem
 number of accounts (which a caller can raise where registration is open: the threat model has the
 arithmetic), whatever issued the pairs. `WebSessionTests` holds it.
 <!--#endif -->
+
+## Amendment (2026-12-06): step-up
+
+Decision 3's list of endpoints under the strict `auth` limit gains `POST auth/reauthenticate`: it takes
+a password (ADR-0034). Its caller is signed in, so the limit is counted per user and never against a web
+host's shared sign-in budget. `EndpointMetadataTests` holds the set under the policy to four endpoints
+now: login, register, change-password and reauthenticate. The partition still follows the request, so
+the gap the change-password amendment named, a sign-in or a registration sent with a valid access token
+counted per user, stays open.
+
+Decision 1's parenthesis no longer holds: `auth/reauthenticate` and `auth/step-up` are
+authenticated-only too, and the list is `EndpointMetadataTests.AuthenticatedOnly`. Nor does "signed in
+is the whole requirement", which the change-password amendment said of that endpoint: `auth/revoke-all`
+asks for a recent sign-in and `auth/change-password` for one with the second factor on an account that
+has a second factor (and for nothing more on one that has none), both through an endpoint filter
+(`RequireStepUp()`), which is not a permission, so both stay in `AuthenticatedOnly`.
+
+The amendment that made every 401 name its scheme said a 401 from a `Result` gets the plain `Bearer`
+challenge. One 401 now sets its own: a request that needs a more recent sign-in is answered
+`Bearer error="insufficient_user_authentication"` with `max_age` (RFC 9470), because a client that
+refreshed and sent the request again would get the same answer. At those endpoints, and at
+`GET auth/step-up`, an access token from before the account's cut-off is answered with
+`Bearer error="invalid_token"`, as a rejected token is under decision 4. The endpoints that ask are a
+table in `EndpointMetadataTests` (`StepUpEndpoints`); an endpoint that changes the caller's own
+credentials or sessions joins it.

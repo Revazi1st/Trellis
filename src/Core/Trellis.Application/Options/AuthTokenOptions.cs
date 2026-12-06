@@ -31,4 +31,12 @@ public sealed class AuthTokenOptions
 
     [Range(1, 365)]
     public int RefreshTokenDays { get; init; } = 7;
+
+    /// <summary>
+    /// How recent a sign-in must be for a change to the account itself (step-up: a sign-out everywhere, and the
+    /// password change on an account with a second factor), counted from the sign-in the session's chain began with,
+    /// which a refresh does not renew. Also the <c>max_age</c> of the refusal's challenge, in seconds.
+    /// </summary>
+    [Range(1, 1440, ErrorMessage = "Authentication:StepUpMinutes must be between {1} and {2}.")]
+    public int StepUpMinutes { get; init; } = 10;
 }

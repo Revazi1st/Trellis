@@ -107,7 +107,9 @@ after each layer.
       `EndpointMetadataTests.ExpectedPermissions` (and in the wire-level theory beside it);
       `.AllowAnonymous()` only together with an entry in `EndpointMetadataTests.AnonymousAllowlist`;
       an action on the caller's own account or sessions needs no permission: no `RequirePermission`,
-      and a row in `EndpointMetadataTests.AuthenticatedOnly` (`revoke-all`, `change-password`)
+      and a row in `EndpointMetadataTests.AuthenticatedOnly` (`revoke-all`, `change-password`,
+      `reauthenticate`, `step-up`); one that changes the caller's credentials, factors or sessions
+      also takes `.RequireStepUp()` and a row in `EndpointMetadataTests.StepUpEndpoints` (ADR-0034)
       [`EndpointMetadataTests`].
 - [ ] `.RequireIdempotency()` on every non-GET endpoint outside `auth/` [`EndpointMetadataTests`];
       anything the endpoint does after the handler succeeded uses `CancellationToken.None`.

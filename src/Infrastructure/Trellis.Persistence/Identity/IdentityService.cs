@@ -126,9 +126,11 @@ internal sealed class IdentityService(
     /// after the same password-hash work. A locked account answers <see cref="AuthErrors.AccountLockedOut"/>
     /// whatever password is supplied: the lockout check runs before the password check, so a 403 never
     /// confirms a password (docs/threat-model.md accepts that it confirms the account exists). An e-mail Identity
-    /// cannot look up (<see cref="CanBeLookedUp"/>) is an unknown account: no account can hold one.
+    /// cannot look up (<see cref="CanBeLookedUp"/>) is an unknown account: no account can hold one. The session epoch it
+    /// answers is the one of the row that held the password hash, read in the same lookup: a sign-in that verified the
+    /// password just before a cut-off committed begins its chain at the epoch the cut-off ended.
     /// </summary>
-    public async Task<Result<AuthenticatedUser>> ValidateCredentialsAsync(string email, string password, CancellationToken cancellationToken)
+    public async Task<Result<VerifiedUser>> ValidateCredentialsAsync(string email, string password, CancellationToken cancellationToken)
     {
         ApplicationUser? user = CanBeLookedUp(email) ? await userManager.FindByEmailAsync(email) : null;
 
@@ -136,20 +138,46 @@ internal sealed class IdentityService(
         {
             DummyPasswordHash.Verify(userManager.PasswordHasher, password);
             SecurityEventLog.LoginFailedUnknownAccount(logger, email);
-            return Result.Failure<AuthenticatedUser>(AuthErrors.InvalidCredentials);
+            return Result.Failure<VerifiedUser>(AuthErrors.InvalidCredentials);
         }
 
+        return await VerifyPasswordAsync(user, password, AuthErrors.InvalidCredentials);
+    }
+
+    /// <summary>
+    /// A sign-in of the caller's own account, for step-up: the account the bearer names, found by its id (no dummy hash
+    /// for a missing one: the bearer already says the account exists, so there is no timing to hide), verified exactly
+    /// as <see cref="ValidateCredentialsAsync"/> verifies, with the same events. A wrong password is answered as the
+    /// password change answers one (<see cref="AuthErrors.CurrentPasswordIncorrect"/>): the caller's token was good, so
+    /// the answer must not tell a client to refresh and resend.
+    /// </summary>
+    public async Task<Result<VerifiedUser>> ReauthenticateAsync(Guid userId, string password, CancellationToken cancellationToken)
+    {
+        ApplicationUser? user = await userManager.FindByIdAsync(userId.ToString());
+
+        return user is null
+            ? Result.Failure<VerifiedUser>(AuthErrors.InvalidCredentials)
+            : await VerifyPasswordAsync(user, password, AuthErrors.CurrentPasswordIncorrect);
+    }
+
+    /// <summary>
+    /// What a sign-in verifies once the account is found: the lockout first, then the password (a wrong one counted,
+    /// and answered <paramref name="wrongPassword"/> unless it locked the account), then the count reset. Answers the user
+    /// at the epoch of <paramref name="user"/>, the row the password hash was read from.
+    /// </summary>
+    private async Task<Result<VerifiedUser>> VerifyPasswordAsync(ApplicationUser user, string password, Error wrongPassword)
+    {
         if (await userManager.IsLockedOutAsync(user))
         {
             SecurityEventLog.LoginRejectedLockedOut(logger, user.Id);
-            return Result.Failure<AuthenticatedUser>(AuthErrors.AccountLockedOut);
+            return Result.Failure<VerifiedUser>(AuthErrors.AccountLockedOut);
         }
 
         if (!await userManager.CheckPasswordAsync(user, password))
         {
             // Counts toward lockout; Identity locks the account at the configured threshold. A count that
             // could not be saved (a concurrent sign-in updated the account first) is a failed sign-in the
-            // lockout never saw, so it is a security event, not silence; the caller still gets its 401.
+            // lockout never saw, so it is a security event, not silence; the caller still gets its refusal.
             IdentityResult counted = await userManager.AccessFailedAsync(user);
             if (!counted.Succeeded)
             {
@@ -159,21 +187,26 @@ internal sealed class IdentityService(
             if (await userManager.IsLockedOutAsync(user))
             {
                 SecurityEventLog.AccountLockedOut(logger, user.Id);
-                return Result.Failure<AuthenticatedUser>(AuthErrors.AccountLockedOut);
+                return Result.Failure<VerifiedUser>(AuthErrors.AccountLockedOut);
             }
 
             SecurityEventLog.LoginFailed(logger, user.Id);
-            return Result.Failure<AuthenticatedUser>(AuthErrors.InvalidCredentials);
+            return Result.Failure<VerifiedUser>(wrongPassword);
         }
 
-        // The sign-in stands either way; a count left in place only brings a later lockout closer.
+        // The sign-in stands either way; a count left in place only brings a later lockout closer. Identity leaves the row
+        // whose save it refused (a concurrent update of the account came first) tracked as modified, which the request's
+        // unit of work would save again and fail on, so it is taken out of the tracker, not read again, and the sign-in
+        // commits only its token.
         IdentityResult reset = await userManager.ResetAccessFailedCountAsync(user);
         if (!reset.Succeeded)
         {
             SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(reset));
+            context.Entry(user).State = EntityState.Detached;
         }
 
-        return await BuildAuthenticatedUserAsync(user);
+        // The entity the lookup returned: the epoch read with the hash, never read again.
+        return new VerifiedUser(await BuildAuthenticatedUserAsync(user), user.SessionEpoch, AuthenticationMethods.Password);
     }
 
     public async Task<Result<AuthenticatedUser>> GetUserAsync(Guid userId, CancellationToken cancellationToken)
@@ -186,23 +219,34 @@ internal sealed class IdentityService(
     }
 
     /// <summary>
+    /// One projection of the account row as the database holds it (never a tracked entity, which holds the epoch as
+    /// it was loaded): its session epoch, and whether a second factor is on (Identity's <c>TwoFactorEnabled</c>).
+    /// </summary>
+    public async Task<SessionFacts?> GetSessionFactsAsync(Guid userId, CancellationToken cancellationToken)
+        => await context.Set<ApplicationUser>()
+            .Where(u => u.Id == userId)
+            .Select(static u => new SessionFacts(u.SessionEpoch, u.TwoFactorEnabled))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
     /// Verifies as <see cref="ValidateCredentialsAsync"/> does (lockout first, a wrong password counted),
-    /// then changes the password and revokes every live refresh token of the user in one transaction.
-    /// UserManager saves a changed password at once, so on its own a fault before the revocation would
-    /// leave the new password in force and every other session alive; inside one transaction the two
-    /// stand or fall together. It runs inside the execution strategy because the retrying strategy
+    /// then changes the password and moves the account's session cut-off in one transaction. UserManager
+    /// saves a changed password at once, so on its own a fault before the cut-off would leave the new
+    /// password in force and every other session alive; inside one transaction the two stand or fall
+    /// together. It runs inside the execution strategy because the retrying strategy
     /// refuses a user-initiated transaction otherwise; a retried attempt starts from a clean change
     /// tracker and loads the user again.
     /// <para>
     /// A retried attempt can find the change already made: an earlier attempt reached its commit (so Identity
     /// verified the current password there), the commit stood and its acknowledgement was lost. The current
     /// password then no longer matches, because the new one is in force. That attempt counts nothing,
-    /// revokes again and answers success, so the caller is never told "incorrect" about a change that
-    /// stands, and never spends a lockout strike on it. A retry after a fault before any commit is a first
+    /// moves the cut-off again (so a token stored between the two commits is dead too) and answers success
+    /// at the epoch that second cut-off answered, so the caller is never told "incorrect" about a change
+    /// that stands, and never spends a lockout strike on it. A retry after a fault before any commit is a first
     /// attempt again: a wrong current password is refused and counted.
     /// </para>
     /// </summary>
-    public async Task<Result<AuthenticatedUser>> ChangePasswordAsync(
+    public async Task<Result<VerifiedUser>> ChangePasswordAsync(
         Guid userId, string currentPassword, string newPassword, CancellationToken cancellationToken)
     {
         IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
@@ -224,21 +268,21 @@ internal sealed class IdentityService(
             cancellationToken);
     }
 
-    private async Task<Result<AuthenticatedUser>> ChangePasswordOnceAsync(
+    private async Task<Result<VerifiedUser>> ChangePasswordOnceAsync(
         Guid userId, string currentPassword, string newPassword, bool retriedAfterACommit, CommitMarker commit,
         CancellationToken cancellationToken)
     {
         ApplicationUser? user = await userManager.FindByIdAsync(userId.ToString());
         if (user is null)
         {
-            return Result.Failure<AuthenticatedUser>(AuthErrors.InvalidCredentials);
+            return Result.Failure<VerifiedUser>(AuthErrors.InvalidCredentials);
         }
 
         // Before anything is verified, as at sign-in: a 403 never confirms a password.
         if (await userManager.IsLockedOutAsync(user))
         {
             SecurityEventLog.PasswordChangeRejectedLockedOut(logger, user.Id);
-            return Result.Failure<AuthenticatedUser>(AuthErrors.AccountLockedOut);
+            return Result.Failure<VerifiedUser>(AuthErrors.AccountLockedOut);
         }
 
         await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
@@ -251,13 +295,13 @@ internal sealed class IdentityService(
             if (retriedAfterACommit && await AnEarlierAttemptChangedItAsync(user, changed, newPassword))
             {
                 // The earlier attempt committed and its answer was lost: the change stands. Nothing is counted;
-                // the revocation runs again, for whatever was stored since, and the caller gets its pair.
+                // the cut-off moves again, for whatever was stored since, and the caller gets its pair.
                 return await RevokeAndCommitAsync(user, transaction, commit, cancellationToken);
             }
 
             // Nothing was saved. The transaction ends here, so that a counted failure below is saved on its own.
             await transaction.RollbackAsync(CancellationToken.None);
-            return Result.Failure<AuthenticatedUser>(await RefuseChangeAsync(user, changed));
+            return Result.Failure<VerifiedUser>(await RefuseChangeAsync(user, changed));
         }
 
         // The change stands either way; a count left in place only brings a later lockout closer.
@@ -271,18 +315,22 @@ internal sealed class IdentityService(
     }
 
     /// <summary>
-    /// Every live refresh token of the user, the caller's own included (the handler issues the one that follows),
-    /// revoked in the transaction that holds the new password, which this commits.
+    /// The account's session cut-off, which ends every session of the user, the caller's own included (the handler
+    /// issues the pair that follows, at the epoch this answers), moved in the transaction that holds the new password,
+    /// which this commits. The cut-off is recorded here, after the commit: a change rolled back records none.
     /// </summary>
-    private async Task<Result<AuthenticatedUser>> RevokeAndCommitAsync(
+    private async Task<Result<VerifiedUser>> RevokeAndCommitAsync(
         ApplicationUser user, IDbContextTransaction transaction, CommitMarker commit, CancellationToken cancellationToken)
     {
-        int revoked = await refreshTokens.RevokeAllAsync(user.Id, cancellationToken);
+        SessionCutOff cutOff = await refreshTokens.RevokeAllInTransactionAsync(user.Id, cancellationToken);
         commit.Reached = true;
         await transaction.CommitAsync(cancellationToken);
 
-        SecurityEventLog.PasswordChanged(logger, user.Id, revoked);
-        return await BuildAuthenticatedUserAsync(user);
+        SecurityEventLog.PasswordChanged(logger, user.Id, cutOff.RevokedCount);
+        SecurityEventLog.SessionsEnded(logger, user.Id, cutOff.Epoch, cutOff.RevokedCount);
+
+        // A sign-in by the password just verified, and by nothing else, at the epoch the cut-off answered.
+        return new VerifiedUser(await BuildAuthenticatedUserAsync(user), cutOff.Epoch, AuthenticationMethods.Password);
     }
 
     /// <summary>

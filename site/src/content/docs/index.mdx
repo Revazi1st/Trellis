@@ -100,7 +100,7 @@ Architecture tests pin the layer rules, integration tests run on a real PostgreS
 
 <Card title="Secure by default" icon="padlock">
 
-Every endpoint of the versioned API needs a signed-in caller unless it is on the anonymous allowlist. An endpoint that needs more than that names exactly one permission. One test holds the allowlist and pins each endpoint's permission, and register and login sit under a strict rate limit.
+Every endpoint of the versioned API needs a signed-in caller unless it is on the anonymous allowlist. An endpoint that needs more than that names exactly one permission, and one that changes the caller's own credentials or sessions asks for a recent sign-in instead (a password change, whose request carries the password, asks for one only on an account that has a second factor, and then with that factor). One test holds the allowlist and pins each endpoint's permission, and register and login sit under a strict rate limit.
 
 [The Auth feature →](/features/auth/)
 

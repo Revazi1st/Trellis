@@ -49,11 +49,33 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         "POST auth/logout",
     };
 
-    /// <summary>Signed in is the whole requirement: acting on the caller's own account or sessions needs no permission.</summary>
+    /// <summary>
+    /// Signed in, with no permission: acting on the caller's own account or sessions. Three of them also go through the
+    /// step-up filter (<see cref="StepUpEndpoints"/>): two ask for a recent sign-in, and the status for a session of the
+    /// account's current epoch.
+    /// </summary>
     private static readonly HashSet<string> AuthenticatedOnly = new(StringComparer.Ordinal)
     {
         "POST auth/revoke-all",
         "POST auth/change-password",
+        "POST auth/reauthenticate",
+        "GET auth/step-up",
+    };
+
+    /// <summary>
+    /// The endpoints under step-up, each with what it asks of the caller's session: one that changes the
+    /// caller's own credentials, factors or sessions asks for a recent sign-in, by the second factor when the account has
+    /// one; one whose body already carries the password asks for the second factor only when one is enrolled; the status
+    /// asks only that the session be of the account's current epoch. Adding one is a security decision: the endpoint calls
+    /// <c>.RequireStepUp(...)</c> (or <c>.RequireCurrentSession()</c>) AND gets its row here, reviewed together. The
+    /// filter's mark (<see cref="StepUpMetadata"/>) arrives only with the filter: neither the filter nor the mark's
+    /// constructor is public, so the two extension methods are the only way onto an endpoint.
+    /// </summary>
+    private static readonly Dictionary<string, StepUpRequirement> StepUpEndpoints = new(StringComparer.Ordinal)
+    {
+        ["POST auth/revoke-all"] = StepUpRequirement.RecentSignIn,
+        ["POST auth/change-password"] = StepUpRequirement.SecondFactorIfEnrolled,
+        ["GET auth/step-up"] = StepUpRequirement.None,
     };
 
     /// <summary>
@@ -82,6 +104,7 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         "POST auth/register",
         "POST auth/login",
         "POST auth/change-password",
+        "POST auth/reauthenticate",
     };
 
     [Fact]
@@ -232,6 +255,48 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
             .Select(static e => e.Key)];
 
         withAuthPolicy.ShouldBe(CredentialEndpoints, StringComparer.Ordinal, ignoreOrder: true);
+    }
+
+    [Fact]
+    public void Step_up_endpoints_are_exactly_the_table()
+        => StepUpViolations(ApiEndpoints(), StepUpEndpoints).ShouldBeEmpty(
+            "an endpoint that calls .RequireStepUp(...) has its row in StepUpEndpoints with its requirement, and every row names such an endpoint");
+
+    /// <summary>
+    /// The control: on a host of its own, an endpoint with the filter and no row, one whose row names another
+    /// requirement, one that goes through the filter twice, and a row for an endpoint mapped without it are each flagged,
+    /// and the endpoint whose row matches is not.
+    /// </summary>
+    [Fact]
+    public async Task The_step_up_check_flags_an_endpoint_with_the_filter_and_no_row_and_a_row_with_no_filter()
+    {
+        await using WebApplication planted = WebApplication.CreateSlimBuilder().Build();
+        planted.MapPost("planted/listed", static () => TypedResults.NoContent()).RequireStepUp();
+        planted.MapPost("planted/unlisted", static () => TypedResults.NoContent()).RequireStepUp();
+        planted.MapPost("planted/another-requirement", static () => TypedResults.NoContent()).RequireStepUp(StepUpRequirement.SecondFactorIfEnrolled);
+        planted.MapPost("planted/twice", static () => TypedResults.NoContent()).RequireStepUp().RequireCurrentSession();
+        planted.MapPost("planted/unfiltered", static () => TypedResults.NoContent());
+        Dictionary<string, StepUpRequirement> table = new(StringComparer.Ordinal)
+        {
+            ["POST planted/listed"] = StepUpRequirement.RecentSignIn,
+            ["POST planted/another-requirement"] = StepUpRequirement.RecentSignIn,
+            ["POST planted/twice"] = StepUpRequirement.RecentSignIn,
+            ["POST planted/unfiltered"] = StepUpRequirement.RecentSignIn,
+        };
+
+        ApiEndpoint[] endpoints = [.. ((IEndpointRouteBuilder)planted).DataSources
+            .SelectMany(static source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .SelectMany(static e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["*"])
+                .Select(method => new ApiEndpoint(method, Relative(e.RoutePattern.RawText!), e.Metadata)))];
+
+        StepUpViolations(endpoints, table).ShouldBe(
+        [
+            "POST planted/unlisted: calls .RequireStepUp(RecentSignIn) and has no row in StepUpEndpoints",
+            "POST planted/another-requirement: asks for SecondFactorIfEnrolled, its row says RecentSignIn",
+            "POST planted/twice: goes through the step-up filter 2 times",
+            "POST planted/unfiltered: a row in StepUpEndpoints for an endpoint that does not call .RequireStepUp",
+        ], ignoreOrder: true);
     }
 
     [Fact]
@@ -465,6 +530,39 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
 
         endpoints.ShouldNotBeEmpty("the versioned group maps no endpoints; did discovery break?");
         return endpoints;
+    }
+
+    /// <summary>Each endpoint under the step-up filter without its row (or with another requirement, or twice), and each row without such an endpoint.</summary>
+    private static List<string> StepUpViolations(IEnumerable<ApiEndpoint> endpoints, IReadOnlyDictionary<string, StepUpRequirement> table)
+    {
+        List<string> violations = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (ApiEndpoint endpoint in endpoints)
+        {
+            StepUpMetadata[] marks = [.. endpoint.Metadata.OfType<StepUpMetadata>()];
+            if (marks.Length == 0)
+            {
+                continue;
+            }
+
+            seen.Add(endpoint.Key);
+            if (marks.Length > 1)
+            {
+                violations.Add($"{endpoint.Key}: goes through the step-up filter {marks.Length} times");
+            }
+            else if (!table.TryGetValue(endpoint.Key, out StepUpRequirement expected))
+            {
+                violations.Add($"{endpoint.Key}: calls .RequireStepUp({marks[0].Requirement}) and has no row in StepUpEndpoints");
+            }
+            else if (marks[0].Requirement != expected)
+            {
+                violations.Add($"{endpoint.Key}: asks for {marks[0].Requirement}, its row says {expected}");
+            }
+        }
+
+        violations.AddRange(table.Keys.Where(key => !seen.Contains(key))
+            .Select(static key => $"{key}: a row in StepUpEndpoints for an endpoint that does not call .RequireStepUp"));
+        return violations;
     }
 
     private static string Relative(string rawText)

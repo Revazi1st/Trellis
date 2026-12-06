@@ -15,4 +15,7 @@ internal sealed class TestCurrentUser : ICurrentUser
     public Guid? UserId { get; set; } = Guid.CreateVersion7();
 
     public string? UserName { get; set; } = DefaultUserName;
+
+    /// <summary>No access token, so no session: set one to act as a caller whose token says how it signed in.</summary>
+    public CurrentSession? Session { get; set; }
 }

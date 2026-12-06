@@ -103,10 +103,10 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   sign-in (a locked account is refused first; a wrong one answers 400 `Auth.CurrentPasswordIncorrect`
   and counts toward lockout); a new one that breaks a password rule answers 400 `Auth.PasswordRejected`
   saying which. The new password and the revocation of every live refresh token of the user commit
-  together, so every other session whose token was revoked ends at its next refresh; a refresh or a
-  sign-in in flight at that instant keeps its token (the named gap), access tokens issued earlier work
-  until they expire, and a copy of a refresh token rotated before the change still revokes the new pair
-  when it turns up (`docs/threat-model.md`, *Known gaps*).
+  together, so every other session ends at its next refresh, one whose refresh or sign-in was in flight
+  at that instant included, and a copy of a refresh token rotated before the change, turning up, leaves
+  the new pair alone (both by the session cut-off under *Security*); access tokens issued earlier work
+  until they expire, except at the endpoints under step-up (*Step-up*, below).
   Security events 1109 to 1112. No e-mail is sent, and the password rules are unchanged (ADR-0007,
   amended; `docs/features/auth.md`). It relies on the fix under *Security*, "A revoked refresh token is
   no longer taken for a replay": without it another device's next refresh would count as a replay and
@@ -115,6 +115,20 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   bar. On success the browser gets a new session and its other tabs go to sign-in. With
   `--include-ui-tests`, `PasswordChangeFlowTests` changes a password in a browser, on an account the test
   registers for itself.
+- **Step-up.** `.RequireStepUp()` asks an endpoint's caller for a sign-in within
+  `Authentication:StepUpMinutes` (10; 1 to 1440, a value out of range stops the API at boot), by the
+  second factor when the account has one, counted from the sign-in the session began with: a refresh
+  does not renew it. It is on `POST /auth/revoke-all` and, for an account with a second factor (none can
+  have one yet), `POST /auth/change-password`. A request that falls short gets 401
+  `Auth.StepUpRequired` with RFC 9470's challenge (`Bearer error="insufficient_user_authentication"`,
+  `max_age`); `POST /auth/reauthenticate` (the password again, under the lockout and the `auth` rate
+  limit per user) answers a fresh pair, and `GET /auth/step-up` says what the session satisfies, so a
+  client can ask before it shows a form. Under step-up an access token from before the account's last
+  cut-off is refused (401 `Auth.Unauthenticated`, `invalid_token`): one issued before a sign-out
+  everywhere or a password change cannot end the sessions again or change the password. Everywhere else
+  it works until it expires, as before. The access token gains `auth_time`, `amr` and `session_epoch`.
+  The web UI is unchanged: it does not call `revoke-all`, and its password page passes the check as it
+  is. ADR-0034; ADR-0021 amended; `docs/features/auth.md`, *Recent authentication (step-up)*.
 
 ### Changed
 
@@ -244,9 +258,33 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   message text and not the id needs the new words. For the same reason the description of
   `Auth.AccountLockedOut`, which the sign-in and password pages show, reads "The account is temporarily
   locked after too many wrong passwords. Try again later."
+- **`POST /auth/revoke-all` asks for a recent sign-in** (*Step-up*, under *Added*). A session that
+  signed in more than `Authentication:StepUpMinutes` (10) minutes ago now gets 401
+  `Auth.StepUpRequired`, not 204, and nothing is ended: a client of yours that calls it sends the
+  password to `POST /auth/reauthenticate` first and calls it again with the pair it gets (or signs in
+  again). A session whose chain began before the upgrade has no sign-in instant, so its first sign-out
+  everywhere asks for that too. It still answers 204 and issues nothing when it succeeds, the session
+  that asks included.
+- **An access token issued before the deployment is answered 401 by the two endpoints under step-up**
+  (`revoke-all` and `change-password`): it carries no `session_epoch`, so they refuse it as a token from
+  before a cut-off (`Auth.Unauthenticated`, `invalid_token`) until its client refreshes, which the web UI
+  does 30 seconds before the token expires; every other endpoint takes it as before.
+- **Security event 1107 gains a field**, `EndedSessions` (id, name and level unchanged): whether the
+  replay ended the user's sessions or found them ended by an earlier cut-off. Its message keeps "replay
+  detected" and "revoked N outstanding sessions" and adds "(ended every session: …)": an alert that
+  matches the whole message text and not the id needs the new words. As before this change, a 1107 can
+  also be the server's own retry: an honest refresh whose consume stood but whose acknowledgement was
+  lost is sent again, finds its token consumed and is taken for a replay, which signs the user out
+  everywhere.
 
 ### Fixed
 
+- **A list of strings in a contract is documented with what it holds.** The OpenAPI document described an
+  `IReadOnlyList<string>` member as a bare `{"type":"array"}`, because the transformer that keeps NUL out of
+  string schemas left the list's item schema empty; it now writes `items: {type: string}`, and
+  `OpenApiDocumentTests.Every_array_says_what_it_holds` fails on an array without items. No shipped
+  contract had such a member before `StepUpStatusResponse.factors`; a project that added one regenerates
+  its snapshot.
 - **The outbox books a failure whose error text the database cannot store.** The processor writes a
   failed handler's exception message into the row's `Error`. When that text held half of a UTF-16
   surrogate pair (which PostgreSQL's driver cannot encode) or a NUL (which a PostgreSQL text column
@@ -346,16 +384,14 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   rotated nor revoked yet, so a token rotated before any of them is still a replay, each time it is
   presented, until its row is swept. That is on purpose: the owner's copy of a token someone else
   rotated is what exposes a stolen chain, and marking it revoked would let whoever stole a live token
-  erase that signal. Its cost is named in `docs/threat-model.md` (*Known gaps*): such a copy still
-  revokes the sessions started after a sign-out everywhere. The replay is security event 1107 (it was an
-  unnumbered warning; the text is the same), a revoked token presented is 1108, and the retention sweep
-  removes a refresh token `DeadRefreshTokenAge` after the earliest instant it carries, its revocation
-  included (ADR-0007 and ADR-0027, amended). A refresh in flight while a revocation runs still keeps its
-  new token, and the next refresh of a session the revocation ended no longer ends such a chain by
-  accident (it is a plain refusal now, where it counted as a replay): only another sign-out everywhere
-  or a rotated copy does (the same *Known gaps*); `AuthSecurityTests` now pins both gaps.
-  **The shipped `InitialCreate` is regenerated**: its id is now `20261128181023_InitialCreate`, and with
-  `--use-multitenancy` `20261128181031_InitialCreate`.
+  erase that signal. What that cost on its own, such a copy revoking the sessions started after a
+  sign-out everywhere, the session cut-off below removes: the copy ends its own epoch once. The replay
+  is security event 1107 (it was an unnumbered warning; the text is the same), a revoked token presented
+  is 1108, and the retention sweep removes a refresh token `DeadRefreshTokenAge` after the earliest
+  instant it carries, its revocation included (ADR-0007 and ADR-0027, amended). This change on its own
+  left a refresh in flight while a revocation runs with its new token; the session cut-off below closes
+  that too.
+  **The shipped `InitialCreate` is regenerated** (and again by the session cut-off below).
   **Upgrading** a project generated earlier: take `RefreshToken.cs`, `RefreshTokenStore.cs`,
   `IRefreshTokenStore.cs`, `SecurityEventLog.cs`, `DataRetentionJanitor.cs`, `RetentionOptions.cs` and
   their tests, with this change's edits to `docs/deployment.md` (the `11xx` row of the event-id table,
@@ -394,6 +430,56 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   to 100): before, only the API's sign-in limit bounded how many sessions, and so how many token pairs, a
   host held in memory. Starting one more ends that user's least recently used session, in whatever
   browser it was (event 1402, `Displaced`) (ADR-0021, amended).
+- **A sign-out everywhere now ends a refresh that was in flight, and an old copy of a rotated refresh
+  token can no longer sign its user out again.** Every account has a session epoch and every refresh
+  token carries the epoch, the instant and the methods its chain began with; a token is honoured only
+  while its epoch is the account's, and a rotation hands all three on unchanged. Signing out everywhere,
+  changing the password and a detected replay move the epoch before they mark any token, so they end
+  every chain that began before, a token saved a moment later included, and a sign-in that verified the
+  old password just before a change commits. A rotated token presented again is still security event
+  1107 every time; it ends its own epoch once, and after any later cut-off it ends nothing. No path
+  marks a rotated token revoked, and a stolen token sent twice at once now ends the chain it was meant to
+  keep. New events: 1113 (a token of an ended session presented, Warning) and 1114 (a user's sessions
+  ended on purpose, Information; a password change writes it beside 1109 once committed, by the attempt
+  that answers). Both gaps the threat model named, *A refresh in flight escapes a revocation* and *A
+  rotated token stays a replay trigger after a sign-out everywhere or a password change*, are closed
+  (ADR-0034; ADR-0007 amended).
+  **Model change**: `AspNetUsers.SessionEpoch` and three columns on `RefreshTokens` (`SessionEpoch`,
+  `AuthenticatedAtUtc`, `AuthMethods`). **The shipped `InitialCreate` is regenerated**, in both sets: its
+  id is now `20261205215652_InitialCreate`, and with `--use-multitenancy` `20261205215701_InitialCreate`.
+  **Upgrading** a project generated earlier: a project with no deployed database regenerates its initial
+  migration (`docs/upgrading.md`, step 5). A project with a deployed database keeps its migrations and
+  merges the model, the store, the identity service, the token issuer and the step-up filter with their
+  tests; the Application ports whose signatures changed, with every implementer and every caller of
+  yours: `ICurrentUser` gains `Session`, which `CurrentUser` reads from the access token and a host of
+  yours without one answers null, as `SystemCurrentUser` does; `ITokenProvider.CreateAccessToken` and
+  `IRefreshTokenStore.StoreAsync` take a `SessionOrigin`, which `JwtTokenProvider` writes as
+  `auth_time`, `amr` and `session_epoch` (`AuthClaims`); `IIdentityService` answers a `VerifiedUser`
+  where it verifies a credential and `IRefreshTokenStore.ConsumeAsync` a `ConsumedRefreshToken`, so a
+  caller of yours that mints a pair passes the origin of the credential it verified in the same request,
+  or of the token it consumed, and never reads the account's epoch for it; and
+  `IRefreshTokenStore.RevokeAllAsync` answers the `SessionCutOff` it made (`RevokeAllInTransactionAsync`
+  is the same cut-off inside a transaction of the caller, which records 1114 after its commit). It also
+  takes the two new use cases with their endpoints and contracts (`Reauthenticate`, `GetStepUpStatus`,
+  `AuthContracts.cs`), `StepUpPolicy`, `AuthTokenOptions.StepUpMinutes`, and the
+  `StringSchemaTransformer` fix, after which it regenerates its OpenAPI snapshot; a scratch tree
+  regenerated and diffed (`docs/upgrading.md`, step 3) shows the whole set. With them go this change's
+  edits to `docs/deployment.md` (the `11xx` row, which `TelemetryNamingTests` reads, and the
+  `Authentication__StepUpMinutes` row), `docs/threat-model.md` and `docs/features/auth.md` (the
+  docs-drift check asks for both), and it adds one migration:
+  `./scripts/ef.sh migrations add SessionCutOff --project src/Infrastructure/<Name>.Persistence`. It
+  adds one column to `AspNetUsers` and three to `RefreshTokens` and moves no data, and no session is
+  lost: every account and every token starts at epoch 0. A token stored before it has no sign-in
+  instant, so its session is asked to sign in again the first time it calls an endpoint that asks for a
+  recent sign-in (a sign-out everywhere; *Changed*); before its first refresh, an access token from
+  before the deployment is refused under step-up as one from before a cut-off. Apply the migration, then
+  replace every instance of the API at once: an instance of the earlier version rotates without the new
+  test, so a sign-out everywhere made while both run can be undone by a refresh that reaches it. While
+  both run, a pair an old instance issues or rotates is stored at epoch 0, so for an account whose epoch
+  has moved since the migration the new instances refuse it (event 1113) and the user signs in again;
+  and a sign-out everywhere or a password change served by an old instance moves no epoch and ends
+  nothing in flight. If the versions must overlap, accept that window, or sign the affected users out
+  everywhere again once the last old instance is gone.
 
 ## [0.2.0] - 2026-11-15
 

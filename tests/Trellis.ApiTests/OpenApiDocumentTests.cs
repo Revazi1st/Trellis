@@ -307,6 +307,90 @@ public sealed partial class OpenApiDocumentTests
         }
     }
 
+    /// <summary>
+    /// The two step-up operations: signed in, under the bearer requirement, with the statuses their shape
+    /// gives them, and the status answering its own schema. The step-up refusal is a 401 like the bearer's own, so it
+    /// needs no status of its own.
+    /// </summary>
+    [Theory]
+    [InlineData("post", "/api/v1/auth/reauthenticate", "Reauthenticate", "TokenResponse", new[] { "400", "401", "403", "429", "500" })]
+    [InlineData("get", "/api/v1/auth/step-up", "GetStepUpStatus", "StepUpStatusResponse", new[] { "401", "403", "429", "500" })]
+    public void Step_up_operations_carry_the_bearer_requirement_and_their_statuses(
+        string method, string path, string operationId, string answer, string[] statuses)
+    {
+        JsonElement operation = Operation(method, path);
+
+        operation.GetProperty("operationId").GetString().ShouldBe(operationId);
+        TagsOf(operation).ShouldBe(["Auth"]);
+        operation.GetProperty("security").EnumerateArray().ShouldNotBeEmpty("a signed-in caller's endpoint carries the bearer requirement");
+
+        JsonElement responses = operation.GetProperty("responses");
+        responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()
+            .ShouldBe($"#/components/schemas/{answer}");
+        responses.EnumerateObject().Select(static response => response.Name).Where(static status => status[0] is '4' or '5')
+            .ShouldBe(statuses, StringComparer.Ordinal, ignoreOrder: true);
+    }
+
+    /// <summary>
+    /// A client generator types a list by its items: an array schema without them, or with items that say nothing
+    /// (<c>{}</c>), is a list of anything. A list of
+    /// strings is where that happens first, since the generator leaves a string's own schema empty (the host has a
+    /// converter of its own for it) and <c>StringSchemaTransformer</c> gives it back.
+    /// </summary>
+    [Fact]
+    public void Every_array_says_what_it_holds()
+    {
+        using JsonDocument document = ReadDocument();
+
+        ArraysWithoutItems(document.RootElement, "#").ShouldBeEmpty("give the array's schema its items (StringSchemaTransformer for a list of strings)");
+    }
+
+    [Fact]
+    public void The_array_check_flags_an_array_without_items()
+    {
+        using JsonDocument planted = JsonDocument.Parse(
+            """{ "a": { "type": "array" }, "b": { "type": [ "array", "null" ], "items": { "type": "string" } }, "c": { "properties": { "d": { "type": [ "null", "array" ] } } }, "e": { "type": "array", "items": {} } }""");
+
+        ArraysWithoutItems(planted.RootElement, "#").ShouldBe(["#/a", "#/c/properties/d", "#/e"]);
+    }
+
+    /// <summary>
+    /// The JSON pointer of every schema under <paramref name="element"/> whose type is (or includes) array and that has no
+    /// items, or items that say nothing (<c>{}</c>, a list of anything all the same).
+    /// </summary>
+    private static List<string> ArraysWithoutItems(JsonElement element, string pointer)
+    {
+        List<string> found = [];
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            bool isArray = element.TryGetProperty("type", out JsonElement type)
+                           && (type.ValueKind == JsonValueKind.String
+                               ? string.Equals(type.GetString(), "array", StringComparison.Ordinal)
+                               : type.ValueKind == JsonValueKind.Array
+                                 && type.EnumerateArray().Any(static t => string.Equals(t.GetString(), "array", StringComparison.Ordinal)));
+            if (isArray && (!element.TryGetProperty("items", out JsonElement items)
+                            || items is { ValueKind: JsonValueKind.Object } && !items.EnumerateObject().Any()))
+            {
+                found.Add(pointer);
+            }
+
+            foreach (JsonProperty child in element.EnumerateObject())
+            {
+                found.AddRange(ArraysWithoutItems(child.Value, $"{pointer}/{child.Name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal)}"));
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement item in element.EnumerateArray())
+            {
+                found.AddRange(ArraysWithoutItems(item, $"{pointer}/{index++}"));
+            }
+        }
+
+        return found;
+    }
+
     [Fact]
     public void Created_responses_document_Location()
     {

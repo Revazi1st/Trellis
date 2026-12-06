@@ -26,7 +26,6 @@ using Trellis.Persistence.Interceptors;
 using Trellis.Persistence.Outbox;
 using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Messaging;
-using Trellis.SharedKernel.Results;
 using Trellis.SharedKernel.Specifications;
 using Xunit;
 
@@ -427,16 +426,14 @@ public sealed class TenancyTests(DatabaseFixture database) : IAsyncLifetime
         (await identity.RegisterAsync("first@test.dev", Password, ct)).ShouldBeSuccess();
         (await identity.RegisterAsync("second@test.dev", Password, ct)).ShouldBeSuccess();
 
-        Result<AuthenticatedUser> first = await identity.ValidateCredentialsAsync("first@test.dev", Password, ct);
-        Result<AuthenticatedUser> second = await identity.ValidateCredentialsAsync("second@test.dev", Password, ct);
+        AuthenticatedUser first = (await identity.ValidateCredentialsAsync("first@test.dev", Password, ct)).ShouldBeSuccess().User;
+        AuthenticatedUser second = (await identity.ValidateCredentialsAsync("second@test.dev", Password, ct)).ShouldBeSuccess().User;
 
-        first.ShouldBeSuccess();
-        second.ShouldBeSuccess();
-        first.Value.TenantId.ShouldNotBeNullOrWhiteSpace();
-        first.Value.TenantId.Length.ShouldBeLessThanOrEqualTo(64);
-        second.Value.TenantId.ShouldNotBeNullOrWhiteSpace();
-        second.Value.TenantId.Length.ShouldBeLessThanOrEqualTo(64);
-        second.Value.TenantId.ShouldNotBe(first.Value.TenantId, StringComparer.Ordinal);
+        first.TenantId.ShouldNotBeNullOrWhiteSpace();
+        first.TenantId.Length.ShouldBeLessThanOrEqualTo(64);
+        second.TenantId.ShouldNotBeNullOrWhiteSpace();
+        second.TenantId.Length.ShouldBeLessThanOrEqualTo(64);
+        second.TenantId.ShouldNotBe(first.TenantId, StringComparer.Ordinal);
     }
 
     /// <summary>

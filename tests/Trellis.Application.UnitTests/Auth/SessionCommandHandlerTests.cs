@@ -35,12 +35,16 @@ public sealed class SessionCommandHandlerTests
     {
         Guid userId = Guid.CreateVersion7();
         _currentUser.UserId.Returns(userId);
+        _refreshStore.RevokeAllAsync(userId, Arg.Any<CancellationToken>()).Returns(new SessionCutOff(Epoch: 1, RevokedCount: 2));
 
         Result result = await new RevokeSessionsCommandHandler(_currentUser, _refreshStore)
             .Handle(new RevokeSessionsCommand(), TestContext.Current.CancellationToken);
 
         result.ShouldBeSuccess();
         await _refreshStore.Received(1).RevokeAllAsync(userId, Arg.Any<CancellationToken>());
+
+        // Not the member for a cut-off inside a caller's transaction: nothing here commits after it, so the store records it.
+        await _refreshStore.DidNotReceiveWithAnyArgs().RevokeAllInTransactionAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

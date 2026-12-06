@@ -306,6 +306,43 @@ public sealed class ProblemDetailsContractTests(ApiFactory factory, RequestLimit
         response.Headers.WwwAuthenticate.ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// Step-up's refusal: a 401 whose challenge names its own error (RFC 9470), so a client knows a refresh would not
+    /// help, with the window in seconds. The sign-in is aged by moving the host's clock back before it and resetting it:
+    /// the token's lifetime is checked on the real clock, its sign-in instant on the host's.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_too_old_for_step_up_is_a_401_problem_with_its_own_challenge()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient client = factory.CreateClient();
+        string email = $"step-up-{Guid.NewGuid():N}@inprocess.test";
+        (await client.PostAsJsonAsync("/api/v1/auth/register", new RegisterRequest(email, ApiFactory.AdminPassword), ct))
+            .EnsureSuccessStatusCode();
+        TokenResponse session;
+        factory.Time.Advance(TimeSpan.FromMinutes(-11));
+        try
+        {
+            HttpResponseMessage login = await client.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, ApiFactory.AdminPassword), ct);
+            login.StatusCode.ShouldBe(HttpStatusCode.OK, await login.Content.ReadAsStringAsync(ct));
+            session = (await login.Content.ReadFromJsonAsync<TokenResponse>(ct)).ShouldNotBeNull();
+        }
+        finally
+        {
+            factory.Time.Reset();
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/revoke-all");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        HttpResponseMessage response = await client.SendAsync(request, ct);
+
+        await ShouldBeProblemAsync(response, HttpStatusCode.Unauthorized, "Auth.StepUpRequired", "/api/v1/auth/revoke-all", ct);
+        AuthenticationHeaderValue challenge = response.Headers.WwwAuthenticate.ShouldHaveSingleItem();
+        challenge.Scheme.ShouldBe("Bearer");
+        challenge.Parameter.ShouldBe(
+            "error=\"insufficient_user_authentication\", error_description=\"A more recent sign-in is required\", max_age=\"600\"");
+    }
+
     [Fact]
     public async Task Malformed_json_body_is_a_400_problem_in_production_too()
     {

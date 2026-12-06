@@ -31,7 +31,7 @@ namespace Trellis.Persistence.Migrations
                 columns: table => new
                 {
                     Id = table.Column<Guid>(type: "uuid", nullable: false),
-                    TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    SessionEpoch = table.Column<int>(type: "integer", nullable: false),
                     UserName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                     NormalizedUserName = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                     Email = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
@@ -85,7 +85,6 @@ namespace Trellis.Persistence.Migrations
                     ModifiedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                     ModifiedBy = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
                     DeletedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                    TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
                     Currency = table.Column<string>(type: "character varying(3)", maxLength: 3, nullable: false),
                     CustomerEmail = table.Column<string>(type: "character varying(320)", maxLength: 320, nullable: false)
                 },
@@ -108,8 +107,7 @@ namespace Trellis.Persistence.Migrations
                     Attempts = table.Column<int>(type: "integer", nullable: false),
                     Error = table.Column<string>(type: "text", nullable: true),
                     CompletedHandlers = table.Column<string>(type: "text", nullable: true),
-                    TraceParent = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                    TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true)
+                    TraceParent = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true)
                 },
                 constraints: table =>
                 {
@@ -230,6 +228,9 @@ namespace Trellis.Persistence.Migrations
                     UserId = table.Column<Guid>(type: "uuid", nullable: false),
                     TokenHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
                     ExpiresAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                    SessionEpoch = table.Column<int>(type: "integer", nullable: false),
+                    AuthenticatedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
+                    AuthMethods = table.Column<int>(type: "integer", nullable: false, defaultValue: 1),
                     ConsumedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                     RevokedAtUtc = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
                 },
@@ -297,11 +298,6 @@ namespace Trellis.Persistence.Migrations
                 column: "NormalizedEmail");
 
             migrationBuilder.CreateIndex(
-                name: "IX_AspNetUsers_TenantId",
-                table: "AspNetUsers",
-                column: "TenantId");
-
-            migrationBuilder.CreateIndex(
                 name: "UserNameIndex",
                 table: "AspNetUsers",
                 column: "NormalizedUserName",
@@ -316,11 +312,6 @@ namespace Trellis.Persistence.Migrations
                 name: "IX_Invoices_Status",
                 table: "Invoices",
                 column: "Status");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_Invoices_TenantId",
-                table: "Invoices",
-                column: "TenantId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_OutboxMessages_NextAttemptAtUtc_OccurredAtUtc",
