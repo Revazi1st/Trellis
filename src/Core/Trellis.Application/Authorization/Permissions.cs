@@ -12,11 +12,18 @@ public static class Permissions
         public const string Write = "invoices:write";
     }
 
+    public static class Outbox
+    {
+        /// <summary>See the outbox's backlog and its dead letters, and re-drive a dead letter.</summary>
+        public const string Operate = "outbox:operate";
+    }
+
     /// <summary>Every permission constant declared above — used by seeding to grant the Administrator role everything.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
         Invoices.Read,
         Invoices.Write,
+        Outbox.Operate,
     ];
 }
 

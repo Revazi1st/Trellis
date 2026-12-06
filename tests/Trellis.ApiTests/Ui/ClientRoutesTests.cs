@@ -64,6 +64,9 @@ public sealed partial class ClientRoutesTests
         new(typeof(IAuthApiClient), nameof(IAuthApiClient.RegisterAsync), "Register", async (ui, ct) => _ = await ui.AuthApi.RegisterAsync(new RegisterRequest("new@example.com", "a-password"), ct)),
         new(typeof(IAuthApiClient), nameof(IAuthApiClient.LogoutAsync), "Logout", async (ui, ct) => _ = await ui.AuthApi.LogoutAsync(new LogoutRequest("a-refresh-token"), ct)),
         new(typeof(IAccountApiClient), nameof(IAccountApiClient.ChangePasswordAsync), "ChangePassword", async (ui, ct) => _ = await ui.AccountApi.ChangePasswordAsync(new ChangePasswordRequest("the-current-one", "the-new-one"), ct)),
+        new(typeof(IOutboxApiClient), nameof(IOutboxApiClient.GetSummaryAsync), "GetOutboxSummary", async (ui, ct) => _ = await ui.OutboxApi.GetSummaryAsync(ct)),
+        new(typeof(IOutboxApiClient), nameof(IOutboxApiClient.ListDeadLettersAsync), "ListDeadLetters", async (ui, ct) => _ = await ui.OutboxApi.ListDeadLettersAsync(cancellationToken: ct)),
+        new(typeof(IOutboxApiClient), nameof(IOutboxApiClient.RedriveAsync), "RedriveOutboxMessage", async (ui, ct) => _ = await ui.OutboxApi.RedriveAsync(Id, ct)),
     ];
 
     [Fact]

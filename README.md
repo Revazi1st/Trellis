@@ -64,6 +64,7 @@ Options are flags of `dotnet new`, and options in the Visual Studio and Rider ne
 - [Use cases 📋](#use-cases-)
   - [Invoices](#invoices)
   - [Accounts](#accounts)
+  - [Outbox](#outbox)
 - [Folder structure 📂](#folder-structure-)
 - [How a request flows 🚦](#how-a-request-flows-)
 - [Authorization 🔑](#authorization-)
@@ -337,6 +338,18 @@ use case: `IExchangeRateProvider`, a port with a typed HTTP client behind it, sh
 API you do not own
 ([docs/features/exchange-rates.md](docs/features/exchange-rates.md)).
 
+### Outbox
+
+| Use case | Request | Permission |
+|---|---|---|
+| **GetOutboxSummary**: how many events wait, how old the oldest is, how many were dead-lettered | `GET /api/v1/outbox` | `outbox:operate` |
+| **ListDeadLetters**: the dead-lettered events with their last error, oldest first, never a payload | `GET /api/v1/outbox/dead-letters` | `outbox:operate` |
+| **RedriveOutboxMessage**: give one dead letter a fresh retry budget; handlers that already succeeded are not run again | `POST /api/v1/outbox/dead-letters/{id}/redrive` | `outbox:operate` |
+
+A dead letter's last error is shown cut at 2,000 characters, and its payload never leaves the
+database. In the web UI, the Outbox page shows the same and re-drives a message with one click
+([docs/features/outbox.md](docs/features/outbox.md)).
+
 ## Folder structure 📂
 
 <picture>
@@ -442,7 +455,8 @@ Secure by default: every endpoint on the versioned API group requires a signed-i
 auth endpoints (register, login, refresh and logout) are the whole anonymous allowlist. On top of
 that, each endpoint names the one permission it needs from the catalogue in
 [`Permissions.cs`](src/Core/Trellis.Application/Authorization/Permissions.cs), and the seeded roles
-grant them: an **Administrator** holds every permission, a **Member** holds `invoices:read`. A token
+grant them: an **Administrator** holds every permission (the invoices' two and `outbox:operate`), a
+**Member** holds `invoices:read`. A token
 carries one `permission` claim per permission its user's roles grant. Paying an invoice
 ([`PayInvoice.cs`](src/Presentation/Api/Trellis.Api/Features/Invoices/PayInvoice.cs)):
 
@@ -523,7 +537,8 @@ stale tag is a 412 `Invoice.VersionMismatch` that changes nothing
 **An outbox that leases and checkpoints.** The processor claims due rows with `FOR UPDATE SKIP LOCKED`
 and leases them, so two replicas never dispatch the same row at once. Each handler is credited at its
 own checkpoint, only the failed ones are retried with back-off, and a row that keeps failing is
-dead-lettered for a SQL re-drive ([ADR-0023](docs/adr/0023-outbox-lease-and-checkpoints.md),
+dead-lettered for a re-drive by an operator (`POST /api/v1/outbox/dead-letters/{id}/redrive`, the
+Outbox page, or SQL) ([ADR-0023](docs/adr/0023-outbox-lease-and-checkpoints.md),
 [runbook](docs/deployment.md#outbox-operations)).
 
 **Multi-tenancy on the principal** (`--use-multitenancy`). The tenant comes from the `tenant` claim

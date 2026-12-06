@@ -8,6 +8,7 @@ using Trellis.Domain.Common;
 using Trellis.Domain.Invoices;
 using Trellis.Persistence;
 using Trellis.Persistence.Identity;
+using Trellis.Persistence.Outbox;
 using Trellis.SharedKernel.Results;
 
 namespace Trellis.MigrationService;
@@ -18,6 +19,7 @@ internal sealed class MigrationWorker(
     IHostApplicationLifetime hostApplicationLifetime,
     IHostEnvironment environment,
     SeedOptions seedOptions,
+    TimeProvider timeProvider,
     ILogger<MigrationWorker> logger) : BackgroundService
 {
     public const string ActivitySourceName = "Trellis.MigrationService";
@@ -39,10 +41,11 @@ internal sealed class MigrationWorker(
             await IdentitySeed.EnsureRolesAndPermissionsAsync(services.GetRequiredService<RoleManager<IdentityRole<Guid>>>());
             await SeedAdminUserAsync(services.GetRequiredService<UserManager<ApplicationUser>>());
 
-            // Demo invoices are a local-dev convenience only.
+            // Demo invoices and the sample dead letter are local-dev conveniences only.
             if (environment.IsDevelopment())
             {
                 await SeedSampleDataAsync(context, stoppingToken);
+                await SeedOutboxSampleAsync(context, stoppingToken);
             }
 
             logger.LogInformation("Database migration and seeding completed");
@@ -147,6 +150,28 @@ internal sealed class MigrationWorker(
 
         context.Invoices.AddRange(overdue, paid, draft);
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// One dead letter for the outbox operations to show (<see cref="OutboxSampleData"/>). It is the outbox's
+    /// sample, not the invoices': removing the invoice feature leaves this method and its call.
+    /// </summary>
+    private async Task SeedOutboxSampleAsync(AppDbContext context, CancellationToken cancellationToken)
+    {
+#if (UseMultitenancy)
+        // As the demo invoices: the row must belong to the seeded admin's tenant, or the admin would never see it.
+        AmbientTenant.CurrentTenantId = seedOptions.TenantId;
+        try
+        {
+            await OutboxSampleData.EnsureDeadLetterAsync(context, timeProvider.GetUtcNow(), cancellationToken);
+        }
+        finally
+        {
+            AmbientTenant.CurrentTenantId = null;
+        }
+#else
+        await OutboxSampleData.EnsureDeadLetterAsync(context, timeProvider.GetUtcNow(), cancellationToken);
+#endif
     }
 
     /// <summary>

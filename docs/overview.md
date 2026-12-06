@@ -55,6 +55,14 @@ The capabilities this solution has, each with the doc that explains it and the d
   [deployment.md](deployment.md#outbox-operations);
   [ADR-0018](adr/0018-transactional-outbox-and-idempotency.md),
   [ADR-0023](adr/0023-outbox-lease-and-checkpoints.md)).
+- Outbox operations for an Administrator: the backlog, the dead letters with their last error (never a
+  payload) and the re-drive of one, through the API under the `outbox:operate` permission
+  ([features/outbox.md](features/outbox.md); ADR-0023's amendment on re-drive through an endpoint,
+  [ADR-0023](adr/0023-outbox-lease-and-checkpoints.md)).
+<!--#if (IncludeUI) -->
+- The Outbox page, which shows the same and re-drives a message with one click
+  ([features/outbox.md](features/outbox.md#the-page)).
+<!--#endif -->
 - Data retention for the bookkeeping tables: a janitor with validated windows
   ([deployment.md](deployment.md#required-configuration); [ADR-0027](adr/0027-data-retention.md)).
 

@@ -84,7 +84,7 @@ What each step promises:
 | A domain event reaching its handlers | at least once, after the commit, never dropped: a message that keeps failing is dead-lettered, not lost | `OutboxProcessor` (ADR-0023) |
 | A handler's own database writes | exactly once: they commit with the handler's credit at its checkpoint, and a credited handler never runs again for that row | the dispatcher's `checkpoint` |
 | A handler's external side effect (an e-mail, a call out) | at least once: a crash between the call and the checkpoint repeats it, so key it on business identity and the handler's name | `.claude/rules/application.md` |
-| A handler that keeps failing | retried alone with back-off while its siblings are credited, dead-lettered on the eighth failure, re-driven by hand | `Outbox` options, `docs/deployment.md` |
+| A handler that keeps failing | retried alone with back-off while its siblings are credited, dead-lettered on the eighth failure, re-driven by an operator through the API (with the UI, its page) or SQL | `Outbox` options, `docs/deployment.md`, `docs/features/outbox.md` |
 
 ```mermaid
 sequenceDiagram

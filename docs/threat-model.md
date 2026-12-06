@@ -62,7 +62,9 @@ you build on top.
 | Vulnerable dependency pulled in | `NuGetAudit` over the full graph at `low`, warnings are errors on CI | `Directory.Build.props` |
 | A compromised or broken dependency release merged without a person looking | New versions wait a week before Dependabot proposes them (`cooldown`); only patch and minor updates merge on their own, and only once every required check (build, tests, API contract, container smoke, CodeQL, secret scan, `NuGetAudit`, the licence ceilings) is green; majors, .NET SDK bumps and the GitHub Actions group wait for review; the release runbook starts with a read of the bumps that merged since the last tag | `.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`, `docs/releasing.md` |
 | Secrets committed to the repository | gitleaks scan over full history on every push and PR | `.github/workflows/ci.yml` |
-| Information disclosure through errors | All expected failures are RFC 9457 problem documents with a stable `code` (ADR-0024); a request the framework cannot bind is a 400/413/415 problem whose `detail` names a parameter or a limit, never a stack; the opaque 500 carries a fixed sentence — exception messages and types stay in the Error log. The OpenAPI document declares exactly that shape on every operation's 4xx/5xx (schema generated from the Contracts record, ADR-0025), so a client never has to probe for the error format; the document itself is served only in Development | ADR-0004, ADR-0024, ADR-0025 |
+| Information disclosure through errors | All expected failures are RFC 9457 problem documents with a stable `code` (ADR-0024); a request the framework cannot bind is a 400/413/415 problem whose `detail` names a parameter or a limit, never a stack; the opaque 500 carries a fixed sentence — exception messages and types stay in the Error log, but for a dead letter's last error, which `GET /api/v1/outbox/dead-letters` returns cut at 2,000 characters to holders of `outbox:operate` (*Personal data in outbox rows*). The OpenAPI document declares exactly that shape on every operation's 4xx/5xx (schema generated from the Contracts record, ADR-0025), so a client never has to probe for the error format; the document itself is served only in Development | ADR-0004, ADR-0024, ADR-0025 |
+| An outbox operator's view used to read what customers were sent, or another tenant's failures | The operations return no payload at all: the port's record has no member for it. The last error is returned, cut at 2,000 characters, to holders of `outbox:operate` only (Administrator). With `--use-multitenancy` every read and the re-drive carry the caller's tenant as an explicit condition, and another tenant's id answers the same 404 as an unknown one | `IOutboxOperations`, `OutboxOperations.Visible`, `EndpointMetadataTests`, `OutboxRetryTests`, `TenancyTests` |
+| A dead letter re-driven again and again while its cause stands (a retry storm, or a side effect repeated) | One message per request, never a type or "all"; each re-drive is a fresh budget of `Outbox:MaxAttempts` with back-off, after which the message is dead again; handlers already credited are not run again; a re-drive is event 1310 with the caller in its scope, and the request is rate-limited like every other | `RedriveOutboxMessage`, `OutboxRetryTests` |
 
 ## Accepted risks
 
@@ -104,6 +106,16 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   record, with owner-scoped reads keyed by owner or left uncached, because a read-cache hit never runs
   the handler (`docs/features/auth.md`, *Protecting an endpoint*). The reference invoices are
   business-wide on purpose.
+- **Every Administrator operates the outbox** — *open by design*. `outbox:operate` is granted through
+  `Permissions.All`. The error text of a dead letter can name infrastructure (a relay's host and
+  port, a refused connection) and a customer's e-mail address, masked (`j***@example.com`, when a
+  receipt's submission failed). With `--use-multitenancy` each tenant's Administrator sees their own
+  tenant's dead letters: a product whose tenants are customers moves the permission to a role of its
+  operators (`Roles.Permissions`). Decide this before the migration job first runs with this version
+  against the database. The job grants a role its missing claims and never removes one (`IdentitySeed`), so where
+  it has already run, the Administrator role keeps `outbox:operate` until that claim's
+  `AspNetRoleClaims` row is deleted. A token already issued keeps the permission until it expires
+  (`Authentication__AccessTokenMinutes`).
 - **The tenant chosen by a request header (`--use-multitenancy`)** — *addressed* (ADR-0022). The
   `X-Tenant-Id` header used to select the tenant for authenticated callers; the tenant now comes
   only from the signed `tenant` claim minted from the user's persisted membership, and the header
@@ -175,7 +187,11 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   row saying which of the adapter's catches rethrows it, or why it cannot reach the adapter or is
   let through. No test holds what the refused-credentials and broken-conversation arms throw, nor
   a listed type that starts quoting an address in a later MailKit release (only its release notes
-  would say so).
+  would say so). `Error` is now also shown to holders of `outbox:operate`, cut at 2,000 characters
+  (`GET /api/v1/outbox/dead-letters`). The e-mail adapter's failures name the recipient only masked
+  (its first character and its domain, `j***@example.com`) and the relay's host and port; a
+  handler of yours that puts a customer's data into an exception's message puts it in that response
+  too, and, with the UI, on the Outbox page.
 - **Personal data in audit columns and telemetry** — *open*. `CreatedBy` and `ModifiedBy` hold the
   acting user's id, a `Guid` (`system` for the migration job), never the e-mail: a dump of a business
   table does not list its editors by address, and a changed e-mail leaves the trail joined to its user
@@ -251,6 +267,8 @@ default is safe; changing the setting reopens it), or **addressed** (fixed in th
   request spans `enduser.id`, so a rejected command can at least be traced to an account by its outcome
   line and a 403 by its span; a 403 from a missing permission writes no log line at the shipped levels,
   so a run of them shows in traces and in `http.server.request.duration` by status code, not in the log.
+  A re-drive is an operation log line (1310) and the use case's outcome line, joined by the
+  correlation id, not a security event.
 - **The seeded Development admin password is the same in every project** — *closed by default*.
   The seeder refuses the well-known default outside Development; set `Seed__AdminPassword`. A
   replacement Identity rejects fails the migration job (exit 1, errors named) instead of leaving the

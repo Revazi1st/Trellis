@@ -17,6 +17,8 @@
 #   src/Infrastructure/*.Infrastructure/ExternalApis/<Integration>/**
 #   src/Infrastructure/*.Persistence/{Configurations,Repositories}/<Entity>{Configuration,Repository}.cs
 #                                                      the feature whose Domain folder holds <Entity>.cs
+#   src/Infrastructure/*.Persistence/Outbox/{OutboxOperations,OutboxSampleData}.cs and
+#   src/Core/*.Application/Abstractions/IOutboxOperations.cs  the outbox operations (outbox.md)
 #   src/Presentation/UI/*.UI.Common/Pages/<Page>.razor the feature whose singular name the page
 #                                                      name contains (InvoiceDetail -> Invoices)
 #   src/Presentation/UI/*.UI.Common/Auth/** and src/Presentation/UI/*.UI.Web/Authentication/**
@@ -128,6 +130,10 @@ feature_of() {
       else
         printf '*\n'
       fi ;;
+    src/Infrastructure/*.Persistence/Outbox/OutboxOperations.cs | \
+    src/Infrastructure/*.Persistence/Outbox/OutboxSampleData.cs | \
+    src/Core/*.Application/Abstractions/IOutboxOperations.cs)
+      printf 'Outbox\n' ;;
     src/Presentation/UI/*.UI.Common/Auth/* | src/Presentation/UI/*.UI.Web/Authentication/*)
       printf 'Auth\n' ;;
     src/Presentation/UI/*.UI.Common/Pages/*)

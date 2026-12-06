@@ -47,6 +47,8 @@ public static class DependencyInjection
         // Both take the registered clock too: a Retry-After date is a wait measured from its now.
         services.AddScoped<IInvoiceApiClient>(sp => new InvoiceApiClient(
             CreateApiClient(sp, configureApiClient, withBearer: true), sp.GetRequiredService<TimeProvider>()));
+        services.AddScoped<IOutboxApiClient>(sp => new OutboxApiClient(
+            CreateApiClient(sp, configureApiClient, withBearer: true), sp.GetRequiredService<TimeProvider>()));
         services.AddScoped<IAuthApiClient>(sp => new AuthApiClient(
             CreateApiClient(sp, configureApiClient, withBearer: false), sp.GetRequiredService<TimeProvider>()));
 

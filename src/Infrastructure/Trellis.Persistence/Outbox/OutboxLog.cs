@@ -45,4 +45,13 @@ internal static partial class OutboxLog
     [LoggerMessage(EventId = 1309, EventName = "OutboxBatchFailed", Level = LogLevel.Warning,
         Message = "Outbox batch failed; polling again in {PollInterval}")]
     public static partial void BatchFailed(ILogger logger, Exception exception, TimeSpan pollInterval);
+
+    /// <summary>
+    /// An operator asked for a dead letter to be re-driven (<c>OutboxOperations.RedriveAsync</c>), inside the
+    /// request's scopes, so the caller's id rides on the line. Written when the change is tracked, before the
+    /// unit of work commits it: the use case's outcome line that follows says whether it did.
+    /// </summary>
+    [LoggerMessage(EventId = 1310, EventName = "OutboxRedriveRequested", Level = LogLevel.Information,
+        Message = "Re-drive requested for outbox message {MessageId} ({EventType})")]
+    public static partial void RedriveRequested(ILogger logger, Guid messageId, string eventType);
 }

@@ -69,6 +69,8 @@ internal sealed class UiHarness : IAsyncDisposable
 
     public IAccountApiClient AccountApi => Get<IAccountApiClient>();
 
+    public IOutboxApiClient OutboxApi => Get<IOutboxApiClient>();
+
     public TokenAuthenticationStateProvider AuthState => Get<TokenAuthenticationStateProvider>();
 
     public ITokenStore Tokens => Get<ITokenStore>();

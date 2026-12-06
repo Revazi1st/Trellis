@@ -5,7 +5,8 @@
 <div class="notifications" role="status" aria-live="polite">
     @if (Service.Current is { } shown)
     {
-        <p class="callout success">
+        @* Keyed on the message, which has an identity: the same sentence again is a new element, so it is announced again. *@
+        <p class="callout success" @key="shown">
             <span>@shown.Message</span>
             <button type="button" class="link-button" aria-label="Dismiss notification" @onclick="Service.Dismiss">✕</button>
         </p>

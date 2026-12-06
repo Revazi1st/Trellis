@@ -21,5 +21,11 @@ public interface INotificationService
     void Dismiss();
 }
 
-/// <summary>One message for the user.</summary>
-public sealed record Notification(string Message);
+/// <summary>
+/// One message for the user. Each has an identity of its own, so the same sentence shown again is a new element in
+/// the live region, which is what a screen reader announces.
+/// </summary>
+public sealed record Notification(string Message)
+{
+    public Guid Id { get; } = Guid.CreateVersion7();
+}

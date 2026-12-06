@@ -133,3 +133,22 @@ Content-Type: application/json
   "customerEmail": "charles@example.com",
   "currency": "EUR"
 }
+
+# Outbox operations (an Administrator): the token from step 1 holds outbox:operate. The Development seed
+# writes one sample dead letter, so the list has a row to re-drive; it is dead again within a poll, because
+# no event carries its type.
+@deadLetterId = paste-id-from-the-dead-letter-list
+@redriveKey = redrive-1
+
+### Outbox: the backlog (200: pending, oldestPendingOccurredAtUtc, deadLettered, asOfUtc)
+GET {{host}}/api/v1/outbox
+Authorization: Bearer {{token}}
+
+### Outbox: the dead letters, oldest first (200: each with its last error, never its payload)
+GET {{host}}/api/v1/outbox/dead-letters?page=1&pageSize=20
+Authorization: Bearer {{token}}
+
+### Outbox: re-drive one (204, and the same key again replays it; an id that is no dead letter answers 404)
+POST {{host}}/api/v1/outbox/dead-letters/{{deadLetterId}}/redrive
+Authorization: Bearer {{token}}
+Idempotency-Key: {{redriveKey}}

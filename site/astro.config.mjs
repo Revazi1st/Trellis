@@ -127,6 +127,7 @@ export default defineConfig({
             { label: 'Invoices', slug: 'features/invoices' },
             { label: 'Auth', slug: 'features/auth' },
             { label: 'Exchange rates', slug: 'features/exchange-rates' },
+            { label: 'Outbox operations', slug: 'features/outbox' },
           ],
         },
         {

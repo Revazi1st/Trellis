@@ -300,8 +300,9 @@ Worth alerting on:
 
 - `trellis.outbox.dead_lettered` — a domain event exhausted its retries (`trellis.outbox.reason` =
   `exhausted`), its type is unknown to this deploy (`unknown_type`) or its payload does not parse
-  (`poison`); dead-lettered rows are the alert queue and are kept 30 days by default. Re-drive them with
-  the runbook below.
+  (`poison`); dead-lettered rows are the alert queue and are kept 30 days by default. Re-drive them
+  through the API (`POST /api/v1/outbox/dead-letters/{id}/redrive`; with the UI, the Outbox page) or
+  with the runbook below.
 - `trellis.outbox.oldest_pending_age` above `2 × Outbox__PollInterval + Outbox__DispatchTimeout` for
   five minutes, or `trellis.outbox.pending` growing steadily — the drain is stalled or cannot keep up
   (a handler's dependency is slow, the database claim fails, no API replica runs the processor). Both
@@ -396,7 +397,7 @@ Every signal's resource carries `service.version` and `deployment.environment.na
 | 10xx | the use-case logging stage (`LoggingDecorators`, category: the use case's command or query type): one outcome line per invocation inside the `UseCase {UseCase}` scope, with `ElapsedMilliseconds` | 1001 succeeded (Information); 1002 failed, with `ErrorType` and `ErrorCode`; 1003 failed validation, adding the `ValidationFailures` field:code pairs; 1004 failed with `ErrorDescription`, only while `Telemetry__IncludeErrorDetail` is on; 1005 cancelled by the caller (Information); 1006 threw (Error, with the exception). 1002–1004 are Information for a classified 4xx outcome and Warning otherwise. 1007 slow (Warning, after the outcome line, only while `Telemetry__SlowUseCaseThreshold` is set): the use case took at least that long |
 | 11xx | the security events (`SecurityEventLog`) | 1101–1114, listed in [features/auth.md](features/auth.md) under *Security events*. The session cut-off writes 1113 `RefreshTokenOfAnEndedSessionPresented` (Warning: an unmarked token of an earlier epoch, saved after a cut-off marked the others) and 1114 `SessionsEnded` (Information: a sign-out everywhere, or a password change beside 1109, with the new session epoch and how many tokens were marked); 1107 says whether that presentation ended every session (`EndedSessions`). After a statement the database ran but whose acknowledgement was lost, which the server then sends again, 1107's flag and the counts of 1107 and 1114 can understate what happened |
 | 12xx | e-mail (`Infrastructure/Email`) | 1201 not sent, the `Logging` stand-in (Information); 1202 discarded, `None` (Debug); 1203 the stand-in runs outside Development (Warning); 1204 e-mail switched off (Information); 1205 sent through the relay (Information, masked recipient); 1206 SMTP in clear outside Development (Warning) |
-| 13xx | the outbox processor (`OutboxLog`); a message's lines inside the `OutboxMessage {MessageId} {EventType}` scope | 1301–1309, listed under [Outbox operations](#outbox-operations) |
+| 13xx | the outbox processor (`OutboxLog`), a message's lines inside the `OutboxMessage {MessageId} {EventType}` scope; 1310 by the operations adapter (`OutboxLog`, logger category `OutboxOperations`) inside the request's scopes | 1301–1310, listed under [Outbox operations](#outbox-operations) |
 
 <!--#if (IncludeUI) -->
 
@@ -415,7 +416,10 @@ record never holds two user ids under one key.
 
 ### Outbox operations
 
-The outbox's console is its table; there is no admin endpoint (ADR-0023). `Status` is 0 pending,
+The outbox has two consoles. An Administrator sees the backlog and the dead letters, and re-drives
+one, through the API (`GET /api/v1/outbox`, `…/dead-letters`, `POST …/dead-letters/{id}/redrive`,
+under the `outbox:operate` permission; [features/outbox.md](features/outbox.md)) and, with the UI, on
+the **Outbox** page. Everything else is its table (ADR-0023 and its amendment): `Status` is 0 pending,
 1 processed, 2 dead-lettered; `Error` holds the last failure; `CompletedHandlers` the handlers already
 credited for the row.
 
@@ -426,6 +430,7 @@ FROM "OutboxMessages" WHERE "Status" = 2 ORDER BY "OccurredAtUtc";
 
 -- Re-drive one dead letter with a fresh retry budget. CompletedHandlers is kept on purpose:
 -- handlers that already succeeded (the receipt e-mail, say) must not run again.
+-- The API's re-drive writes the same four columns (its "now" is the application's clock).
 UPDATE "OutboxMessages" SET "Status" = 0, "Attempts" = 0, "Error" = NULL, "NextAttemptAtUtc" = now()
 WHERE "Status" = 2 AND "Id" = '<id>';
 
@@ -446,6 +451,7 @@ DELETE FROM "OutboxMessages" WHERE "Status" = 2 AND "Id" = '<id>';
   credited. Harmless, and pointless — the statements above touch dead letters only, which nobody holds.
 - The single-row re-drive above is executed as written by `OutboxRetryTests` against PostgreSQL: the
   row gets a fresh budget, the handlers it had credited stay skipped, and the receipt is not re-sent.
+  The same suite runs the API's use case and asserts the same columns.
 - Re-driving a `poison` row without a code fix dead-letters it again on the next poll.
 - `unknown_type` rows mean an event type was removed or renamed while rows were in flight: redeploy a
   type carrying that `[DomainEventName]` and re-drive them.
@@ -453,7 +459,9 @@ DELETE FROM "OutboxMessages" WHERE "Status" = 2 AND "Id" = '<id>';
   1301 retry scheduled (Warning), 1302 dead-lettered (Critical), 1303 lease lost (Warning), 1304 one
   handler failed while its siblings ran (Warning), 1305 a bookkeeping save failed and the row keeps its
   lease (Warning), 1306 a batch stopped short of its lease (Warning), 1307 leases released on stop
-  (Information), 1308 a lease release failed (Warning), 1309 a poll failed and will be retried (Warning).
+  (Information), 1308 a lease release failed (Warning), 1309 a poll failed and will be retried (Warning),
+  1310 a re-drive was asked for through the API, with the message and its type (Information); the
+  caller's id is in the line's scope.
 
 ### Idempotency keys
 

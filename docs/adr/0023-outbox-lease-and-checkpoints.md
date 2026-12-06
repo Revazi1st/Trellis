@@ -2,7 +2,7 @@
 
 - **Status**: accepted
 - **Date**: 2026-10-08
-- **Amended**: 2026-10-11 — the lease is also the fence on every bookkeeping write, and every sibling handler runs on each attempt; 2026-11-21 — the batch goes on after a bookkeeping failure, and why it is not stopped (see the *Amendment* sections below)
+- **Amended**: 2026-10-11 — the lease is also the fence on every bookkeeping write, and every sibling handler runs on each attempt; 2026-11-21 — the batch goes on after a bookkeeping failure, and why it is not stopped; 2026-12-07 — a dead letter can also be re-driven through the API (see the *Amendment* sections below)
 - **Refines**: ADR-0018 (the transactional outbox stays; this decides how the processor dispatches,
   retries and fails). It does not supersede it.
 
@@ -225,3 +225,42 @@ No test covers a save that never succeeds for another reason.
 Revisit when one message is seen to log 1305 lease after lease (a save that can never succeed needs a
 way out: counting the attempt where the claim is written, say), or when an outage is seen to repeat
 more than a batch's worth of handler runs.
+
+## Amendment (2026-12-07): re-drive through an endpoint as well
+
+Decision 10 kept re-drive in SQL because an endpoint "needs a permission, an OpenAPI entry, contract
+tests and a UI decision". Each has now been paid for, so the single-row re-drive is also an
+operation; the SQL stays for what the endpoint does not do.
+
+- **The permission** is `outbox:operate`, held by Administrator. It guards three operations: the
+  backlog (`GET /api/v1/outbox`), the dead letters (`GET /api/v1/outbox/dead-letters`) and the
+  re-drive of one (`POST /api/v1/outbox/dead-letters/{id}/redrive`). `EndpointMetadataTests` pins it
+  on each.
+- **The write is the runbook's statement, as a tracked change.** Status back to pending, attempts to
+  zero, the error cleared, the next attempt now; `CompletedHandlers` is not touched, so a handler that
+  was credited is not run again. It is committed by the unit of work with the request's idempotency
+  reservation, and it is conditional on `NextAttemptAtUtc`, the row's concurrency token: of two
+  re-drives of one dead letter, one commits and the other answers 409. "Now" is the application's
+  clock, the one the processor compares with, where the SQL uses the database's.
+  `OutboxRetryTests` runs the use case where it runs the statement, and asserts the same columns.
+- **What is read.** A payload never leaves Persistence. The last error does, cut at 2,000
+  characters, to holders of the permission.
+<!--#if (IncludeUI) -->
+- **The UI decision.** An Outbox page shows the same to holders of the permission and re-drives one
+  message per click, without a confirmation: a re-drive deletes no message and runs no credited
+  handler again (it clears the row's last error and attempt count, which event 1302 logged when the
+  message died), and a callout above the table says what it costs.
+<!--#endif -->
+- **Still SQL only**: re-driving every dead letter of a type, giving one up, looking at pending and
+  processed rows, and anything across tenants. A bulk re-drive of a failure nobody fixed is a retry
+  storm one click away; the statement makes its author read what it will touch.
+<!--#if (UseMultitenancy) -->
+- **With multi-tenancy** the three operations answer for the caller's tenant's rows only; rows with
+  no tenant, and the whole table, stay with the SQL and the metrics.
+<!--#endif -->
+- No model change: the operations read the table as it is. The list and the backlog scan it (the
+  only index is the pending one); a deployment whose dead letters number thousands adds an index
+  for them.
+
+Compared with, and not followed: dashboards that are open unless configured otherwise, and ones that
+return a message's payload.
