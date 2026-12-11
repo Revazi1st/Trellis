@@ -10,7 +10,7 @@ services:
   postgres:
     # Major version pinned to match the Aspire AppHost: postgres data volumes do
     # not survive a major-version bump.
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: trellis
       POSTGRES_USER: postgres
