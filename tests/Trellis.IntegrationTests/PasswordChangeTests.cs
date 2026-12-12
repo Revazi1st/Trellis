@@ -477,31 +477,6 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
         return await users.GetAccessFailedCountAsync((await users.FindByIdAsync(userId.ToString())).ShouldNotBeNull());
     }
 
-    /// <summary>The real store, except that a cut-off runs and then fails: a fault between the password and the commit.</summary>
-    private sealed class RevokingThenFailingStore(IRefreshTokenStore inner) : IRefreshTokenStore
-    {
-        public Task StoreAsync(Guid userId, string tokenHash, DateTimeOffset expiresAtUtc, SessionOrigin origin, CancellationToken cancellationToken)
-            => inner.StoreAsync(userId, tokenHash, expiresAtUtc, origin, cancellationToken);
-
-        public Task<Result<ConsumedRefreshToken>> ConsumeAsync(string tokenHash, CancellationToken cancellationToken)
-            => inner.ConsumeAsync(tokenHash, cancellationToken);
-
-        public Task RevokeAsync(string tokenHash, CancellationToken cancellationToken)
-            => inner.RevokeAsync(tokenHash, cancellationToken);
-
-        public async Task<SessionCutOff> RevokeAllAsync(Guid userId, CancellationToken cancellationToken)
-        {
-            _ = await inner.RevokeAllAsync(userId, cancellationToken);   // what it answered never reaches anyone: the fault follows
-            throw new InvalidOperationException("Simulated: the revocation ran and the request failed before its commit.");
-        }
-
-        public async Task<SessionCutOff> RevokeAllInTransactionAsync(Guid userId, CancellationToken cancellationToken)
-        {
-            _ = await inner.RevokeAllInTransactionAsync(userId, cancellationToken);   // as above
-            throw new InvalidOperationException("Simulated: the revocation ran and the request failed before its commit.");
-        }
-    }
-
     private sealed record EventLogEntry(LogLevel Level, EventId EventId, string Message);
 
     /// <summary>The security events the change and the store write, in the order written.</summary>
@@ -559,44 +534,6 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
             IdentitySeed.EnsureSucceeded(await users.AccessFailedAsync(concurrent), "Counting a concurrent wrong password");
 
             return loaded;
-        }
-    }
-
-    /// <summary>
-    /// Lets the next commit stand and then throws the fault the retrying strategy takes for a transient one, the way a
-    /// connection that dropped after the server committed would: the commit's acknowledgement is lost.
-    /// </summary>
-    private sealed class LostCommitAcknowledgement : DbTransactionInterceptor
-    {
-        private int _armed;
-        private int _fired;
-        private Func<Task>? _beforeTheFault;
-
-        public bool Fired => Volatile.Read(ref _fired) == 1;
-
-        /// <param name="beforeTheFault">Run once the commit stood and before its caller hears the fault: what happens in between.</param>
-        public void Arm(Func<Task>? beforeTheFault = null)
-        {
-            _beforeTheFault = beforeTheFault;
-            Volatile.Write(ref _armed, 1);
-        }
-
-        public override async Task TransactionCommittedAsync(
-            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Exchange(ref _armed, 0) == 1)
-            {
-                Volatile.Write(ref _fired, 1);
-                if (_beforeTheFault is { } inBetween)
-                {
-                    // Disarmed already, so a commit this makes passes through.
-                    await inBetween();
-                }
-
-                throw new TimeoutException("Simulated: the commit's acknowledgement was lost.");
-            }
-
-            await base.TransactionCommittedAsync(transaction, eventData, cancellationToken);
         }
     }
 
