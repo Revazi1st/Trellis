@@ -302,6 +302,29 @@ arrow precedes its text and it underlines on hover.
 <h1>New invoice</h1>
 ```
 
+### Secret
+
+`.secret` holds a value the user copies once, such as the key an authenticator app takes: monospace on
+`--surface-2`, wrapping anywhere, selected whole by one click. The page writes the key in groups of four
+and gives it as a link beside it as well.
+
+```html
+<p class="secret">ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567</p>
+<a href="otpauth://totp/...">Open in an authenticator app</a>
+```
+
+### Code list
+
+`.code-list` is an ordered list of monospace codes, such as recovery codes: two columns, one below the
+breakpoint, a code never wrapping.
+
+```html
+<ol class="code-list">
+  <li><code>XXXXX-XXXXX-XXXXX-XXXXX-XXXXX</code></li>
+  <li><code>YYYYY-YYYYY-YYYYY-YYYYY-YYYYY</code></li>
+</ol>
+```
+
 ### Filter row
 
 `.filters` is a `role="group"` labelled by its `.filters-label` (an uppercase label in `--muted`); each
@@ -443,6 +466,13 @@ can land on.
   "Invoice issued."
 - An empty state names the filter: "No overdue invoices." A count names its noun: "42 invoices".
 - Secondary text explains, it does not warn: "Add at least one line before issuing."
+- A form that asks for proof first says so in the second person, and names what the user holds: "Confirm
+  it's you", "Authenticator code", "Recovery code"; a wrong code says what to do: "That code is not right.
+  Wait for the next one and try again."
+- Something shown once says so, and where to keep it: "These codes are shown once. Keep them where your
+  password manager is."
+- An action that reaches further than the page says how far: "Signs you out in every browser and device,
+  this one included."; its confirmation repeats the verb: "Turn off", then "Yes, turn it off" or "Cancel".
 
 ## Proof
 
@@ -472,6 +502,12 @@ screenshots and the result files for 14 days as the run's `ui-screenshots` artif
 ([UI tests](development.md#ui-tests-optional) says where they land on your machine). Nothing compares
 the pictures with a baseline, because fonts render differently from one machine to the next: a
 reviewer opens them and looks.
+
+`AccountFlowTests`, run alone with `UI_TESTS_ACCOUNT_RUN=1` in a step of its own, puts eight states of
+the account pages through the same step at both widths in both schemes, 32 pictures and 32 results: the
+account's summary, two-factor sign-in off, the setup (the key, the code and the password), the recovery
+codes, on, the sign-in's second step, the step-up prompt, and the new-codes confirmation with its
+password field.
 
 `DesignSystemTests` (`tests/*.ArchitectureTests/`, compiled with the UI) holds the system to its
 rules, each fact with a positive control that fails a planted violation:

@@ -3,11 +3,12 @@ using Trellis.Api.Contracts.Auth;
 
 namespace Trellis.UI.Common.Forms;
 
-// The account forms' models. Their DataAnnotations mirror the API's validator (ChangePasswordCommandValidator)
-// so the common mistakes are caught before a round trip; the API stays the authority, and what it still
-// rejects (a wrong current password, a password rule) comes back through ServerValidation. The lengths are
-// Application's AuthInputLimits, restated because UI.Common references only the contracts;
-// ChangePasswordFormTests (ApiTests/Ui) fails when a limit and its restatement part.
+// The account forms' models. Their DataAnnotations mirror the API's validators (ChangePasswordCommandValidator,
+// and the re-authentication's, the confirmation's and the new codes' for the forms below it) so the common
+// mistakes are caught before a round trip; the API stays the authority, and what it still rejects (a wrong
+// password, a wrong code, a password rule) comes back through ServerValidation, under the input whose property
+// the API's field names. The lengths are Application's AuthInputLimits, restated because UI.Common references
+// only the contracts; ChangePasswordFormTests (ApiTests/Ui) fails when a limit and its restatement part.
 
 /// <summary>The change-password form (<c>POST /auth/change-password</c>).</summary>
 public sealed class ChangePasswordForm
@@ -30,4 +31,87 @@ public sealed class ChangePasswordForm
     public string ConfirmNewPassword { get; set; } = string.Empty;
 
     public ChangePasswordRequest ToRequest() => new(CurrentPassword, NewPassword);
+}
+
+/// <summary>
+/// The step-up prompt (<c>POST /auth/reauthenticate</c>): the password, and, when the account has an authenticator,
+/// its code or one recovery code. The property names are the request's members, so the API's field errors land here.
+/// </summary>
+public sealed class StepUpForm : IValidatableObject
+{
+    [Required]
+    [MaxLength(128)]
+    [Display(Name = "Password")]
+    public string Password { get; set; } = string.Empty;
+
+    [Display(Name = "Authenticator code")]
+    public string TwoFactorCode { get; set; } = string.Empty;
+
+    [Display(Name = "Recovery code")]
+    public string RecoveryCode { get; set; } = string.Empty;
+
+    /// <summary>The account has an authenticator (the step-up status names <c>totp</c>): a code or a recovery code goes with the password.</summary>
+    public bool AskForSecondFactor { get; set; }
+
+    /// <summary>The user chose to send a recovery code in place of the authenticator's code.</summary>
+    public bool UseRecoveryCode { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!AskForSecondFactor)
+        {
+            yield break;
+        }
+
+        if (UseRecoveryCode && string.IsNullOrWhiteSpace(RecoveryCode))
+        {
+            yield return new ValidationResult("Enter a recovery code.", [nameof(RecoveryCode)]);
+        }
+        else if (!UseRecoveryCode && string.IsNullOrWhiteSpace(TwoFactorCode))
+        {
+            yield return new ValidationResult("Enter the code from your authenticator app.", [nameof(TwoFactorCode)]);
+        }
+    }
+
+    /// <summary>The request: the password, and exactly one of the code and the recovery code when the account has an authenticator.</summary>
+    public ReauthenticateRequest ToRequest()
+    {
+        if (!AskForSecondFactor)
+        {
+            return new ReauthenticateRequest(Password);
+        }
+
+        return UseRecoveryCode
+            ? new ReauthenticateRequest(Password, RecoveryCode: RecoveryCode)
+            : new ReauthenticateRequest(Password, TwoFactorCode: TwoFactorCode);
+    }
+}
+
+/// <summary>
+/// "Turn on" (<c>POST /auth/two-factor/confirm</c>): a code of the pending key and the account's password, which a
+/// request that gives the account a factor carries in its own body.
+/// </summary>
+public sealed class TwoFactorCodeForm
+{
+    [Required(ErrorMessage = "Enter the code from your authenticator app.")]
+    [Display(Name = "Code from the app")]
+    public string Code { get; set; } = string.Empty;
+
+    [Required]
+    [MaxLength(128)]
+    [Display(Name = "Password")]
+    public string Password { get; set; } = string.Empty;
+
+    public ConfirmTwoFactorRequest ToRequest() => new(Code, Password);
+}
+
+/// <summary>"New recovery codes" (<c>POST /auth/two-factor/recovery-codes</c>): the account's password.</summary>
+public sealed class NewRecoveryCodesForm
+{
+    [Required]
+    [MaxLength(128)]
+    [Display(Name = "Password")]
+    public string Password { get; set; } = string.Empty;
+
+    public RegenerateRecoveryCodesRequest ToRequest() => new(Password);
 }

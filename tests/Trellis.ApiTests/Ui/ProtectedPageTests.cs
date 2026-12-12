@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Trellis.UI.Common.Auth;
+using Trellis.UI.Common.Services;
 using Xunit;
 
 namespace Trellis.ApiTests.Ui;
@@ -11,7 +12,8 @@ namespace Trellis.ApiTests.Ui;
 /// <summary>
 /// <see cref="ProtectedPage"/> guards when it opens and again whenever the auth state changes while it
 /// is open (a sign-out, a session ended by a rejected refresh): an anonymous user goes to sign-in with
-/// this page as the <c>returnUrl</c>, a user without the permission goes to the invoice list. Rendered by
+/// this page as the <c>returnUrl</c>, a session that owes a second factor goes to enrolment from any page outside the
+/// account's, a user without the permission goes to the invoice list. Rendered by
 /// the framework's <see cref="HtmlRenderer"/> over the real <c>AddSharedUi</c> graph: no browser, no circuit.
 /// </summary>
 public sealed class ProtectedPageTests
@@ -45,6 +47,40 @@ public sealed class ProtectedPageTests
         await using PageHost page = await OpenAsync<WriterOnlyPage>(signedIn: true);
 
         (await page.Navigation.NextAsync()).ShouldBe("invoices");
+        ProbeOf(page).Authorized.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// D34: a session whose token carries <c>second_factor_required</c> is taken to enrolment from any page outside
+    /// the account's, before the permission test, which would send it to a list it may not read. The account's own
+    /// pages are left alone: they are where the factor is set up.
+    /// </summary>
+    [Theory]
+    [InlineData("invoices/42", "true", "account/two-factor")]
+    [InlineData("outbox", "True", "account/two-factor")]
+    [InlineData("invoices/42", "false", null)]
+    [InlineData("account", "true", null)]
+    [InlineData("account/two-factor", "true", null)]
+    [InlineData("account/password", "true", null)]
+    [InlineData("accounts-report", "true", "account/two-factor")]
+    public async Task A_session_that_owes_a_factor_is_taken_to_enrolment(string address, string owes, string? sentTo)
+    {
+        await using PageHost page = await PageHost.OpenAsync(address, signedIn: false, configureServices: static services => services.AddScoped<PageProbe>());
+        await page.Services.GetRequiredService<ITokenStore>().SetTokensAsync(
+            TestJwt.ExpiringAt(page.Clock.GetUtcNow().AddHours(1), claims: new Dictionary<string, string>(StringComparer.Ordinal) { ["second_factor_required"] = owes }),
+            "refresh-1");
+
+        _ = await page.RenderAsync<WriterOnlyPage>();   // a page the user may not see: the factor comes before the permission
+
+        if (sentTo is null)
+        {
+            page.Navigation.Navigations.ShouldBe(["invoices"], $"{address}, owes {owes}: only the permission test sends the user anywhere");
+        }
+        else
+        {
+            page.Navigation.Navigations.ShouldBe([sentTo], $"{address}, owes {owes}: the session is taken to enrolment, once");
+        }
+
         ProbeOf(page).Authorized.ShouldBeFalse();
     }
 

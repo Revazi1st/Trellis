@@ -30,27 +30,40 @@ internal sealed class ClickRenderer(IServiceProvider services)
     /// <summary>Each batch's edits in order, one line each (<c>UpdateText 'Invoice paid.'</c>); an empty batch changed nothing in the DOM.</summary>
     public IReadOnlyList<IReadOnlyList<string>> Batches => [.. _batches];
 
-    /// <summary>Renders <typeparamref name="TComponent"/> as this renderer's one root and waits for its loads.</summary>
-    public Task RenderAsync<TComponent>()
+    /// <summary>
+    /// Renders <typeparamref name="TComponent"/> as this renderer's one root, with <paramref name="parameters"/> when
+    /// given (a gate's requirement and its content), and waits for its loads.
+    /// </summary>
+    public Task RenderAsync<TComponent>(IDictionary<string, object?>? parameters = null)
         where TComponent : IComponent
         => Dispatcher.InvokeAsync(async () =>
         {
             _root.ShouldBeNull("a click renderer renders one component");
-            int root = AssignRootComponentId(InstantiateComponent(typeof(TComponent)));
+            IComponent component = InstantiateComponent(typeof(TComponent));
+            int root = AssignRootComponentId(component);
             _root = root;
-            await RenderRootComponentAsync(root);
+            Root = component;
+            await RenderRootComponentAsync(root, parameters is null ? ParameterView.Empty : ParameterView.FromDictionary(parameters));
         });
 
-    /// <summary>The root component's elements as they stand now, in document order (a child component's are its own).</summary>
-    public Task<RenderedElement[]> ElementsAsync() => Dispatcher.InvokeAsync(ReadElements);
+    /// <summary>The component <see cref="RenderAsync{TComponent}"/> rendered, for a fact that calls one of its public members.</summary>
+    public IComponent? Root { get; private set; }
+
+    /// <summary>
+    /// The root component's elements as they stand now, in document order. A child component's are its own, unless
+    /// <paramref name="descend"/>: then each child component's elements stand where the child does (a form's inputs,
+    /// rendered by <c>EditForm</c> and <c>InputText</c>, among the page's own).
+    /// </summary>
+    public Task<RenderedElement[]> ElementsAsync(bool descend = false) => Dispatcher.InvokeAsync(() => ReadElements(descend));
 
     /// <summary>
     /// Presses the one button whose accessible name (its <c>aria-label</c>, else its text) is <paramref name="name"/>:
-    /// dispatches that button's own <c>onclick</c> as a browser's click, and completes when its handler has.
+    /// dispatches that button's own <c>onclick</c> as a browser's click, and completes when its handler has. With
+    /// <paramref name="descend"/>, a button a child component renders (one inside an <c>EditForm</c>) is found too.
     /// </summary>
-    public Task ClickAsync(string name) => Dispatcher.InvokeAsync(() =>
+    public Task ClickAsync(string name, bool descend = false) => Dispatcher.InvokeAsync(() =>
     {
-        RenderedElement[] buttons = ReadElements();
+        RenderedElement[] buttons = ReadElements(descend);
         RenderedElement button = buttons.Where(element => element.Name == "button" && element.AccessibleName == name)
             .ShouldHaveSingleItem($"one button is named '{name}'; the buttons are: {string.Join(" | ", buttons.Where(static e => e.Name == "button").Select(static e => e.AccessibleName))}");
         ulong handler = button.ClickHandler.ShouldNotBeNull($"the button '{name}' has an onclick handler");
@@ -76,14 +89,25 @@ internal sealed class ClickRenderer(IServiceProvider services)
         return Task.CompletedTask;
     }
 
-    private RenderedElement[] ReadElements()
+    private RenderedElement[] ReadElements(bool descend)
     {
-        int root = _root.ShouldNotBeNull("render a component first");
-        ArrayRange<RenderTreeFrame> frames = GetCurrentRenderTreeFrames(root);
         var elements = new List<RenderedElement>();
+        ReadElements(_root.ShouldNotBeNull("render a component first"), descend, elements);
+        return [.. elements];
+    }
+
+    private void ReadElements(int componentId, bool descend, List<RenderedElement> elements)
+    {
+        ArrayRange<RenderTreeFrame> frames = GetCurrentRenderTreeFrames(componentId);
         for (int i = 0; i < frames.Count; i++)
         {
             ref RenderTreeFrame frame = ref frames.Array[i];
+            if (descend && frame.FrameType == RenderTreeFrameType.Component)
+            {
+                ReadElements(frame.ComponentId, descend, elements);
+                continue;
+            }
+
             if (frame.FrameType != RenderTreeFrameType.Element)
             {
                 continue;
@@ -126,8 +150,6 @@ internal sealed class ClickRenderer(IServiceProvider services)
 
             elements.Add(new RenderedElement(frame.ElementName, attributes, text.ToString(), click));
         }
-
-        return [.. elements];
     }
 
     private static string Describe(RenderTreeEdit edit, ArrayRange<RenderTreeFrame> referenceFrames)

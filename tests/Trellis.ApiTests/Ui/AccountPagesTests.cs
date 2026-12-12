@@ -1,0 +1,227 @@
+#if (IncludeUI)
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Trellis.Api.Contracts.Auth;
+using Trellis.UI.Common.Forms;
+using Trellis.UI.Common.Pages;
+using Trellis.UI.Common.Services;
+using Xunit;
+
+namespace Trellis.ApiTests.Ui;
+
+/// <summary>
+/// The account pages (spec-3 D33, 9.6.2): <c>/account</c> summarises the account and signs the user out everywhere
+/// behind the step-up gate; <c>/account/two-factor</c> sets an authenticator up, turns it on with a code and the
+/// password, shows the ten recovery codes once and hands the confirmation's pair to the session host only when the
+/// user says the codes are saved, makes new codes for the password, and turns the factor off, which ends the session.
+/// Rendered with <see cref="ClickRenderer"/> over the real <c>AddSharedUi</c> graph, a scripted API whose step-up
+/// status is satisfied, and a recording session host. The key and the codes are built at run time; no password,
+/// code or key reaches an assertion's message.
+/// </summary>
+public sealed class AccountPagesTests
+{
+    private const string TypedPassword = "a-typed-one!";
+    private const string TypedCode = "123456";
+
+    private const string PasswordRefused =
+        """{"type":"urn:problem-type:Auth.CurrentPasswordIncorrect","title":"Validation failed","status":400,"detail":"The current password is incorrect.","code":"Auth.CurrentPasswordIncorrect","errors":[{"field":"password","code":"Auth.CurrentPasswordIncorrect","description":"The current password is incorrect."}]}""";
+
+    /// <summary>A key as the API answers one: 32 base32 characters, built here so that no literal reads as one.</summary>
+    private static readonly string Key = string.Concat(Enumerable.Range(0, 32).Select(static i => (char)('A' + (i * 7 % 26))));
+
+    [Fact]
+    public async Task The_account_page_summarises_the_account_and_signs_out_everywhere()
+    {
+        await using Pages pages = await Pages.OpenAsync("account", enabled: true);
+        await pages.Page.RenderAsync<Account>();
+
+        RenderedElement[] shown = await pages.Page.ElementsAsync(descend: true);
+        shown.Where(static e => e.Name == "dd").Select(static e => e.Text.Trim()).ShouldContain(static text => text.StartsWith("On", StringComparison.Ordinal), "two-factor sign-in is said to be on");
+        shown.Where(static e => e.Name == "dd").Select(static e => e.Text.Trim()).ShouldContain(static text => text == "7", "the recovery codes left are counted");
+        shown.Where(static e => e.Name == "a").Select(static e => e["href"]).ShouldBe(["account/password", "account/two-factor"], "the page links to the password page and the two-factor page");
+
+        await pages.Page.ClickAsync("Sign out everywhere", descend: true);
+
+        pages.Host.Api.Requests.Select(static r => (r.Method, r.Path)).ShouldContain(("POST", "/api/v1/auth/revoke-all"));
+        pages.Sessions.Ended.ShouldBe(1, "after the API ended every session, this one ends here and the host takes the user to sign-in");
+        pages.Sessions.Started.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task The_setup_shows_the_key_in_groups_of_four_and_as_a_link()
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor", enabled: false);
+        await pages.Page.RenderAsync<TwoFactor>();
+
+        await pages.Page.ClickAsync("Set up an authenticator app", descend: true);
+
+        RenderedElement[] shown = await pages.Page.ElementsAsync(descend: true);
+        string grouped = string.Join(' ', Key.Chunk(4).Select(static group => new string(group)));
+        (shown.Where(static e => e["class"] == "secret").ShouldHaveSingleItem("the key is shown once, as text").Text.Trim() == grouped)
+            .ShouldBeTrue("the key is in the page's text, in groups of four");
+        RenderedElement link = shown.Where(static e => e.Name == "a" && e.Text.Trim() == "Open in an authenticator app").ShouldHaveSingleItem("the address is a link an app opens");
+        (link["href"] == Pages.Uri).ShouldBeTrue("the link is the API's otpauth address as it stands");
+        shown.Where(static e => e.Name == "input" && e["autocomplete"] == "one-time-code").ShouldHaveSingleItem("the code from the app")["inputmode"].ShouldBe("numeric");
+        shown.Where(static e => e.Name == "input" && e["type"] == "password").ShouldHaveSingleItem("and the password")["autocomplete"].ShouldBe("current-password");
+        shown.Where(static e => e.Name == "button" && e["type"] == "submit").Select(static e => e.Text.Trim()).ShouldBe(["Turn on"]);
+    }
+
+    [Fact]
+    public async Task Turn_on_sends_the_code_and_the_password_and_hands_the_pair_over_only_after_the_codes_are_saved()
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor", enabled: false);
+        await pages.Page.RenderAsync<TwoFactor>();
+        await pages.Page.ClickAsync("Set up an authenticator app", descend: true);
+
+        await pages.SubmitAsync<TwoFactorCodeForm>(static form => { form.Code = TypedCode; form.Password = TypedPassword; });
+
+        using (JsonDocument body = JsonDocument.Parse(pages.Host.Api.Requests.Single(static r => r.Path == "/api/v1/auth/two-factor/confirm").Body.ShouldNotBeNull()))
+        {
+            body.RootElement.EnumerateObject().Select(static p => p.Name).ShouldBe(["code", "password"], "Turn on sends the code and the password");
+            (body.RootElement.GetProperty("code").GetString() == TypedCode).ShouldBeTrue("the code is sent as typed");
+            (body.RootElement.GetProperty("password").GetString() == TypedPassword).ShouldBeTrue("the password is sent as typed");
+        }
+
+        RenderedElement[] codes = await pages.Page.ElementsAsync(descend: true);
+        codes.Where(static e => e.Name == "ol" && e["class"] == "code-list").ShouldHaveSingleItem("the codes are one ordered list");
+        codes.Where(static e => e.Name == "li").Select(static e => e.Text.Trim()).ShouldBe(Pages.FirstCodes, "the ten codes the API answered, in its order");
+        pages.Sessions.Started.ShouldBeEmpty("the pair is not handed over while the codes are on screen: a page load would take them away");
+
+        await pages.Page.ClickAsync("I have saved them", descend: true);
+
+        (string access, string refresh, string? returnUrl) = pages.Sessions.Started.ShouldHaveSingleItem("the pair goes to the session host once the codes are saved");
+        (access == pages.Access && refresh == "refresh-2").ShouldBeTrue("the session host got the confirmation's pair");
+        returnUrl.ShouldBe("account/two-factor", "the new session opens on the two-factor page");
+        pages.Sessions.Ended.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task A_wrong_password_at_Turn_on_is_said_under_its_field_and_the_key_stays()
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor", enabled: false, confirm: static () => Responses.Problem(HttpStatusCode.BadRequest, PasswordRefused));
+        await pages.Page.RenderAsync<TwoFactor>();
+        await pages.Page.ClickAsync("Set up an authenticator app", descend: true);
+
+        await pages.SubmitAsync<TwoFactorCodeForm>(static form => { form.Code = TypedCode; form.Password = TypedPassword; });
+
+        RenderedElement[] shown = await pages.Page.ElementsAsync(descend: true);
+        shown.Where(static e => e["class"] == "validation-message").Select(static e => e.Text.Trim())
+            .ShouldBe(["The current password is incorrect."], "the API's own sentence, under the password field");
+        int password = Array.FindIndex(shown, static e => e.Name == "input" && e["type"] == "password");
+        int message = Array.FindIndex(shown, static e => e["class"] == "validation-message");
+        message.ShouldBeGreaterThan(password, "the sentence follows the password field");
+        shown.Where(static e => e["class"] == "secret").ShouldHaveSingleItem("the key stays on screen: the user types the next code from the same app");
+        pages.Sessions.Started.ShouldBeEmpty();
+        pages.Host.Api.CountTo("/api/v1/auth/two-factor/setup").ShouldBe(1, "the key is not replaced");
+    }
+
+    [Fact]
+    public async Task New_recovery_codes_send_the_password_and_show_the_new_set_once()
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor", enabled: true);
+        await pages.Page.RenderAsync<TwoFactor>();
+
+        await pages.Page.ClickAsync("New recovery codes", descend: true);
+        RenderedElement[] confirming = await pages.Page.ElementsAsync(descend: true);
+        confirming.Where(static e => e.Name == "input" && e["type"] == "password").ShouldHaveSingleItem("the confirmation asks for the password")["autocomplete"].ShouldBe("current-password");
+        confirming.Where(static e => e.Name == "button").Select(static e => e.AccessibleName).ShouldContain(static name => name == "Cancel");
+
+        await pages.SubmitAsync<NewRecoveryCodesForm>(static form => form.Password = TypedPassword);
+
+        using (JsonDocument body = JsonDocument.Parse(pages.Host.Api.Requests.Single(static r => r.Path == "/api/v1/auth/two-factor/recovery-codes").Body.ShouldNotBeNull()))
+        {
+            body.RootElement.EnumerateObject().Select(static p => p.Name).ShouldBe(["password"], "the new codes are asked for with the password");
+        }
+
+        (await pages.Page.ElementsAsync(descend: true)).Where(static e => e.Name == "li").Select(static e => e.Text.Trim()).ShouldBe(Pages.NewCodes);
+
+        await pages.Page.ClickAsync("I have saved them", descend: true);
+
+        (await pages.Page.ElementsAsync(descend: true)).Any(static e => e.Name == "li").ShouldBeFalse("the codes are shown once");
+        pages.Sessions.Started.ShouldBeEmpty("new codes move no session");
+        pages.Sessions.Ended.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Turning_it_off_ends_the_session()
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor", enabled: true);
+        await pages.Page.RenderAsync<TwoFactor>();
+
+        await pages.Page.ClickAsync("Turn off", descend: true);
+        pages.Host.Api.CountTo("/api/v1/auth/two-factor/disable").ShouldBe(0, "Turn off asks first");
+        await pages.Page.ClickAsync("Yes, turn it off", descend: true);
+
+        pages.Host.Api.CountTo("/api/v1/auth/two-factor/disable").ShouldBe(1);
+        pages.Sessions.Ended.ShouldBe(1, "switching off ended every session at the API; this one ends here and the host takes the user to sign-in");
+        pages.Sessions.Started.ShouldBeEmpty("switching off answers no pair");
+    }
+
+    /// <summary>A page of the account area over a scripted API that answers each account request, and a recording session host.</summary>
+    private sealed class Pages : IAsyncDisposable
+    {
+        public static readonly string Uri = $"otpauth://totp/Trellis:someone%40example.com?secret={Key}&issuer=Trellis&digits=6";
+
+        public static readonly string[] FirstCodes = [.. Enumerable.Range(1, 10).Select(static i => $"FIRST-{i:D2}")];
+
+        public static readonly string[] NewCodes = [.. Enumerable.Range(1, 10).Select(static i => $"AGAIN-{i:D2}")];
+
+        private readonly RecordingComponentActivator _components;
+
+        private Pages(PageHost host, RecordingComponentActivator components, string access)
+        {
+            Host = host;
+            _components = components;
+            Access = access;
+            Page = new ClickRenderer(host.Services);
+        }
+
+        public PageHost Host { get; }
+
+        public ClickRenderer Page { get; }
+
+        public string Access { get; }
+
+        public RecordingSessionHost Sessions => (RecordingSessionHost)Host.Services.GetRequiredService<ISessionHost>();
+
+        public static async Task<Pages> OpenAsync(string address, bool enabled, Func<HttpResponseMessage>? confirm = null)
+        {
+            var components = new RecordingComponentActivator();
+            PageHost host = await PageHost.OpenAsync(address, configureServices: services =>
+            {
+                services.AddSingleton<IComponentActivator>(components);
+                services.AddScoped<ISessionHost, RecordingSessionHost>();
+            });
+            string access = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
+            host.Api.Always(request => request.RequestUri!.AbsolutePath switch
+            {
+                "/api/v1/auth/step-up" => Responses.Json(new StepUpStatusResponse(true, true, 600, [enabled ? "totp" : "password"])),
+                "/api/v1/auth/two-factor" => Responses.Json(new TwoFactorStatusResponse(enabled, enabled ? 7 : 0, false)),
+                "/api/v1/auth/two-factor/setup" => Responses.Json(new TwoFactorSetupResponse(Key, Uri)),
+                "/api/v1/auth/two-factor/confirm" => confirm?.Invoke() ?? Responses.Json(new TwoFactorEnabledResponse(new TokenResponse(access, "refresh-2", 900), FirstCodes)),
+                "/api/v1/auth/two-factor/recovery-codes" => Responses.Json(new RecoveryCodesResponse(NewCodes)),
+                _ => Responses.Status(HttpStatusCode.NoContent),
+            });
+            return new Pages(host, components, access);
+        }
+
+        /// <summary>Types into the page's form of <typeparamref name="TForm"/> and submits it as <c>EditForm</c> submits a valid form.</summary>
+        public async Task SubmitAsync<TForm>(Action<TForm> type)
+        {
+            EditForm form = _components.Created.OfType<EditForm>().Last(static f => f.Model is TForm);
+            type((TForm)form.Model!);
+            await Page.Dispatcher.InvokeAsync(() => form.OnValidSubmit.InvokeAsync());
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await ((IAsyncDisposable)Page).DisposeAsync();
+            await Host.DisposeAsync();
+        }
+    }
+}
+#endif

@@ -2,6 +2,7 @@
 
 - **Status**: accepted
 - **Date**: 2026-12-06
+- **Amended**: {DATE-3B} — an authenticator app as a second factor, recovery codes, and a role that requires a factor (see *Amendment ({DATE-3B}): the authenticator* below)
 - **Prior art**: [Phoenix](https://github.com/phoenixframework/phoenix) by Chris McCord (MIT): asking for a recent sign-in before a sensitive change ("sudo mode", its `require_sudo_mode` plug) and carrying the instant of authentication into every renewed session token (its `build_session_token`), both from its `phx.gen.auth` generator
 
 ## Context
@@ -86,3 +87,43 @@ row, a cut-off whose caller goes away), `AuthFlowTests` (the same races over HTT
   lifetime; `OnTokenValidated` is where a project that needs it adds the read.
 - Revisit when a list of sessions is wanted ("sign out this device"): that needs a chain id, which the
   origin has room for.
+
+## Amendment ({DATE-3B}): the authenticator
+
+Prior art: [Laravel Fortify](https://github.com/laravel/fortify) (Laravel, MIT): an authenticator that
+is on only after a confirmed code, and its secret encrypted at rest. ASP.NET Core (Microsoft, MIT): the
+sign-in that takes the code in the same request (`MapIdentityApi`), and the `otpauth` address format of
+its Blazor template.
+
+1. **The second factor is a TOTP authenticator (RFC 6238: SHA-1, six digits, 30 seconds), verified by
+   this project's code.** Identity's provider accepts five steps, accepts a code again for as long as
+   it stays in that window, and reads the system clock; here a code is good for its step and one either
+   side, a step is accepted once (the last accepted step is a column, moved by one conditional
+   statement), and the clock is the host's `TimeProvider`.
+2. **The secret is encrypted with a key from configuration** (`Authentication:SecondFactor:ProtectionKeys`:
+   AES-256-GCM, the user's id as associated data; the first key protects, every key reads). Not Data
+   Protection: the API has no key ring that survives a container, and losing one would lose every
+   enrolment.
+3. **Enrolment is two requests under step-up**: a key is shown; the factor is on after the account's
+   password and a correct code, in one request. Ten recovery codes of 117 bits are shown once and stored
+   as SHA-256 hashes; each works once.
+4. **Sign-in is the same request twice.** A correct password for an account with an authenticator
+   answers 401 `Auth.SecondFactorRequired`; the same request with a code or a recovery code answers the
+   pair. Nothing half-signed-in exists between the two. An attempt at the second step is counted toward
+   the lockout before it is checked, and a correct password no longer clears the count before the code.
+5. **A factor added or removed moves the session epoch.** Adding answers a new pair; removing answers
+   nothing, and the user signs in again.
+6. **`Authentication:SecondFactor:RequiredForRoles`**: for a user of a listed role, a session without a
+   second factor is minted with no permission. Such a user can enrol and do nothing else.
+7. **A request that creates something a later sign-in accepts carries the account's password in its
+   body** (the confirmation, a new set of recovery codes): a stolen session, however fresh, creates
+   nothing. Requests that take a factor away ask for step-up alone.
+
+The enrolment key is shown as text and as an `otpauth:` link, not as a QR code: nothing here can prove
+a hand-written encoder without a decoder. No notice is sent when a factor changes: the numbered events
+1115 to 1120 are the record. A user who lost the authenticator and every code is reset by an operator
+(`docs/deployment.md`). The one write of the epoch outside the store is the operator's reset in
+`docs/deployment.md`, the same increment.
+
+Fitness: `TotpTests` (RFC 6238's vectors), `TwoFactorTests` (a code once, the window, two at once, the
+lockout count), `TwoFactorFlowTests`, `SecondFactorProtectorTests`, `OpenApiDocumentTests`.

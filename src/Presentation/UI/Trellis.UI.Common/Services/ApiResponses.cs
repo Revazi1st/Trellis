@@ -27,6 +27,12 @@ internal static class ApiResponses
     public const string InvalidInput = "Some of the entered values are invalid.";
     public const string TooManyRequests = "Too many requests. Try again shortly.";
     public const string ServiceUnavailable = "The service is unavailable right now. Try again shortly.";
+    /// <summary>The second step of a sign-in refused a code or a recovery code; the next code is the one to type.</summary>
+    public const string SecondFactorIncorrect = "That code is not right. Wait for the next one and try again.";
+
+    /// <summary>Step-up's refusal: the window ran out while a form was open, and the gate asks again.</summary>
+    public const string StepUpRequired = "Confirm it's you to continue.";
+
     public const string ChangedElsewhere = "Someone else changed this in the meantime. The latest version is shown now; check it and try again.";
 
     /// <summary>
@@ -57,6 +63,9 @@ internal static class ApiResponses
         "Auth.InvalidRefreshToken" => SessionExpired,
         "Auth.Unauthenticated" => NotSignedIn,
         "Auth.Forbidden" => NoPermission,
+        // Auth.SecondFactorRequired has no sentence: the sign-in page branches on the code and shows its second step.
+        "Auth.SecondFactorIncorrect" => SecondFactorIncorrect,
+        "Auth.StepUpRequired" => StepUpRequired,
         "RateLimit.Exceeded" => RetryHint(retryAfter),
         "Validation.General" => JoinErrors(problem) ?? DetailOr(problem, InvalidInput),
         _ => null,

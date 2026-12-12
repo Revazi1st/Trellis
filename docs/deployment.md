@@ -24,14 +24,16 @@ machine you deploy from. Each step names the section further down that explains 
    `trellis-ui-web`. Built elsewhere, push them to a registry (`-p:ContainerRegistry=…`, plus
    `--os linux --arch x64` on an Arm machine building for an x64 server) and let the server pull them.
 2. **Write the compose files**: `aspire publish -o deploy` writes `deploy/docker-compose.yaml` and
-   `deploy/.env` ([Docker Compose](#docker-compose-what-aspire-publish-produces)). It asks for the two
-   secret parameters, `signing-key` and `seed-admin-password`, unless the AppHost's configuration
-   holds them (`Parameters:signing-key`, `Parameters:seed-admin-password`), and remembers the answers
+   `deploy/.env` ([Docker Compose](#docker-compose-what-aspire-publish-produces)). It asks for the three
+   secret parameters, `signing-key`, `second-factor-key` and `seed-admin-password`, unless the AppHost's
+   configuration holds them (`Parameters:signing-key`, `Parameters:second-factor-key`,
+   `Parameters:seed-admin-password`), and remembers the answers
    on that machine; either way, the files it writes leave every value for you to fill in.
 3. **Fill `deploy/.env`** ([Required configuration](#required-configuration)): the image names with
    your tag (`API_IMAGE=trellis-api:<tag>`, `MIGRATIONS_IMAGE`, and `WEB_IMAGE` with the UI), the
    container ports (`API_PORT=8080`, and `WEB_PORT=8080` with the UI), a strong `POSTGRES_PASSWORD`,
-   `SIGNING_KEY` (32 characters or more: `openssl rand -hex 32`) and `SEED_ADMIN_PASSWORD`, the first
+   `SIGNING_KEY` and `SECOND_FACTOR_KEY` (32 characters or more each: `openssl rand -hex 32`, once for
+   each) and `SEED_ADMIN_PASSWORD`, the first
    administrator's password, which must pass Identity's rules (a digit, an upper-case letter and a
    symbol). The file holds secrets: keep it out of version control.
 4. **Start it**: `docker compose -f deploy/docker-compose.yaml up -d`. The migration job runs once and
@@ -107,14 +109,14 @@ model `aspire run` uses. What the publish step writes, and what it leaves to you
 |---|---|---|
 | `postgres` | `postgres:18`, a named data volume, port 5432 on the internal `aspire` network only (`expose:`), password from `POSTGRES_PASSWORD` in `.env`, `restart: unless-stopped` | Set a strong `POSTGRES_PASSWORD`; plan backups of the volume. Keep the major version pinned: a data volume does not survive a major upgrade |
 | `migrations` | `${MIGRATIONS_IMAGE}`, no ports, starts once PostgreSQL has *started* (not once it is ready; the job's retrying execution strategy rides out a normal start-up), `Seed__AdminPassword` from `SEED_ADMIN_PASSWORD` in `.env` | Fill `SEED_ADMIN_PASSWORD` (the job refuses the default outside Development); consider `Seed__AdminEmail`. No restart policy: it is a one-shot job, and rerunning `docker compose up` reruns it safely |
-| `api` | `${API_IMAGE}`, published as `"${API_PORT}"` (the container port on an **ephemeral host port**), starts only after `migrations` exited 0, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, `Authentication__SigningKey` from `SIGNING_KEY` in `.env`, `restart: unless-stopped` | Fill `SIGNING_KEY` (the API refuses to boot without it); add `Email__Provider` and the `Email__Smtp__*` relay (there is no Mailpit service: the AppHost starts the catcher in run mode only), `Registration__Mode` if wanted and the `ForwardedHeaders__*` lists (below); publish a fixed host port or none (behind the proxy) |
+| `api` | `${API_IMAGE}`, published as `"${API_PORT}"` (the container port on an **ephemeral host port**), starts only after `migrations` exited 0, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, `Authentication__SigningKey` from `SIGNING_KEY` and `Authentication__SecondFactor__ProtectionKeys__0` from `SECOND_FACTOR_KEY` in `.env`, `restart: unless-stopped` | Fill `SIGNING_KEY` and `SECOND_FACTOR_KEY`: the API refuses to boot without either; add `Email__Provider` and the `Email__Smtp__*` relay (there is no Mailpit service: the AppHost starts the catcher in run mode only), `Registration__Mode` if wanted and the `ForwardedHeaders__*` lists (below); publish a fixed host port or none (behind the proxy) |
 | `web` (with the UI) | `${WEB_IMAGE}`, `"${WEB_PORT}"` on an ephemeral host port, service discovery pointed at `http://api:${API_PORT}`, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, `restart: unless-stopped` | Reach it only through the proxy (below); it keeps its users' sessions in memory (with the UI: *The web session*, below) |
 | `compose-dashboard` | The Aspire dashboard (`mcr.microsoft.com/dotnet/nightly/aspire-dashboard`), its UI published on the host's loopback only (`127.0.0.1:18888`), OTLP on 18889/18890 internal, `restart: always`; every .NET service exports its logs, metrics and traces to it | Reach it over an SSH tunnel, or replace it with your own collector (below) |
 
 `.env` holds the parameters: the three image names, the two container ports, the PostgreSQL
-password, the signing key (`SIGNING_KEY`) and the first administrator's password
-(`SEED_ADMIN_PASSWORD`), empty until you fill them (`aspire deploy` writes a filled copy of its own
-beside it). The two secrets are
+password, the signing key (`SIGNING_KEY`), the key that protects every authenticator secret
+(`SECOND_FACTOR_KEY`) and the first administrator's password (`SEED_ADMIN_PASSWORD`), empty until you
+fill them (`aspire deploy` writes a filled copy of its own beside it). The three secrets are
 parameters the AppHost declares only for publishing, so `aspire publish` asks for them unless the
 AppHost's configuration holds them; nothing it writes carries a value. Build the images with
 `PublishContainer` (above) and put their names in `.env`. Nothing in the file is TLS, a health check
@@ -227,7 +229,7 @@ fails the rollout, not the first request.
 |---|---|---|
 | `ConnectionStrings__trellis-db` | yes (API + migration job) | PostgreSQL connection string. The name contains a dash — settable in compose/k8s env maps, but not via POSIX `export`; use a `.env` file or manifest. |
 | `Authentication__SigningKey` | yes | JWT HMAC-SHA256 key, **≥ 32 characters or the API refuses to boot**. Store in a secret store; rotate by redeploying (outstanding access tokens die within `AccessTokenMinutes`). The published compose file reads it from `SIGNING_KEY` in `.env`. |
-| `Authentication__StepUpMinutes` | no | How recent a sign-in must be for a change to the account (sign-out everywhere, the password change on an account with a second factor): 10 minutes; 1 to 1440. A value out of range stops the API at boot, naming the key. |
+| `Authentication__StepUpMinutes` | no | How recent a sign-in must be for a change to the account (sign-out everywhere, the two-factor settings, the password change on an account with a second factor): 10 minutes; 1 to 1440. A value out of range stops the API at boot, naming the key. |
 | `Authentication__SecondFactor__ProtectionKeys__0`, `__1`, … | yes | Protects every authenticator secret at rest. At least one key of 32 characters or more, or the API refuses to boot. Store it where the signing key is. To rotate: put the new key first and keep the old one behind it; a secret is written back under the first key the next time its user signs in with a code, and the old key can go when no user depends on it. Removing a key that secrets still depend on makes those authenticators unreadable. The published compose file reads it from `SECOND_FACTOR_KEY` in `.env`. |
 | `Authentication__SecondFactor__Issuer` | no | The name an authenticator app shows beside the account. No colon. |
 | `Authentication__SecondFactor__RequiredForRoles__0`, `__1`, … | no | Roles whose users get no permission until they have signed in with a second factor. Empty by default. Listing `Administrator` makes the seeded administrator enrol at first sign-in. Sign in and enrol before the host is reachable: whoever signs in first with the seeded administrator's password binds its factor. A role that is not in the catalogue stops the API at boot. An access token minted before a role was listed keeps its permissions until it expires; the next refresh mints none. |
@@ -244,6 +246,71 @@ fails the rollout, not the first request.
 | `Telemetry__SlowUseCaseThreshold` | no — off by default | A TimeSpan (`00:00:02`): a use case that takes at least this long writes a Warning after its outcome line, event 1007 `UseCaseSlow`, with its name and elapsed milliseconds and nothing else. Unset, none is written: a Warning means something unexpected, and only you know what slow means here. Timed like the outcome line's `ElapsedMilliseconds`, from validation through the handler to the commit; a use case that throws or is cancelled already has its own line with the time. 1 ms to 1 hour; anything else stops the API at boot, naming the key. |
 | `Retention__*` | no | Janitor windows for the bookkeeping tables: `SweepInterval` (1h; 1 s – 1 day), `InitialDelay` before the first sweep (1m; 0 – 1h), `ProcessedOutboxAge` (3d; ≥ 1h), `DeadLetteredOutboxAge` (30d; ≥ 1 day), `IdempotencyKeyAge` (2d; ≥ 1h), `DeadRefreshTokenAge` (30d; ≥ 1 day — keep it ≥ `Authentication__RefreshTokenDays`, a consumed token is what makes a replay detectable). Every window is capped at 365 days. TimeSpan format, e.g. `7.00:00:00`. A value out of range stops the API at boot, naming the key. |
 | `Outbox__*` | no | The outbox processor (ADR-0023): `PollInterval` (5 s; 100 ms – 10 min) between polls once a batch came back short, `BatchSize` (20; 1 – 1000) rows per claim, `MaxAttempts` (8; 1 – 50) failures before a message is dead-lettered, `BaseRetryDelay` (30 s; 1 s – 1 h) doubling per failure up to `MaxRetryDelay` (15 min; 1 s – 1 day, and ≥ `BaseRetryDelay`), `DispatchTimeout` (30 s; 1 s – 10 min) per message's handlers. Defaults retry after 30 s, 1 m, 2 m, 4 m, 8 m, 15 m, 15 m and dead-letter about 45 minutes after the first failure. A claimed row is leased for `DispatchTimeout × (BatchSize + 1)` (10.5 min): after a **crash** its in-flight rows reappear within that long (a graceful stop releases them at once) — shorten `BatchSize` or `DispatchTimeout` to shorten it. The lease is also the fence: a processor still working on a row after its lease was claimed again writes nothing more to it (the attempt is booked `lease_lost`), so a stale replica cannot undo the new owner's bookkeeping. TimeSpan format. A value out of range stops the API at boot, naming the key. |
+
+## Resetting a user's second factor
+
+A user who lost the authenticator and every recovery code cannot sign in, and nothing in the
+application proves who is asking: an operator resets the factor in the database (ADR-0034, its
+amendment on the authenticator). First read the account:
+
+<!--#if (UseMultitenancy) -->
+```sql
+-- 1. The account, read before anything changes: exactly one row, and it is the person you verified.
+SELECT "Id", "Email", "TenantId", "TwoFactorEnabled", "SessionEpoch"
+FROM "AspNetUsers" WHERE "NormalizedEmail" = upper('<e-mail>');
+```
+<!--#else -->
+```sql
+-- 1. The account, read before anything changes: exactly one row, and it is the person you verified.
+SELECT "Id", "Email", "TwoFactorEnabled", "SessionEpoch"
+FROM "AspNetUsers" WHERE "NormalizedEmail" = upper('<e-mail>');
+```
+<!--#endif -->
+
+No row: the address is stored in another letter case than the database's `upper()` produces; find the
+account by `"Email"` and take its `"Id"`. Never go on without exactly one row. Then, with that id, in
+one transaction:
+
+```sql
+BEGIN;
+
+-- 2. The account row first. It ends every session (the epoch), switches two-factor sign-in off and
+--    gives the row a new version, so a request that read the account before this statement cannot
+--    save over it and switch the flag back on.
+UPDATE "AspNetUsers"
+SET "SessionEpoch" = "SessionEpoch" + 1, "TwoFactorEnabled" = FALSE, "ConcurrencyStamp" = gen_random_uuid()::text
+WHERE "Id" = '<id>';
+
+-- 3. The authenticator and its recovery codes.
+DELETE FROM "TotpAuthenticators" WHERE "UserId" = '<id>';
+DELETE FROM "RecoveryCodes" WHERE "UserId" = '<id>';
+
+COMMIT;
+```
+
+Every statement must answer without an error and the last must answer `COMMIT`. If one answers an
+error, the rest answer "current transaction is aborted" and the last answers `ROLLBACK`: nothing was
+changed; run the block again. If PostgreSQL answers `ERROR: deadlock detected`, nothing of the reset
+stands: read statement 1 again and run it again from `BEGIN`. The account row comes first because every
+request that changes a factor writes it first too, so a change in flight either committed before the
+reset, and statement 3 removes what it wrote, or waits for the `COMMIT` and then fails on the new
+version.
+
+What it does: every session of the user ends (each device's next refresh is refused and logs event
+1113 once); two-factor sign-in is off; the authenticator and the recovery codes are gone. The new
+`ConcurrencyStamp` makes a request that read the account before the reset fail its save instead of
+switching two-factor sign-in back on. What it does not do: it does not change the password, lift a
+lockout or write a security event; record the reset yourself (who asked, how you verified them, and
+when). The user signs in with the password alone and sets the authenticator up again; if the account's
+role is listed in `Authentication__SecondFactor__RequiredForRoles__…`, that first session carries no
+permission until they have.
+
+Run it only for a person you have verified by your own means: nothing here proves who is asking. The
+reset leaves an account that its password alone opens. After a takeover, have the owner sign in, change
+the password and set the second factor up again at once: until then whoever knows the password can do
+the same. Never run it for an account that shows events 1103 or 1115 from someone other than its owner.
+An access token issued before the reset works for the rest of its lifetime (15 minutes by default)
+wherever a recent sign-in is not asked for.
 
 ## Health probes
 

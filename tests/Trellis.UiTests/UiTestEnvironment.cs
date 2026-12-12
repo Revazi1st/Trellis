@@ -15,6 +15,14 @@ internal static class UiTestEnvironment
         string.Equals(Environment.GetEnvironmentVariable("UI_TESTS_FIRST_RUN"), "1", StringComparison.Ordinal);
 
     /// <summary>
+    /// The run takes the account flow: UI_TESTS_ACCOUNT_RUN=1, which <see cref="AccountFlowTests"/> needs and CI sets on
+    /// the step that runs it alone. The flow enrols a second factor on an account it registers, and its sign-ins count
+    /// against the API's ten a minute beside the main run's (<see cref="Session"/>).
+    /// </summary>
+    public static bool AccountRun =>
+        string.Equals(Environment.GetEnvironmentVariable("UI_TESTS_ACCOUNT_RUN"), "1", StringComparison.Ordinal);
+
+    /// <summary>
     /// The address of a web app that is already running, when UI_TESTS_BASE_URL names one, without a trailing
     /// slash; <see langword="null"/> otherwise, and <see cref="AppHostFixture"/> starts the application itself.
     /// </summary>
@@ -28,7 +36,7 @@ internal static class UiTestEnvironment
     public static bool InContainer => SaysContainer(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"));
 
     /// <summary>
-    /// Where <see cref="DesignSystemProofTests"/> and <see cref="FirstRunPicturesTests"/> save their
+    /// Where <see cref="DesignSystemProofTests"/>, <see cref="FirstRunPicturesTests"/> and <see cref="AccountFlowTests"/> save their
     /// screenshots: UI_TESTS_SCREENSHOTS, else
     /// TestResults/screenshots under the working directory, which under <c>dotnet test</c> is the build output
     /// (artifacts/bin/Trellis.UiTests/debug or release). CI names a folder in the checkout and uploads it.

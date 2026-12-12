@@ -13,7 +13,7 @@
                     <AuthorizeView Roles="outbox:operate" Context="operations">
                         <NavLink href="outbox" class="nav-link">Outbox</NavLink>
                     </AuthorizeView>
-                    <NavLink href="account/password" class="nav-link">Account</NavLink>
+                    <NavLink href="account" class="nav-link">Account</NavLink>
                     <span class="user">@context.User.Identity?.Name</span>
                     <button class="link-button" @onclick="SignOutAsync">Sign out</button>
                 </Authorized>

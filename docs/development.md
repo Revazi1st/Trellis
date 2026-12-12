@@ -80,14 +80,20 @@ and Testcontainers' documentation.
 
 ## Secrets
 
-`Authentication:SigningKey` gates API startup — missing or under 32 characters and the API
-refuses to boot. `appsettings.Development.json` ships a dev-only key so F5 works out of the box;
-to use your own, set a user secret (the API csproj has a `UserSecretsId`):
+`Authentication:SigningKey` and `Authentication:SecondFactor:ProtectionKeys` (its first key, which
+protects every authenticator secret) gate API startup — either missing or under 32 characters and the
+API refuses to boot. `appsettings.Development.json` ships a `dev-only-` value of each so F5 works out of
+the box; to use your own, set a user secret (the API csproj has a `UserSecretsId`):
 
 ```bash
 dotnet user-secrets set "Authentication:SigningKey" "<random 32+ chars>" \
     --project src/Presentation/Api/Trellis.Api
+dotnet user-secrets set "Authentication:SecondFactor:ProtectionKeys:0" "<random 32+ chars>" \
+    --project src/Presentation/Api/Trellis.Api
 ```
+
+A protection key changed under an enrolled account makes its authenticator unreadable: its user signs in
+with a recovery code and sets it up again.
 
 Under `aspire run` the API's e-mail goes to Mailpit, a local mail catcher the AppHost starts in run
 mode only (below). Run any other way, it is logged, not sent, until you point the API at an SMTP relay
@@ -339,6 +345,18 @@ RUN_UI_TESTS=1 UI_TESTS_FIRST_RUN=1 dotnet test tests/Trellis.UiTests --filter-c
 
 With `UI_TESTS_BASE_URL` (the dev container), the application you name must be on a freshly migrated
 database: the test fails on a list that holds anything but the seed.
+
+<!--#if (IncludeUiTests && IncludeUI) -->
+`AccountFlowTests` turns a second factor on and off in a browser and keeps eight states of the account
+pages at both widths in both schemes (`account-…`, `two-factor-…`, `sign-in-second-step-…`,
+`step-up-prompt-…`). It skips without `UI_TESTS_ACCOUNT_RUN=1`, registers its own account (the seeded
+administrator is never enrolled), and runs alone: its sign-ins would not fit beside the others' in the
+API's ten a minute. CI's `ui-tests` job runs it in a step of its own, after the first-run pictures:
+
+```bash
+RUN_UI_TESTS=1 UI_TESTS_ACCOUNT_RUN=1 dotnet test tests/Trellis.UiTests --filter-class '*AccountFlowTests'
+```
+<!--#endif -->
 
 A test signs in through `Session.SignInAsAdminAsync`, or `Session.SignInAsync` with an account it
 registered itself: a test that sets a password never uses the seeded administrator's

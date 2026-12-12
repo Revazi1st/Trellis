@@ -17,6 +17,11 @@ review these before production:
 
 - **JWT signing key** — `Authentication:SigningKey` must be a strong secret supplied
   per environment (never the sample dev value). Rotate regularly.
+- **Second-factor protection key** — `Authentication:SecondFactor:ProtectionKeys` (32
+  characters or more) encrypts every authenticator secret at rest. Supply it per environment
+  and keep it where the signing key is: whoever has it and the database has every secret. To
+  rotate, put the new key first and keep the old one behind it until no secret depends on it
+  (`docs/deployment.md`).
 - **Seeded admin** — the `Seed:Admin*` credentials are dev-only; override or disable
   seeding in production.
 - **The web UI's session** is kept in the web host's memory, on one instance, behind a

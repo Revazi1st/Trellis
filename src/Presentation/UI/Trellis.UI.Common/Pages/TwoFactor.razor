@@ -1,0 +1,369 @@
+@page "/account/two-factor"
+@inherits ProtectedPage
+@inject IAccountApiClient AccountApi
+@inject ISessionHost Session
+
+<PageTitle>Two-factor authentication — Trellis</PageTitle>
+
+<NavLink href="account" class="back" Match="NavLinkMatch.All">Back to account</NavLink>
+<h1>Two-factor authentication</h1>
+
+@* Everything here needs a recent sign-in, made with the factor when the account has one (spec-3 D32, D33). What the
+   page holds (the key, the codes, a pair, what is typed) is in private fields and never persisted (UiConventionTests). *@
+<StepUpGate @ref="_gate" Requirement="StepUpNeed.RecentSignIn" ReturnUrl="account/two-factor">
+    @switch (_view)
+    {
+        case View.Off:
+            <p>Two-factor sign-in asks for a code from an authenticator app on your phone each time you sign in, after your password.</p>
+            @if (_status?.Required == true)
+            {
+                <div class="callout" role="note">
+                    <p>Your role requires two-factor sign-in. Until it is on, you can manage your account and nothing else.</p>
+                </div>
+            }
+            @if (_error is not null)
+            {
+                <p class="error" role="alert">@_error</p>
+            }
+            <button disabled="@_busy" @onclick="SetUpAsync">@(_busy ? "Setting up…" : "Set up an authenticator app")</button>
+            break;
+
+        case View.Setup:
+            <p>Add this key to your authenticator app, then type the code it shows.</p>
+            <p class="secret">@GroupedKey</p>
+            <p><a href="@_setup!.AuthenticatorUri">Open in an authenticator app</a></p>
+            <EditForm Model="_code" OnValidSubmit="TurnOnAsync" class="form" novalidate>
+                <DataAnnotationsValidator />
+                <ServerValidation @ref="_server" />
+
+                @* For a password manager only: which account the password belongs to. Hidden by its attribute, never by a style. *@
+                <input type="text" autocomplete="username" value="@User.Identity?.Name" readonly hidden />
+
+                <label>
+                    Code from the app
+                    <InputText @bind-Value="_code.Code" autocomplete="one-time-code" inputmode="numeric" />
+                    <ValidationMessage For="() => _code.Code" />
+                </label>
+                <label>
+                    Password
+                    <InputText type="password" @bind-Value="_code.Password" autocomplete="current-password" />
+                    <ValidationMessage For="() => _code.Password" />
+                </label>
+
+                @if (_error is not null)
+                {
+                    <p class="error" role="alert">@_error</p>
+                }
+
+                <button type="submit" disabled="@_busy">@(_busy ? "Turning on…" : "Turn on")</button>
+            </EditForm>
+            break;
+
+        case View.Codes:
+            <p>Each recovery code signs you in once, in place of a code from the app.</p>
+            <ol class="code-list">
+                @foreach (string recoveryCode in _codes)
+                {
+                    <li><code>@recoveryCode</code></li>
+                }
+            </ol>
+            <p class="hint">These codes are shown once. Keep them where your password manager is.</p>
+            @if (_error is not null)
+            {
+                <p class="error" role="alert">@_error</p>
+            }
+            <button disabled="@_busy" @onclick="CodesSavedAsync">I have saved them</button>
+            break;
+
+        case View.On:
+            <dl class="summary">
+                <dt>Two-factor sign-in</dt>
+                <dd>On</dd>
+                <dt>Recovery codes left</dt>
+                <dd>@(_status?.RecoveryCodesLeft ?? 0)</dd>
+            </dl>
+            @if (_confirming == Confirming.NewCodes)
+            {
+                <div class="callout danger">
+                    <p>New recovery codes replace every code you have now.</p>
+                    <EditForm Model="_newCodes" OnValidSubmit="NewCodesAsync" class="form" novalidate>
+                        <DataAnnotationsValidator />
+                        <ServerValidation @ref="_server" />
+
+                        <input type="text" autocomplete="username" value="@User.Identity?.Name" readonly hidden />
+
+                        <label>
+                            Password
+                            <InputText type="password" @bind-Value="_newCodes.Password" autocomplete="current-password" />
+                            <ValidationMessage For="() => _newCodes.Password" />
+                        </label>
+
+                        @if (_error is not null)
+                        {
+                            <p class="error" role="alert">@_error</p>
+                        }
+
+                        <div class="actions">
+                            <button type="submit" disabled="@_busy">@(_busy ? "Making new codes…" : "Yes, make new codes")</button>
+                            <button type="button" class="secondary" disabled="@_busy" @onclick="Cancel">Cancel</button>
+                        </div>
+                    </EditForm>
+                </div>
+            }
+            else if (_confirming == Confirming.TurnOff)
+            {
+                <div class="callout danger">
+                    <p>Turning two-factor sign-in off signs you out everywhere, this browser included, and removes your recovery codes.</p>
+                    @if (_error is not null)
+                    {
+                        <p class="error" role="alert">@_error</p>
+                    }
+                    <div class="actions">
+                        <button class="danger" disabled="@_busy" @onclick="TurnOffAsync">@(_busy ? "Turning off…" : "Yes, turn it off")</button>
+                        <button class="secondary" disabled="@_busy" @onclick="Cancel">Cancel</button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="actions">
+                    <button class="secondary" @onclick="() => Confirm(Confirming.NewCodes)">New recovery codes</button>
+                    <button class="danger" @onclick="() => Confirm(Confirming.TurnOff)">Turn off</button>
+                </div>
+            }
+            break;
+
+        case View.Failed:
+            <p class="error" role="alert">@_error</p>
+            break;
+
+        default:
+            <p class="hint" role="status">Loading…</p>
+            break;
+    }
+</StepUpGate>
+
+@code {
+    /// <summary>Where the session that confirming starts opens: this page, which then says the factor is on.</summary>
+    private const string Here = "account/two-factor";
+
+    /// <summary>The alert when the factor was turned on and this browser could not take the new pair.</summary>
+    private const string HandOverFailed = "Two-factor sign-in is on, but this browser could not be signed in again. Sign out, then sign in with a code from the app.";
+
+    private StepUpGate? _gate;
+    private ServerValidation? _server;
+    private TwoFactorStatusResponse? _status;
+    private TwoFactorSetupResponse? _setup;
+    private TwoFactorCodeForm _code = new();
+    private NewRecoveryCodesForm _newCodes = new();
+    private IReadOnlyList<string> _codes = [];
+    private TokenResponse? _pair;
+    private View _view = View.Loading;
+    private Confirming _confirming = Confirming.Nothing;
+    private string? _error;
+    private bool _busy;
+
+    private enum View
+    {
+        Loading,
+        Off,
+        Setup,
+        Codes,
+        On,
+        Failed,
+    }
+
+    private enum Confirming
+    {
+        Nothing,
+        NewCodes,
+        TurnOff,
+    }
+
+    /// <summary>The key in groups of four, as an app's own entry screen shows it.</summary>
+    private string GroupedKey => string.Join(' ', (_setup?.SharedKey ?? string.Empty).Chunk(4).Select(static group => new string(group)));
+
+    protected override async Task OnAuthorizedAsync()
+    {
+        ApiResult<TwoFactorStatusResponse> result = await AccountApi.GetTwoFactorAsync();
+        if (result is { IsSuccess: true, Value: { } status })
+        {
+            _status = status;
+            _view = status.Enabled ? View.On : View.Off;
+        }
+        else
+        {
+            _error = result.Error;
+            _view = View.Failed;
+        }
+    }
+
+    private async Task SetUpAsync()
+    {
+        if (!Begin())
+        {
+            return;
+        }
+
+        ApiResult<TwoFactorSetupResponse> result = await AccountApi.SetUpTwoFactorAsync();
+        _busy = false;
+        if (result is { IsSuccess: true, Value: { } setup })
+        {
+            _setup = setup;
+            _code = new();
+            _view = View.Setup;
+            return;
+        }
+
+        Refused(result);
+    }
+
+    private async Task TurnOnAsync()
+    {
+        if (!Begin())
+        {
+            return;
+        }
+
+        ApiResult<TwoFactorEnabledResponse> result = await AccountApi.ConfirmTwoFactorAsync(_code.ToRequest());
+        _busy = false;
+        if (result is { IsSuccess: true, Value: { } enabled })
+        {
+            // Every other session has ended. The pair is held until the user says the codes are saved: handing it
+            // over now would load a new page and take the codes off the screen.
+            _pair = enabled.Tokens;
+            _codes = enabled.RecoveryCodes;
+            _code = new();
+            _setup = null;
+            _view = View.Codes;
+            return;
+        }
+
+        // The key stays on screen: the next code comes from the same app. The password is typed again.
+        _code.Password = string.Empty;
+        Refused(result);
+    }
+
+    private async Task CodesSavedAsync()
+    {
+        if (_pair is not { } pair)
+        {
+            // New codes of an account that is already on: nothing to hand over, the codes leave the screen.
+            _codes = [];
+            _view = View.On;
+            await ReloadStatusAsync();
+            return;
+        }
+
+        if (!Begin())
+        {
+            return;
+        }
+
+        try
+        {
+            // A new session at this page; on the web a page load, so nothing after this call is certain to run.
+            await Session.StartSessionAsync(pair.AccessToken, pair.RefreshToken, LoginRedirect.LocalReturnUrl(Here));
+            _pair = null;
+            _codes = [];
+            await ReloadStatusAsync();
+        }
+        catch (Exception handOverFailed) when (handOverFailed is TimeoutException or Microsoft.JSInterop.JSException or InvalidOperationException)
+        {
+            _error = HandOverFailed;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task NewCodesAsync()
+    {
+        if (!Begin())
+        {
+            return;
+        }
+
+        ApiResult<RecoveryCodesResponse> result = await AccountApi.RegenerateRecoveryCodesAsync(_newCodes.ToRequest());
+        _busy = false;
+        if (result is { IsSuccess: true, Value: { } codes })
+        {
+            _codes = codes.RecoveryCodes;
+            _newCodes = new();
+            _confirming = Confirming.Nothing;
+            _view = View.Codes;
+            return;
+        }
+
+        _newCodes.Password = string.Empty;
+        Refused(result);
+    }
+
+    private async Task TurnOffAsync()
+    {
+        if (!Begin())
+        {
+            return;
+        }
+
+        ApiResult<bool> result = await AccountApi.DisableTwoFactorAsync();
+        if (result.IsSuccess)
+        {
+            // Every session has ended at the API, this one's included, and no pair was answered: end it here too.
+            await Session.EndSessionAsync();
+            return;
+        }
+
+        _busy = false;
+        Refused(result);
+    }
+
+    private void Confirm(Confirming what)
+    {
+        _confirming = what;
+        _newCodes = new();
+        _error = null;
+    }
+
+    private void Cancel()
+    {
+        _confirming = Confirming.Nothing;
+        _error = null;
+    }
+
+    /// <summary>One request at a time: false when one is already at the API.</summary>
+    private bool Begin()
+    {
+        if (_busy)
+        {
+            return false;
+        }
+
+        _busy = true;
+        _error = null;
+        return true;
+    }
+
+    /// <summary>A refused request: step-up's refusal brings the gate's prompt back; anything else is said beside the form.</summary>
+    private void Refused<T>(ApiResult<T> result)
+    {
+        if (string.Equals(result.Problem?.Code, "Auth.StepUpRequired", StringComparison.Ordinal))
+        {
+            _gate?.Require();
+            return;
+        }
+
+        _error = _server is not null && _view is View.Setup or View.On ? _server.Show(result) : result.Error;
+    }
+
+    private async Task ReloadStatusAsync()
+    {
+        ApiResult<TwoFactorStatusResponse> result = await AccountApi.GetTwoFactorAsync();
+        if (result is { IsSuccess: true, Value: { } status })
+        {
+            _status = status;
+            _view = status.Enabled ? View.On : View.Off;
+        }
+    }
+}
