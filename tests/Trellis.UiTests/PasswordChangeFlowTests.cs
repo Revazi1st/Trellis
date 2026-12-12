@@ -54,9 +54,12 @@ public sealed class PasswordChangeFlowTests(AppHostFixture app)
                 "the second tab is signed in before the change: it sends the browser's one cookie")
             .ToBeVisibleAsync(new() { Timeout = 15_000 });
 
-        // Through the top bar, as a user finds the page.
+        // Through the top bar and the account's summary, as a user finds the page.
         await page.ClickAsync("header.topbar a.nav-link:has-text('Account')");
-        await Assertions.Expect(page, "the top bar's Account link opens the change-password page")
+        await Assertions.Expect(page, "the top bar's Account link opens the account's summary")
+            .ToHaveURLAsync(new Regex("/account$", RegexOptions.None, TimeSpan.FromSeconds(5)), new() { Timeout = 15_000 });
+        await page.ClickAsync("main a:has-text('Change password')");
+        await Assertions.Expect(page, "the summary's link opens the change-password page")
             .ToHaveURLAsync(new Regex("/account/password$", RegexOptions.None, TimeSpan.FromSeconds(5)), new() { Timeout = 15_000 });
         await Assertions.Expect(page.Locator("main h1", new() { HasText = "Change password" }), "the change-password page's circuit rendered its heading")
             .ToBeVisibleAsync(new() { Timeout = 15_000 });

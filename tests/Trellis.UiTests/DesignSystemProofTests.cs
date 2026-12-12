@@ -26,7 +26,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
     private const string OverdueList = "invoices?status=Overdue";
     private const string NewInvoice = "invoices/new";
     private const string InvoiceDetail = "invoices/{id}";   // a draft the case creates through the New page
-    private const string AccountPassword = "account/password";   // opened through the top bar, never typed into or submitted
+    private const string AccountPassword = "account/password";   // opened through the top bar and the account's summary, never typed into or submitted
     private const string Outbox = "outbox";   // the Development seed's sample dead letter; opened through the top bar, never re-driven
 
     private const string Light = "light";
@@ -140,7 +140,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
 
             await OpenAsync(page, address, customer: $"Design proof {width} {scheme}");
 
-            await KeepAndCheckAsync(page, FileName(address, width, scheme), Describe(address, width, scheme));
+            await KeptPage.KeepAndCheckAsync(page, FileName(address, width, scheme), Describe(address, width, scheme));
         }
         finally
         {
@@ -172,7 +172,7 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
             colorScheme.ShouldBe(Dark, StringComparer.Ordinal,
                 "data-theme=\"dark\" sets color-scheme: dark, which light-dark() follows over the system's light scheme");
 
-            await KeepAndCheckAsync(page, $"{Slug(InvoiceList)}-{Laptop}-dark-switch",
+            await KeptPage.KeepAndCheckAsync(page, $"{Slug(InvoiceList)}-{Laptop}-dark-switch",
                 $"{InvoiceList} at {Laptop} px, Dark chosen in the switch over a light system");
         }
         finally
@@ -334,8 +334,11 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
                 break;
 
             case AccountPassword:
-                // The shared page is the administrator's: the case looks at the form and never types into it.
+                // The shared page is the administrator's: the case looks at the form and never types into it. The top
+                // bar's Account opens the account's summary, whose link opens the form.
                 await page.ClickAsync("header.topbar a.nav-link:has-text('Account')");
+                await page.WaitForURLAsync("**/account", new() { Timeout = 15_000 });
+                await page.ClickAsync("main a:has-text('Change password')");
                 await page.WaitForURLAsync("**/account/password", new() { Timeout = 15_000 });
                 await page.Locator("main h1", new() { HasText = "Change password" }).WaitForAsync(new() { Timeout = 15_000 });
                 break;
@@ -366,39 +369,6 @@ public sealed partial class DesignSystemProofTests(AppHostFixture app, DesignSys
     {
         await Assertions.Expect(page.Locator("a.filter[aria-current='page']")).ToHaveTextAsync(filter, new() { Timeout = 15_000 });
         await Assertions.Expect(page.Locator("main p[role='status']")).ToHaveCountAsync(0, new() { Timeout = 15_000 });
-    }
-
-    /// <summary>
-    /// The proof step every kept page goes through. Saves the full page as <paramref name="name"/>.png in
-    /// <see cref="UiTestEnvironment.ScreenshotRoot"/>, reads what the browser refused under the host's
-    /// Content-Security-Policy, scans the page with axe and writes the whole result beside the picture as
-    /// <paramref name="name"/>.axe.json; only then it fails the page: on an error instead of its content, a
-    /// sideways scroll, anything refused, or a rule axe decides and the page breaks. The picture and the
-    /// result come first, so a failing page is in the artifact too.
-    /// </summary>
-    private static async Task KeepAndCheckAsync(IPage page, string name, string what)
-    {
-        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
-        Directory.CreateDirectory(UiTestEnvironment.ScreenshotRoot);
-        string file = Path.Combine(UiTestEnvironment.ScreenshotRoot, $"{name}.png");
-        await page.ScreenshotAsync(new() { Path = file, FullPage = true });
-
-        // Read before the scan, so nothing the scanner does is taken for the page's own; and after it, so
-        // nothing the scanner does is carried to the next page kept on this one.
-        string[] refused = await PolicyViolations.ReadAsync(page);
-        string report = Path.ChangeExtension(file, ".axe.json");
-        Accessibility.Scan scan = await Accessibility.ScanAsync(page, report, cancellationToken);
-        string[] refusedDuringTheScan = await PolicyViolations.ReadAsync(page);
-
-        int alerts = await page.Locator("p.error[role='alert']").CountAsync();
-        alerts.ShouldBe(0, $"{what} shows an error instead of its content (see {file})");
-        bool fits = await page.EvaluateAsync<bool>(
-            "document.documentElement.scrollWidth <= document.documentElement.clientWidth");
-        fits.ShouldBeTrue($"{what} scrolls sideways: something on it is wider than the window (see {file})");
-        refused.ShouldBeEmpty($"{what}: the browser refused something under the host's Content-Security-Policy (see {file})");
-        refusedDuringTheScan.ShouldBeEmpty($"{what}: the accessibility scan itself wrote something the policy refuses; the page is not at fault (see {report})");
-        scan.RulesPassed.ShouldBeGreaterThan(0, $"{what}: axe passed no rule, so the scan checked nothing (see {report})");
-        scan.Violations.ShouldBeEmpty($"{what} breaks accessibility rules axe decides ({string.Join(", ", Accessibility.Tags)}); the whole result is {report}, the picture {file}");
     }
 
     private static string Describe(string address, int width, string scheme) => $"{address} at {width} px in {scheme}";
