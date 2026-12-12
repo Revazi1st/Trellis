@@ -57,6 +57,8 @@ public sealed partial class DatabaseEngineTests
             "Respawn's adapter and the schema it empties; only IntegrationTests references Respawn",
         ["tests/Trellis.IntegrationTests/OutboxRetryTests.Runbook.cs"] =
             "runs the re-drive statement of docs/deployment.md (Outbox operations) as written there",
+        ["tests/Trellis.IntegrationTests/TwoFactorTests.Runbook.cs"] =
+            "runs the operator's reset as docs/deployment.md prints it",
         ["tests/Trellis.IntegrationTests/TenancyTests.cs"] =
             "with multi-tenancy: the tenant-led index keeps the provider's per-column settings, in the model and in the DDL",
         ["tests/TestSupport/AppHost/AppHostTestingExtensions.cs"] =
