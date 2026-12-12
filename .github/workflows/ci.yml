@@ -470,6 +470,17 @@ jobs:
           UI_TESTS_LOGS: ${{ github.workspace }}/tests/Trellis.UiTests/TestResults/applogs/first-run
         run: dotnet test tests/Trellis.UiTests -c Release --no-build --filter-class '*FirstRunPicturesTests'
 
+      # The account's own flows (AccountFlowTests): an account it registers itself turns two-factor
+      # authentication on and signs in with a code, alone in a run of its own for the same reason, with
+      # its application's logs in a folder of their own.
+      - name: Account flows
+        env:
+          RUN_UI_TESTS: "1"
+          UI_TESTS_ACCOUNT_RUN: "1"
+          UI_TESTS_SCREENSHOTS: ${{ github.workspace }}/tests/Trellis.UiTests/TestResults/screenshots
+          UI_TESTS_LOGS: ${{ github.workspace }}/tests/Trellis.UiTests/TestResults/applogs/account-flows
+        run: dotnet test tests/Trellis.UiTests -c Release --no-build --filter-class '*AccountFlowTests'
+
       - name: Run browser tests
         env:
           RUN_UI_TESTS: "1"

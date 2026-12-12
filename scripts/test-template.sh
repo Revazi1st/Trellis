@@ -186,7 +186,7 @@ command -v dotnet >/dev/null 2>&1 || { echo "error: dotnet is not on PATH" >&2; 
 # and the browser steps set it for themselves.
 e2e="${RUN_ASPIRE_E2E-1}"
 browser_tests="${RUN_UI_TESTS-0}"
-unset RUN_UI_TESTS UI_TESTS_BASE_URL UI_TESTS_FIRST_RUN UI_TESTS_SCREENSHOTS UI_TESTS_LOGS UPDATE_OPENAPI_SNAPSHOT RUN_LIVE_SMOKE_TESTS
+unset RUN_UI_TESTS UI_TESTS_BASE_URL UI_TESTS_FIRST_RUN UI_TESTS_ACCOUNT_RUN UI_TESTS_SCREENSHOTS UI_TESTS_LOGS UPDATE_OPENAPI_SNAPSHOT RUN_LIVE_SMOKE_TESTS
 
 # 1 when a selected leg will run its browser steps: it has them and RUN_UI_TESTS=1 asked for them.
 browser_legs=0
@@ -206,7 +206,7 @@ if [ "$browser_legs" = 1 ]; then
   fi
   # Said now, not minutes in at the leg's step: what the steps do outside the working folder.
   echo "==> RUN_UI_TESTS=1: each leg with browser: true downloads Chromium into your Playwright cache (it stays"
-  echo "    after the run) and starts the generated AppHost twice, its containers in your Docker; unset RUN_UI_TESTS to skip."
+  echo "    after the run) and starts the generated AppHost three times, its containers in your Docker; unset RUN_UI_TESTS to skip."
 fi
 
 echo "==> scripts/check-template-toggles.sh"
@@ -261,14 +261,17 @@ test_solution() {
   RUN_ASPIRE_E2E=1 dotnet test ./tests/*.ApiTests -c Release --no-build -- \
     --filter-trait Category=AspireE2E --ignore-exit-code 8
 }
-# Mirrors template-ci.yml's three browser steps (install the browser, the first-run pictures in a run
-# of their own, then every browser test); runs in the generated folder. $1 = where the screenshots and
+# Mirrors template-ci.yml's four browser steps (install the browser, the first-run pictures in a run
+# of their own, the account flows in a run of their own, then every browser test): the generated
+# AppHost starts three times. Runs in the generated folder. $1 = where the screenshots and
 # the application's logs go.
 browser_solution() {
   local out="$1"
   pwsh artifacts/bin/*.UiTests/release/playwright.ps1 install chromium || return
   RUN_UI_TESTS=1 UI_TESTS_FIRST_RUN=1 UI_TESTS_SCREENSHOTS="$out/screenshots" UI_TESTS_LOGS="$out/applogs/first-run" \
     dotnet test ./tests/*.UiTests -c Release --no-build --filter-class '*FirstRunPicturesTests' || return
+  RUN_UI_TESTS=1 UI_TESTS_ACCOUNT_RUN=1 UI_TESTS_SCREENSHOTS="$out/screenshots" UI_TESTS_LOGS="$out/applogs/account-flows" \
+    dotnet test ./tests/*.UiTests -c Release --no-build --filter-class '*AccountFlowTests' || return
   RUN_UI_TESTS=1 UI_TESTS_SCREENSHOTS="$out/screenshots" UI_TESTS_LOGS="$out/applogs/browser-tests" \
     dotnet test ./tests/*.UiTests -c Release --no-build
 }
