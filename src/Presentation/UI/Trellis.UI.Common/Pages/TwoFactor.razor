@@ -2,6 +2,7 @@
 @inherits ProtectedPage
 @inject IAccountApiClient AccountApi
 @inject ISessionHost Session
+@inject INotificationService Notifier
 
 <PageTitle>Two-factor authentication — Trellis</PageTitle>
 
@@ -146,11 +147,15 @@
 </StepUpGate>
 
 @code {
-    /// <summary>Where the session that confirming starts opens: this page, which then says the factor is on.</summary>
-    private const string Here = "account/two-factor";
+    /// <summary>Where the session that confirming starts opens: this page, saying the factor is on.</summary>
+    private const string TurnedOnAddress = "account/two-factor?on=1";
 
     /// <summary>The alert when the factor was turned on and this browser could not take the new pair.</summary>
     private const string HandOverFailed = "Two-factor sign-in is on, but this browser could not be signed in again. Sign out, then sign in with a code from the app.";
+
+    /// <summary>Set by this page's own return address after turning on: the page says so once. It changes nothing.</summary>
+    [SupplyParameterFromQuery(Name = "on")]
+    public string? TurnedOn { get; set; }
 
     private StepUpGate? _gate;
     private ServerValidation? _server;
@@ -164,6 +169,8 @@
     private Confirming _confirming = Confirming.Nothing;
     private string? _error;
     private bool _busy;
+    private bool _announced;
+    private bool _sayTurnedOn;
 
     // What takes the focus after the next render, set when a view or a confirmation replaces the control that was
     // pressed: the new part's first field, its heading, or the control that opened a cancelled confirmation.
@@ -277,8 +284,10 @@
 
         try
         {
-            // A new session at this page; on the web a page load, so nothing after this call is certain to run.
-            await Session.StartSessionAsync(pair.AccessToken, pair.RefreshToken, LoginRedirect.LocalReturnUrl(Here));
+            // A new session at this page; on the web a page load, so nothing after this call is certain to run. The
+            // page it opens says the factor is on.
+            _announced = false;
+            await Session.StartSessionAsync(pair.AccessToken, pair.RefreshToken, LoginRedirect.LocalReturnUrl(TurnedOnAddress));
             _pair = null;
             _codes = [];
             await ReloadStatusAsync();
@@ -309,6 +318,7 @@
             _confirming = Confirming.Nothing;
             _view = View.Codes;
             _focusNext = () => _codesHeading;
+            Notifier.Success("Recovery codes replaced.");
             return;
         }
 
@@ -353,8 +363,29 @@
         _focusNext = cancelled == Confirming.NewCodes ? () => _newCodesButton : () => _turnOffButton;
     }
 
+    protected override async Task OnParametersSetAsync()
+    {
+        await base.OnParametersSetAsync();
+
+        // In a browser the hand-over is a page load and this is a new circuit; a host that holds its own tokens
+        // navigates in place and this is the same component. Either way: say it once.
+        if (string.Equals(TurnedOn, "1", StringComparison.Ordinal) && !_announced && User.Identity?.IsAuthenticated == true)
+        {
+            _announced = true;
+            _sayTurnedOn = true;
+        }
+    }
+
+    // Said once the render that carries this page has reached the browser: after a hand-over the document has just
+    // loaded, and the layout's live region has to be in the page before the sentence enters it.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_sayTurnedOn)
+        {
+            _sayTurnedOn = false;
+            Notifier.Success("Two-factor sign-in turned on.");
+        }
+
         if (_focusNext is { } next)
         {
             _focusNext = null;

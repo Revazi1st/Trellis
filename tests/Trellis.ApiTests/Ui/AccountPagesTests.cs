@@ -95,7 +95,7 @@ public sealed class AccountPagesTests
 
         (string access, string refresh, string? returnUrl) = pages.Sessions.Started.ShouldHaveSingleItem("the pair goes to the session host once the codes are saved");
         (access == pages.Access && refresh == "refresh-2").ShouldBeTrue("the session host got the confirmation's pair");
-        returnUrl.ShouldBe("account/two-factor", "the new session opens on the two-factor page");
+        returnUrl.ShouldBe("account/two-factor?on=1", "the new session opens on the two-factor page, which says the factor is on");
         pages.Sessions.Ended.ShouldBe(0);
     }
 
@@ -138,6 +138,7 @@ public sealed class AccountPagesTests
         }
 
         (await pages.Page.ElementsAsync(descend: true)).Where(static e => e.Name == "li").Select(static e => e.Text.Trim()).ShouldBe(Pages.NewCodes);
+        pages.Notifier.Current.ShouldNotBeNull("the new codes are a success, said as a notification").Message.ShouldBe("Recovery codes replaced.");
 
         await pages.Page.ClickAsync("I have saved them", descend: true);
 
@@ -159,6 +160,34 @@ public sealed class AccountPagesTests
         pages.Host.Api.CountTo("/api/v1/auth/two-factor/disable").ShouldBe(1);
         pages.Sessions.Ended.ShouldBe(1, "switching off ended every session at the API; this one ends here and the host takes the user to sign-in");
         pages.Sessions.Started.ShouldBeEmpty("switching off answers no pair");
+    }
+
+    /// <summary>
+    /// Opened at the address the hand-over after turning on names, the page says the factor is on, once the render has
+    /// reached the browser (the layout's live region is in the page by then), and only then; any other address says
+    /// nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("account/two-factor?on=1", "Two-factor sign-in turned on.")]
+    [InlineData("account/two-factor", null)]
+    [InlineData("account/two-factor?on=yes", null)]
+    public async Task Opened_after_turning_on_the_page_says_so_once(string address, string? said)
+    {
+        await using Pages pages = await Pages.OpenAsync(address, enabled: true);
+        await pages.Page.RenderAsync<TwoFactor>();
+
+        if (said is null)
+        {
+            pages.Notifier.Current.ShouldBeNull($"{address}: nothing is announced");
+            return;
+        }
+
+        pages.Notifier.Current.ShouldNotBeNull($"{address}: the page says the factor is on").Message.ShouldBe(said);
+        pages.Notifier.Dismiss();
+
+        await pages.Page.ClickAsync("Turn off", descend: true);
+        await pages.Page.ClickAsync("Cancel", descend: true);
+        pages.Notifier.Current.ShouldBeNull("said once: a later render of the same page says it no more");
     }
 
     /// <summary>
@@ -235,6 +264,8 @@ public sealed class AccountPagesTests
         public string Access { get; }
 
         public RecordingSessionHost Sessions => (RecordingSessionHost)Host.Services.GetRequiredService<ISessionHost>();
+
+        public INotificationService Notifier => Host.Services.GetRequiredService<INotificationService>();
 
         public static async Task<Pages> OpenAsync(string address, bool enabled, Func<HttpResponseMessage>? confirm = null)
         {

@@ -89,9 +89,11 @@ public sealed class AccountFlowTests(AppHostFixture app)
 
         // "I have saved them" hands the pair over: a new session, back on this page, which says the factor is on.
         await page.ClickAsync("main button:has-text('I have saved them')");
-        await page.WaitForURLAsync("**/account/two-factor", new() { Timeout = 15_000 });
+        await page.WaitForURLAsync("**/account/two-factor?on=1", new() { Timeout = 15_000 });
         await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
         await page.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).WaitForAsync(new() { Timeout = 15_000 });
+        await Assertions.Expect(page.Locator(".notifications"), "the page says the factor is on")
+            .ToContainTextAsync("Two-factor sign-in turned on.", new() { Timeout = 15_000 });
         await KeepAsync(page, "two-factor-on");
 
         // A sign-in now asks for a code in place, after the password (2 calls): the second code.

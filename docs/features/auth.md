@@ -584,7 +584,9 @@ before it is shown (`StepUpGate`): the prompt takes the password, and a code or 
 account with an authenticator; confirming starts a new session, so the page loads again. A session whose
 role requires a second factor it has not got is taken to `/account/two-factor` from every other page. The
 pair `confirm` answers reaches the session host only when the user presses "I have saved them", so the
-codes stay on screen until then. A device host's `ISessionHost` takes the same calls. A step or a
+codes stay on screen until then; the new session opens at `account/two-factor?on=1`, which says
+"Two-factor sign-in turned on." once, as a notification, after its first render reaches the browser
+(the change-password page's model). A new set says "Recovery codes replaced." as it is shown. A device host's `ISessionHost` takes the same calls. A step or a
 confirmation that replaces the button the user pressed takes the focus to what replaced it (`Focus`,
 Services/, over `ElementReference.FocusAsync`): the sign-in's second step to its field, described by its
 instruction, and Back to the e-mail; the setup to its code field, described by the instruction and the
@@ -665,8 +667,8 @@ its session; the account client's bearer and missing key; the change-password pa
 change at a time and the sentence after a lost answer; `LoginPageTests` (the second step in place, one
 sign-in for two presses, the focus on each step's field), `StepUpGateTests` (a gate called again asks an
 account with an authenticator for its code, says why and takes the focus), `AccountPagesTests` (the key,
-the password at "Turn on", the pair handed over only after the codes are saved, the focus after each
-part that replaces the pressed button), `ProtectedPageTests` (a session that owes a factor
+the password at "Turn on", the pair handed over only after the codes are saved, the notifications after
+turning on and after new codes, the focus after each part that replaces the pressed button), `ProtectedPageTests` (a session that owes a factor
 taken to enrolment); fake handlers, no browser) ·
 `UiTests/PasswordChangeFlowTests` (with the browser tests: a change in a browser on an account the test
 registers, a new session cookie, the other tab sent to sign-in) · `UiTests/AccountFlowTests` (run alone
