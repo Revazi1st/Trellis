@@ -63,6 +63,7 @@ public sealed class StepUpGateTests
         shown.Any(static e => e["autocomplete"] == "one-time-code").ShouldBeFalse("an account without an authenticator is asked for no code");
         Buttons(shown).ShouldBe(["Continue"], "the prompt's one button");
         shown.Where(static e => e.Name == "p" && e["role"] == "alert").ShouldBeEmpty("the prompt is no failure");
+        gate.Page.FocusMoves.ShouldBe(0, "a prompt shown as the page opens moves no focus: the host's own navigation focus stands");
         gate.Host.Api.Requests.Select(static r => r.Path).ShouldBe([StepUpPath], "the gate asked and sent nothing else");
     }
 
@@ -135,6 +136,10 @@ public sealed class StepUpGateTests
         RenderedElement[] shown = await gate.Page.ElementsAsync(descend: true);
         HasTheForm(shown).ShouldBeFalse("the form gives way to the prompt");
         HasThePrompt(shown).ShouldBeTrue("the prompt asks for the password");
+        shown.Where(static e => e.Name == "p" && e["role"] == "alert").ShouldHaveSingleItem("the prompt says why it is back").Text.Trim()
+            .ShouldBe("Confirm it's you to continue.");
+        RenderedElement focused = (await gate.Page.FocusedAsync()).ShouldNotBeNull("the pressed button has left the page: the focus moves to the prompt");
+        (focused.Name, focused["type"]).ShouldBe(("input", "password"), "the prompt's first field takes the focus");
     }
 
     /// <summary>

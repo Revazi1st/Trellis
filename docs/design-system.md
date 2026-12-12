@@ -455,6 +455,13 @@ load too, because it takes focus that a script moves on a freshly loaded page fo
 control keeps its ring, and so does a heading put in the tab order (`tabindex="0"`), which a keyboard
 can land on.
 
+Within a page, a step or a confirmation that replaces the control the user pressed moves the focus to
+what replaced it, after the render that put it there (`Focus.MoveToAsync`, Services/, over
+`ElementReference.FocusAsync`, which works in every render mode and does nothing without a browser):
+its first field, or, when it has none, its heading, focusable by script only (`tabindex="-1"`); a
+cancelled confirmation gives the focus back to the control that opened it. Such a heading below the
+`h1` keeps its ring: it marks where the keyboard now is.
+
 ## Voice
 
 - Sentence case everywhere: headings, buttons, labels, table headers (the stylesheet uppercases the

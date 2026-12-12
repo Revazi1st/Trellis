@@ -161,6 +161,54 @@ public sealed class AccountPagesTests
         pages.Sessions.Started.ShouldBeEmpty("switching off answers no pair");
     }
 
+    /// <summary>
+    /// Each part of the two-factor page that replaces the button the user pressed takes the focus to what replaced it:
+    /// the setup's code field, the codes' heading, a confirmation's password or its Cancel, and back to the button that
+    /// opened a confirmation once it is cancelled. Otherwise the focus is on nothing and a screen reader says nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_part_that_replaces_the_pressed_button_takes_the_focus()
+    {
+        await using (Pages off = await Pages.OpenAsync("account/two-factor", enabled: false))
+        {
+            await off.Page.RenderAsync<TwoFactor>();
+            off.Page.FocusMoves.ShouldBe(0, "opening the page moves no focus: the host's own navigation focus stands");
+
+            await off.Page.ClickAsync("Set up an authenticator app", descend: true);
+            RenderedElement code = (await off.Page.FocusedAsync()).ShouldNotBeNull("the setup takes the focus");
+            code["autocomplete"].ShouldBe("one-time-code", "to its code field");
+            code["aria-describedby"].ShouldBe("setup-hint setup-key", "which is described by the instruction and the key");
+
+            await off.SubmitAsync<TwoFactorCodeForm>(static form => { form.Code = TypedCode; form.Password = TypedPassword; });
+            RenderedElement heading = (await off.Page.FocusedAsync()).ShouldNotBeNull("the codes take the focus");
+            (heading.Name, heading["tabindex"], heading.Text.Trim()).ShouldBe(("h2", "-1", "Recovery codes"), "to their heading, focusable by script only");
+        }
+
+        await using Pages on = await Pages.OpenAsync("account/two-factor", enabled: true);
+        await on.Page.RenderAsync<TwoFactor>();
+
+        await on.Page.ClickAsync("Turn off", descend: true);
+        RenderedElement cancel = (await on.Page.FocusedAsync()).ShouldNotBeNull("the confirmation takes the focus");
+        cancel.AccessibleName.ShouldBe("Cancel", "to Cancel, so that a stray Enter turns nothing off");
+        cancel["aria-describedby"].ShouldBe("turn-off-warning", "which is described by what turning off does");
+
+        await on.Page.ClickAsync("Cancel", descend: true);
+        (await on.Page.FocusedAsync()).ShouldNotBeNull("a cancelled confirmation gives the focus back").AccessibleName.ShouldBe("Turn off");
+
+        await on.Page.ClickAsync("New recovery codes", descend: true);
+        (await on.Page.FocusedAsync()).ShouldNotBeNull("the confirmation takes the focus")["type"].ShouldBe("password", "to the password it asks for");
+
+        await on.Page.ClickAsync("Cancel", descend: true);
+        (await on.Page.FocusedAsync()).ShouldNotBeNull("a cancelled confirmation gives the focus back").AccessibleName.ShouldBe("New recovery codes");
+
+        await on.Page.ClickAsync("New recovery codes", descend: true);
+        await on.SubmitAsync<NewRecoveryCodesForm>(static form => form.Password = TypedPassword);
+        (await on.Page.FocusedAsync()).ShouldNotBeNull("the new codes take the focus").Name.ShouldBe("h2");
+
+        await on.Page.ClickAsync("I have saved them", descend: true);
+        (await on.Page.FocusedAsync()).ShouldNotBeNull("the summary comes back with the focus on its first action").AccessibleName.ShouldBe("New recovery codes");
+    }
+
     /// <summary>A page of the account area over a scripted API that answers each account request, and a recording session host.</summary>
     private sealed class Pages : IAsyncDisposable
     {

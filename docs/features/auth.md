@@ -584,7 +584,14 @@ before it is shown (`StepUpGate`): the prompt takes the password, and a code or 
 account with an authenticator; confirming starts a new session, so the page loads again. A session whose
 role requires a second factor it has not got is taken to `/account/two-factor` from every other page. The
 pair `confirm` answers reaches the session host only when the user presses "I have saved them", so the
-codes stay on screen until then. A device host's `ISessionHost` takes the same calls.
+codes stay on screen until then. A device host's `ISessionHost` takes the same calls. A step or a
+confirmation that replaces the button the user pressed takes the focus to what replaced it (`Focus`,
+Services/, over `ElementReference.FocusAsync`): the sign-in's second step to its field, described by its
+instruction, and Back to the e-mail; the setup to its code field, described by the instruction and the
+key; the recovery codes to their heading; "New recovery codes" to the password it asks for, "Turn off"
+to Cancel, and a cancelled confirmation back to the button that opened it; a gate the page calls again
+(`Require()`) to its password field, under the alert "Confirm it's you to continue.". A page opened
+afresh moves nothing: the host's navigation focus stands.
 
 The pages are built from the design system's documented components ([design-system.md](../design-system.md)): the form, its hint and its one alert are its classes, and none of them writes a colour or a style of its own.
 <!--#endif -->
@@ -656,8 +663,10 @@ left to its circuit, sign-out reaching every circuit, the same-origin rule, the 
 limits, the bound on one user's sessions, the asking circuit not told when its own hand-over replaces
 its session; the account client's bearer and missing key; the change-password page and form, one
 change at a time and the sentence after a lost answer; `LoginPageTests` (the second step in place, one
-sign-in for two presses), `StepUpGateTests`, `AccountPagesTests` (the key, the password at "Turn on", the
-pair handed over only after the codes are saved), `ProtectedPageTests` (a session that owes a factor
+sign-in for two presses, the focus on each step's field), `StepUpGateTests` (a gate called again asks an
+account with an authenticator for its code, says why and takes the focus), `AccountPagesTests` (the key,
+the password at "Turn on", the pair handed over only after the codes are saved, the focus after each
+part that replaces the pressed button), `ProtectedPageTests` (a session that owes a factor
 taken to enrolment); fake handlers, no browser) ·
 `UiTests/PasswordChangeFlowTests` (with the browser tests: a change in a browser on an account the test
 registers, a new session cookie, the other tab sent to sign-in) · `UiTests/AccountFlowTests` (run alone

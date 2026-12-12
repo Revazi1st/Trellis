@@ -29,8 +29,8 @@
             break;
 
         case View.Setup:
-            <p>Add this key to your authenticator app, then type the code it shows.</p>
-            <p class="secret">@GroupedKey</p>
+            <p id="setup-hint">Add this key to your authenticator app, then type the code it shows.</p>
+            <p id="setup-key" class="secret">@GroupedKey</p>
             <p><a href="@_setup!.AuthenticatorUri">Open in an authenticator app</a></p>
             <EditForm Model="_code" OnValidSubmit="TurnOnAsync" class="form" novalidate>
                 <DataAnnotationsValidator />
@@ -41,7 +41,7 @@
 
                 <label>
                     Code from the app
-                    <InputText @bind-Value="_code.Code" autocomplete="one-time-code" inputmode="numeric" />
+                    <InputText @ref="_codeField" @bind-Value="_code.Code" aria-describedby="setup-hint setup-key" autocomplete="one-time-code" inputmode="numeric" />
                     <ValidationMessage For="() => _code.Code" />
                 </label>
                 <label>
@@ -60,6 +60,8 @@
             break;
 
         case View.Codes:
+            @* Focused when the codes replace the form that asked for them: the heading says what took its place. *@
+            <h2 @ref="_codesHeading" tabindex="-1">Recovery codes</h2>
             <p>Each recovery code signs you in once, in place of a code from the app.</p>
             <ol class="code-list">
                 @foreach (string recoveryCode in _codes)
@@ -94,7 +96,7 @@
 
                         <label>
                             Password
-                            <InputText type="password" @bind-Value="_newCodes.Password" autocomplete="current-password" />
+                            <InputText @ref="_newCodesPassword" type="password" @bind-Value="_newCodes.Password" autocomplete="current-password" />
                             <ValidationMessage For="() => _newCodes.Password" />
                         </label>
 
@@ -113,22 +115,22 @@
             else if (_confirming == Confirming.TurnOff)
             {
                 <div class="callout danger">
-                    <p>Turning two-factor sign-in off signs you out everywhere, this browser included, and removes your recovery codes.</p>
+                    <p id="turn-off-warning">Turning two-factor sign-in off signs you out everywhere, this browser included, and removes your recovery codes.</p>
                     @if (_error is not null)
                     {
                         <p class="error" role="alert">@_error</p>
                     }
                     <div class="actions">
-                        <button class="danger" disabled="@_busy" @onclick="TurnOffAsync">@(_busy ? "Turning off…" : "Yes, turn it off")</button>
-                        <button class="secondary" disabled="@_busy" @onclick="Cancel">Cancel</button>
+                        <button class="danger" aria-describedby="turn-off-warning" disabled="@_busy" @onclick="TurnOffAsync">@(_busy ? "Turning off…" : "Yes, turn it off")</button>
+                        <button @ref="_cancelTurnOff" class="secondary" aria-describedby="turn-off-warning" disabled="@_busy" @onclick="Cancel">Cancel</button>
                     </div>
                 </div>
             }
             else
             {
                 <div class="actions">
-                    <button class="secondary" @onclick="() => Confirm(Confirming.NewCodes)">New recovery codes</button>
-                    <button class="danger" @onclick="() => Confirm(Confirming.TurnOff)">Turn off</button>
+                    <button @ref="_newCodesButton" class="secondary" @onclick="() => Confirm(Confirming.NewCodes)">New recovery codes</button>
+                    <button @ref="_turnOffButton" class="danger" @onclick="() => Confirm(Confirming.TurnOff)">Turn off</button>
                 </div>
             }
             break;
@@ -162,6 +164,16 @@
     private Confirming _confirming = Confirming.Nothing;
     private string? _error;
     private bool _busy;
+
+    // What takes the focus after the next render, set when a view or a confirmation replaces the control that was
+    // pressed: the new part's first field, its heading, or the control that opened a cancelled confirmation.
+    private Func<ElementReference?>? _focusNext;
+    private InputText? _codeField;
+    private InputText? _newCodesPassword;
+    private ElementReference _codesHeading;
+    private ElementReference _newCodesButton;
+    private ElementReference _turnOffButton;
+    private ElementReference _cancelTurnOff;
 
     private enum View
     {
@@ -212,6 +224,7 @@
             _setup = setup;
             _code = new();
             _view = View.Setup;
+            _focusNext = () => _codeField?.Element;
             return;
         }
 
@@ -236,6 +249,7 @@
             _code = new();
             _setup = null;
             _view = View.Codes;
+            _focusNext = () => _codesHeading;
             return;
         }
 
@@ -251,6 +265,7 @@
             // New codes of an account that is already on: nothing to hand over, the codes leave the screen.
             _codes = [];
             _view = View.On;
+            _focusNext = () => _newCodesButton;
             await ReloadStatusAsync();
             return;
         }
@@ -293,6 +308,7 @@
             _newCodes = new();
             _confirming = Confirming.Nothing;
             _view = View.Codes;
+            _focusNext = () => _codesHeading;
             return;
         }
 
@@ -324,12 +340,26 @@
         _confirming = what;
         _newCodes = new();
         _error = null;
+
+        // The password when one is asked for; otherwise Cancel, so that a stray Enter turns nothing off.
+        _focusNext = what == Confirming.NewCodes ? () => _newCodesPassword?.Element : () => _cancelTurnOff;
     }
 
     private void Cancel()
     {
+        Confirming cancelled = _confirming;
         _confirming = Confirming.Nothing;
         _error = null;
+        _focusNext = cancelled == Confirming.NewCodes ? () => _newCodesButton : () => _turnOffButton;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusNext is { } next)
+        {
+            _focusNext = null;
+            await Focus.MoveToAsync(next());
+        }
     }
 
     /// <summary>One request at a time: false when one is already at the API.</summary>
