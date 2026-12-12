@@ -229,6 +229,19 @@ public sealed partial class AccountPagesTests
     }
 
     /// <summary>
+    /// The hand-over's address opened again on an account whose factor is off (a bookmark, a reload after turning it off)
+    /// says nothing: the sentence follows the factor's state, not the address.
+    /// </summary>
+    [Fact]
+    public async Task The_turned_on_address_says_nothing_while_the_factor_is_off()
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor?on=1", enabled: false);
+        await pages.Page.RenderAsync<TwoFactor>();
+
+        pages.Notifier.Current.ShouldBeNull("the factor is off: nothing is announced");
+    }
+
+    /// <summary>
     /// Each part of the two-factor page that replaces the button the user pressed takes the focus to what replaced it:
     /// the setup's code field, the codes' heading, a confirmation's password or its Cancel, and back to the button that
     /// opened a confirmation once it is cancelled. Otherwise the focus is on nothing and a screen reader says nothing.

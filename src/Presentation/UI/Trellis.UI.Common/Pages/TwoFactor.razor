@@ -238,7 +238,7 @@
             return;
         }
 
-        Refused(result);
+        await RefusedAsync(result);
     }
 
     private async Task TurnOnAsync()
@@ -265,7 +265,7 @@
 
         // The key stays on screen: the next code comes from the same app. The password is typed again.
         _code.Password = string.Empty;
-        Refused(result);
+        await RefusedAsync(result);
     }
 
     private async Task CodesSavedAsync()
@@ -326,7 +326,7 @@
         }
 
         _newCodes.Password = string.Empty;
-        Refused(result);
+        await RefusedAsync(result);
     }
 
     private async Task TurnOffAsync()
@@ -345,7 +345,7 @@
         }
 
         _busy = false;
-        Refused(result);
+        await RefusedAsync(result);
     }
 
     private void Confirm(Confirming what)
@@ -383,7 +383,8 @@
     // loaded, and the layout's live region has to be in the page before the sentence enters it.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_sayTurnedOn)
+        // Said only of a factor that is on: the address alone, opened again later, says nothing.
+        if (_sayTurnedOn && _status?.Enabled == true)
         {
             _sayTurnedOn = false;
             Notifier.Success("Two-factor sign-in turned on.");
@@ -410,11 +411,15 @@
     }
 
     /// <summary>A refused request: step-up's refusal brings the gate's prompt back; anything else is said beside the form.</summary>
-    private void Refused<T>(ApiResult<T> result)
+    private async Task RefusedAsync<T>(ApiResult<T> result)
     {
         if (string.Equals(result.Problem?.Code, "Auth.StepUpRequired", StringComparison.Ordinal))
         {
-            _gate?.Require();
+            if (_gate is not null)
+            {
+                await _gate.RequireAsync();
+            }
+
             return;
         }
 

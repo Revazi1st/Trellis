@@ -107,7 +107,7 @@
     private bool _focusPassword;
 
     // The account's factors as the last status named them: a gate that opened satisfied still asks an account with an
-    // authenticator for its code when a page calls Require().
+    // authenticator for its code when a page calls RequireAsync().
     private bool _hasAuthenticator;
     private GateState _state = GateState.Checking;
     private string? _error;
@@ -142,10 +142,17 @@
     /// Shows the prompt in place of the content: a page calls it when its submit is refused with
     /// <c>Auth.StepUpRequired</c> (the window ran out while the form was open). What was typed into the form is lost.
     /// The prompt's alert says why it is back, and the focus moves to its password field: the button the user pressed
-    /// has left the page.
+    /// has left the page. The account's factors are asked again first: one turned on since the gate's check (on a host
+    /// that navigates in place, the same gate) is asked for, or the API's <c>Auth.TwoFactorCodeRequired</c> has no field.
     /// </summary>
-    public void Require()
+    public async Task RequireAsync()
     {
+        ApiResult<StepUpStatusResponse> status = await AccountApi.GetStepUpAsync();
+        if (status is { IsSuccess: true, Value: { } answer })
+        {
+            _hasAuthenticator = answer.Factors.Contains(Totp, StringComparer.Ordinal);
+        }
+
         ShowPrompt(_hasAuthenticator);
         _error = ApiResponses.StepUpRequired;
         _focusPassword = true;

@@ -259,7 +259,8 @@ An account without an authenticator ignores both members.
   user; `docs/deployment.md`) and is never answered again once confirmed. A confirmation, a new set of codes or a switch-off
   whose account changed after its password was checked (a password change, an operator's reset) answers 409
   `Concurrency.Conflict`, also when the server retries it after a fault at its commit; if an earlier commit
-  of that request had already stood, the factor stays on, and a new set of codes needs the new password.
+  of that request had already stood, what it did stands (the factor on, the codes replaced or the factor off),
+  and a new set of codes needs the new password.
 - **Requiring a second factor for a role** (`Authentication:SecondFactor:RequiredForRoles`, empty by
   default). For a user of a listed role, a session that did not sign in with a second factor is minted
   with no permission and the claim `second_factor_required`, at sign-in and at every refresh. Such a user

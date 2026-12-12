@@ -298,7 +298,7 @@ public sealed partial class UiConventionTests
         SourceScan.StaleEntries(files, StepUpGateAllowlist, StepUpCallsOutsideTheGateIn).ShouldBeEmpty();
         SourceScan.Violations(files, StepUpGateAllowlist, StepUpCallsOutsideTheGateIn).ShouldBeEmpty(
             "a page that calls an endpoint which needs a recent sign-in puts its form inside <StepUpGate>, and calls the gate's "
-            + "Require() when the API still answers Auth.StepUpRequired (spec-3 D32; ui.md)");
+            + "RequireAsync() when the API still answers Auth.StepUpRequired (spec-3 D32; ui.md)");
     }
 
     /// <summary>

@@ -156,7 +156,7 @@ public sealed class StepUpGateTests
         HasTheForm(await gate.Page.ElementsAsync(descend: true)).ShouldBeTrue("satisfied when it opened");
 
         // What a page does when its submit is refused with Auth.StepUpRequired: the window ran out while the form was open.
-        await gate.Page.Dispatcher.InvokeAsync(() => gate.Page.Root.ShouldBeOfType<StepUpGate>().Require());
+        await gate.Page.Dispatcher.InvokeAsync(() => gate.Page.Root.ShouldBeOfType<StepUpGate>().RequireAsync());
 
         RenderedElement[] shown = await gate.Page.ElementsAsync(descend: true);
         HasTheForm(shown).ShouldBeFalse("the form gives way to the prompt");
@@ -165,6 +165,27 @@ public sealed class StepUpGateTests
             .ShouldBe("Confirm it's you to continue.");
         RenderedElement focused = (await gate.Page.FocusedAsync()).ShouldNotBeNull("the pressed button has left the page: the focus moves to the prompt");
         (focused.Name, focused["type"]).ShouldBe(("input", "password"), "the prompt's first field takes the focus");
+    }
+
+    /// <summary>
+    /// A factor turned on after the gate's first check (a host that navigates in place keeps the same gate) is asked for
+    /// when the window runs out: <c>RequireAsync</c> asks for the account's factors again.
+    /// </summary>
+    [Fact]
+    public async Task Require_asks_for_a_code_turned_on_since_the_first_check()
+    {
+        var factors = new List<string> { "password" };
+        await using Gate gate = await Gate.OpenAsync(
+            StepUpNeed.SecondFactorIfEnrolled,
+            status: null,
+            respondToStatus: () => Responses.Json(new StepUpStatusResponse(true, true, 600, [.. factors])));
+        HasTheForm(await gate.Page.ElementsAsync(descend: true)).ShouldBeTrue("satisfied when it opened, with no authenticator");
+
+        factors.Add("totp");
+        await gate.Page.Dispatcher.InvokeAsync(() => gate.Page.Root.ShouldBeOfType<StepUpGate>().RequireAsync());
+
+        RenderedElement[] shown = await gate.Page.ElementsAsync(descend: true);
+        shown.Where(static e => e.Name == "input" && e["autocomplete"] == "one-time-code").ShouldHaveSingleItem("the authenticator turned on since is asked for");
     }
 
     /// <summary>
@@ -177,7 +198,7 @@ public sealed class StepUpGateTests
         await using Gate gate = await Gate.OpenAsync(StepUpNeed.SecondFactorIfEnrolled, new StepUpStatusResponse(true, true, 600, ["password", "totp"]));
         HasTheForm(await gate.Page.ElementsAsync(descend: true)).ShouldBeTrue("satisfied when it opened");
 
-        await gate.Page.Dispatcher.InvokeAsync(() => gate.Page.Root.ShouldBeOfType<StepUpGate>().Require());
+        await gate.Page.Dispatcher.InvokeAsync(() => gate.Page.Root.ShouldBeOfType<StepUpGate>().RequireAsync());
 
         RenderedElement[] shown = await gate.Page.ElementsAsync(descend: true);
         HasThePrompt(shown).ShouldBeTrue("the prompt asks for the password");
