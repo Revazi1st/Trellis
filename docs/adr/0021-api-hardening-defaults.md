@@ -10,7 +10,7 @@
 <!--#endif -->
 - **Amended**: 2026-11-29 — decision 3: change-password is a third credential endpoint, limited per user; decision 1: it is the second authenticated-only endpoint (see *Amendment (2026-11-29): change-password takes the `auth` limit, per user* below)
 - **Amended**: 2026-12-06 — decision 3: re-authentication takes the `auth` limit, per user; decision 1: two more authenticated-only endpoints; a step-up refusal is a 401 with its own challenge (see *Amendment (2026-12-06): step-up* below)
-- **Amended**: {DATE-3B} — the second step of a sign-in spends the same budget; `two-factor/confirm` and `two-factor/recovery-codes` take the `auth` limit (see *Amendment ({DATE-3B}): the second step of a sign-in* below)
+- **Amended**: 2026-12-12 — the second step of a sign-in spends the same budget; `two-factor/confirm` and `two-factor/recovery-codes` take the `auth` limit (see *Amendment (2026-12-12): the second step of a sign-in* below)
 - **Prior art**: [react-starter-kit](https://github.com/laravel/react-starter-kit) by Laravel (MIT, as its `composer.json` declares): a rate limit on the password update keyed by the signed-in user (the change-password amendment)
 
 ## Context
@@ -302,7 +302,7 @@ refreshed and sent the request again would get the same answer. At those endpoin
 table in `EndpointMetadataTests` (`StepUpEndpoints`); an endpoint that changes the caller's own
 credentials or sessions joins it.
 
-## Amendment ({DATE-3B}): the second step of a sign-in
+## Amendment (2026-12-12): the second step of a sign-in
 
 Decision 3's list gains `POST auth/two-factor/confirm` (a guessable code, per user) and
 `POST auth/two-factor/recovery-codes` (the account's password, per user): both carry a credential in

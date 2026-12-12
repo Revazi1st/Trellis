@@ -2,7 +2,7 @@
 
 - **Status**: accepted
 - **Date**: 2026-12-06
-- **Amended**: {DATE-3B} — an authenticator app as a second factor, recovery codes, and a role that requires a factor (see *Amendment ({DATE-3B}): the authenticator* below)
+- **Amended**: 2026-12-12 — an authenticator app as a second factor, recovery codes, and a role that requires a factor (see *Amendment (2026-12-12): the authenticator* below)
 - **Prior art**: [Phoenix](https://github.com/phoenixframework/phoenix) by Chris McCord (MIT): asking for a recent sign-in before a sensitive change ("sudo mode", its `require_sudo_mode` plug) and carrying the instant of authentication into every renewed session token (its `build_session_token`), both from its `phx.gen.auth` generator
 
 ## Context
@@ -88,7 +88,7 @@ row, a cut-off whose caller goes away), `AuthFlowTests` (the same races over HTT
 - Revisit when a list of sessions is wanted ("sign out this device"): that needs a chain id, which the
   origin has room for.
 
-## Amendment ({DATE-3B}): the authenticator
+## Amendment (2026-12-12): the authenticator
 
 Prior art: [Laravel Fortify](https://github.com/laravel/fortify) (Laravel, MIT): an authenticator that
 is on only after a confirmed code, and its secret encrypted at rest. ASP.NET Core (Microsoft, MIT): the

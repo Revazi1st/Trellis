@@ -4,7 +4,7 @@
 - **Date**: 2026-07-15
 <!--#if (IncludeUiTests && IncludeUI) -->
 - **Amended**: 2026-11-21 — the browser tests start the AppHost too (see *Amendment* below)
-- **Amended**: {DATE-3B} — the account flow runs alone too, in a test run of its own (see *Amendment ({DATE-3B}): the account flow runs alone* below)
+- **Amended**: 2026-12-12 — the account flow runs alone too, in a test run of its own (see *Amendment (2026-12-12): the account flow runs alone* below)
 <!--#endif -->
 
 ## Context
@@ -68,7 +68,7 @@ wired together by hand in the test, which is what the removed shell steps did an
 
 <!--#if (IncludeUiTests && IncludeUI) -->
 
-## Amendment ({DATE-3B}): the account flow runs alone
+## Amendment (2026-12-12): the account flow runs alone
 
 A second browser test runs in a test run of its own, after the first-run pictures: the account flow
 (`AccountFlowTests`, with `UI_TESTS_ACCOUNT_RUN=1`), which registers an account, signs in four times and
