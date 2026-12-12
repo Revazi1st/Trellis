@@ -133,8 +133,8 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 - **Step-up.** `.RequireStepUp()` asks an endpoint's caller for a sign-in within
   `Authentication:StepUpMinutes` (10; 1 to 1440, a value out of range stops the API at boot), by the
   second factor when the account has one, counted from the sign-in the session began with: a refresh
-  does not renew it. It is on `POST /auth/revoke-all` and, for an account with a second factor (none can
-  have one yet), `POST /auth/change-password`. A request that falls short gets 401
+  does not renew it. It is on `POST /auth/revoke-all`, the four two-factor settings and, for an account with a
+  second factor, `POST /auth/change-password`. A request that falls short gets 401
   `Auth.StepUpRequired` with RFC 9470's challenge (`Bearer error="insufficient_user_authentication"`,
   `max_age`); `POST /auth/reauthenticate` (the password again, under the lockout and the `auth` rate
   limit per user) answers a fresh pair, and `GET /auth/step-up` says what the session satisfies, so a
@@ -142,10 +142,43 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   cut-off is refused (401 `Auth.Unauthenticated`, `invalid_token`): one issued before a sign-out
   everywhere or a password change cannot end the sessions again or change the password. Everywhere else
   it works until it expires, as before. The access token gains `auth_time`, `amr` and `session_epoch`.
-  The web UI is unchanged: it does not call `revoke-all`, and its password page passes the check as it
-  is. ADR-0034; ADR-0021 amended; `docs/features/auth.md`, *Recent authentication (step-up)*.
+  With the UI, a form that needs it asks before it is shown (*Two-factor sign-in*, below). ADR-0034;
+  ADR-0021 amended; `docs/features/auth.md`, *Recent authentication (step-up)*.
+- **Two-factor sign-in with an authenticator app.** A user sets up an authenticator app (TOTP: six
+  digits, 30 seconds) with the key as text or an `otpauth:` link, turns it on with a code and the
+  password, gets ten recovery codes shown once, signs in with a code or a recovery code after the
+  password, makes a new set of codes with the password, and switches it off. On the wire:
+  `POST /auth/login` answers 401 `Auth.SecondFactorRequired` for an enrolled account until the request
+  carries `twoFactorCode` or `recoveryCode` (and `POST /auth/reauthenticate` takes the same two
+  members); `GET /auth/two-factor` says whether it is on, how many codes are left and whether the
+  caller's role requires it; `POST /auth/two-factor/setup` answers the pending key;
+  `POST /auth/two-factor/confirm` (`code` and `password`) turns it on, answers the ten codes and a new
+  pair, and ends every other session; `POST /auth/two-factor/recovery-codes` (`password`) answers a new
+  set; `POST /auth/two-factor/disable` switches it off and ends every session. The four POSTs are under
+  step-up, and `confirm` and `recovery-codes` take the `auth` limit per user. Events 1115 to 1120 record
+  a refused second factor, a recovery code used, the factor turned on or off, new codes and a code sent
+  again. With the UI, the sign-in page asks for the code in place; **Account** in the top bar opens
+  `/account` (the password, the second factor, "Sign out everywhere"), and `/account/two-factor` sets it
+  up, shows the codes once and turns it off; a form that needs a recent sign-in asks for it first, and
+  confirming loads the page again under a new session. An access token issued before the session
+  cut-off carries no `session_epoch`, so for up to fifteen minutes after an upgrade from a version
+  without it a visit to an account page signs the user out once. `Authentication:SecondFactor:RequiredForRoles`
+  (empty by default) lists roles whose users get no permission until they have signed in with a second
+  factor. **Model change**: two tables, `TotpAuthenticators` and `RecoveryCodes`. No deployed database:
+  regenerate the initial migration. A deployed database: merge and add
+  `./scripts/ef.sh migrations add TwoFactor --project src/Infrastructure/<Name>.Persistence`; no data
+  moves. **New required setting**: `Authentication:SecondFactor:ProtectionKeys` (one key of 32
+  characters or more): set it before the upgrade, or the API refuses to boot and says so. ADR-0034,
+  ADR-0007 and ADR-0021 amended; `docs/features/auth.md`, *Two-factor sign-in*; `docs/deployment.md`,
+  *Resetting a user's second factor*.
 
 ### Changed
+
+- **`Auth.AccountLockedOut` says "after too many failed sign-in attempts"**: its description reads "The
+  account is temporarily locked after too many failed sign-in attempts. Try again later.", and event
+  1103's message "after repeated failed sign-in attempts" (id, name and level unchanged), because a
+  wrong second-factor code locks an account too. A client that shows the sentence, or an alert that
+  matches the message text, sees the new words.
 
 - **The shipped `InitialCreate` is regenerated on EF Core 10.0.15**, with the packages' move to the
   .NET 10.0.15 servicing release, so your first `migrations add` shows your model change and not a
@@ -351,6 +384,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   that your UI reviewer does not flag the rule.
 
 ### Security
+
+- **A wrong second-factor code counts toward the lockout**, and for an account with an authenticator a
+  correct password no longer clears the count by itself.
 
 - **The Microsoft 10.0 packages move from 10.0.15 to 10.0.16, and Microsoft.Bcl.Cryptography is pinned to
   10.0.16.** Advisories published after 10.0.15 (GHSA-fq9x-gv3c-8fxr and GHSA-rqwp-67g9-2w53, high;
