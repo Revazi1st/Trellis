@@ -83,7 +83,8 @@
                 <dt>Two-factor sign-in</dt>
                 <dd>On</dd>
                 <dt>Recovery codes left</dt>
-                <dd>@(_status?.RecoveryCodesLeft ?? 0)</dd>
+                @* None left wants attention: the count takes the danger chip, the number still says it. *@
+                <dd>@if (CodesLeft == 0) { <span class="pill danger">0</span> } else { @CodesLeft }</dd>
             </dl>
             @if (_confirming == Confirming.NewCodes)
             {
@@ -198,6 +199,8 @@
         NewCodes,
         TurnOff,
     }
+
+    private int CodesLeft => _status?.RecoveryCodesLeft ?? 0;
 
     /// <summary>The key in groups of four, as an app's own entry screen shows it.</summary>
     private string GroupedKey => string.Join(' ', (_setup?.SharedKey ?? string.Empty).Chunk(4).Select(static group => new string(group)));
@@ -415,7 +418,10 @@
             return;
         }
 
-        _error = _server is not null && _view is View.Setup or View.On ? _server.Show(result) : result.Error;
+        // The server's messages go under the inputs of the form on screen; a validator whose form has left (a
+        // cancelled confirmation, a view replaced) holds no input, and the alert takes the whole sentence.
+        bool formShown = _view == View.Setup || (_view == View.On && _confirming == Confirming.NewCodes);
+        _error = formShown && _server is not null ? _server.Show(result) : result.Error;
     }
 
     private async Task ReloadStatusAsync()

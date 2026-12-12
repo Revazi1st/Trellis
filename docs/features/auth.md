@@ -581,7 +581,8 @@ key as text in groups of four and as an "Open in an authenticator app" link, the
 password), shows the ten recovery codes once, with "I have saved them", makes a new set, and turns the
 factor off; each change asks to be confirmed on the page itself. A form that needs a recent sign-in asks
 before it is shown (`StepUpGate`): the prompt takes the password, and a code or a recovery code on an
-account with an authenticator; confirming starts a new session, so the page loads again. A session whose
+account with an authenticator, under a heading at the level the page gives (`HeadingLevel`: an `h3` in
+the account page's Sessions section); confirming starts a new session, so the page loads again. A session whose
 role requires a second factor it has not got is taken to `/account/two-factor` from every other page. The
 pair `confirm` answers reaches the session host only when the user presses "I have saved them", so the
 codes stay on screen until then; the new session opens at `account/two-factor?on=1`, which says

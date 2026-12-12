@@ -62,12 +62,31 @@ public sealed partial class AccountPagesTests
         shown.Where(static e => e.Name == "dd").Select(static e => e.Text.Trim()).ShouldContain(static text => text.StartsWith("On", StringComparison.Ordinal), "two-factor sign-in is said to be on");
         shown.Where(static e => e.Name == "dd").Select(static e => e.Text.Trim()).ShouldContain(static text => text == "7", "the recovery codes left are counted");
         shown.Where(static e => e.Name == "a").Select(static e => e["href"]).ShouldBe(["account/password", "account/two-factor"], "the page links to the password page and the two-factor page");
+        shown.Where(static e => e.Name == "a" && e["href"] == "account/two-factor").ShouldHaveSingleItem()["aria-label"]
+            .ShouldBe("Manage two-factor authentication", "the short link text names its target for a screen reader's list of links");
 
         await pages.Page.ClickAsync("Sign out everywhere", descend: true);
 
         pages.Host.Api.Requests.Select(static r => (r.Method, r.Path)).ShouldContain(("POST", "/api/v1/auth/revoke-all"));
         pages.Sessions.Ended.ShouldBe(1, "after the API ended every session, this one ends here and the host takes the user to sign-in");
         pages.Sessions.Started.ShouldBeEmpty();
+    }
+
+    /// <summary>None left wants attention: the count takes the danger chip; any other count is plain text.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(3, false)]
+    public async Task No_recovery_codes_left_is_marked_on_both_pages(int left, bool marked)
+    {
+        await using Pages pages = await Pages.OpenAsync("account/two-factor", enabled: true, codesLeft: left);
+        string account = await pages.Host.RenderAsync<Account>();
+        string twoFactor = await pages.Host.RenderAsync<TwoFactor>();
+
+        foreach ((string page, string html) in new[] { ("account", account), ("two-factor", twoFactor) })
+        {
+            html.Contains($"<dd><span class=\"pill danger\">{left}</span></dd>", StringComparison.Ordinal).ShouldBe(marked, $"{page} with {left} left");
+            html.Contains($"<dd>{left}</dd>", StringComparison.Ordinal).ShouldBe(!marked, $"{page} with {left} left");
+        }
     }
 
     [Fact]
@@ -286,7 +305,7 @@ public sealed partial class AccountPagesTests
 
         public INotificationService Notifier => Host.Services.GetRequiredService<INotificationService>();
 
-        public static async Task<Pages> OpenAsync(string address, bool enabled, Func<HttpResponseMessage>? confirm = null)
+        public static async Task<Pages> OpenAsync(string address, bool enabled, Func<HttpResponseMessage>? confirm = null, int codesLeft = 7)
         {
             var components = new RecordingComponentActivator();
             PageHost host = await PageHost.OpenAsync(address, configureServices: services =>
@@ -298,7 +317,7 @@ public sealed partial class AccountPagesTests
             host.Api.Always(request => request.RequestUri!.AbsolutePath switch
             {
                 "/api/v1/auth/step-up" => Responses.Json(new StepUpStatusResponse(true, true, 600, [enabled ? "totp" : "password"])),
-                "/api/v1/auth/two-factor" => Responses.Json(new TwoFactorStatusResponse(enabled, enabled ? 7 : 0, false)),
+                "/api/v1/auth/two-factor" => Responses.Json(new TwoFactorStatusResponse(enabled, enabled ? codesLeft : 0, false)),
                 "/api/v1/auth/two-factor/setup" => Responses.Json(new TwoFactorSetupResponse(Key, Uri)),
                 "/api/v1/auth/two-factor/confirm" => confirm?.Invoke() ?? Responses.Json(new TwoFactorEnabledResponse(new TokenResponse(access, "refresh-2", 900), FirstCodes)),
                 "/api/v1/auth/two-factor/recovery-codes" => Responses.Json(new RecoveryCodesResponse(NewCodes)),

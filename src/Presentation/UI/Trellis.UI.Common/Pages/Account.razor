@@ -13,11 +13,12 @@
         <dt>Password</dt>
         <dd><NavLink href="account/password">Change password</NavLink></dd>
         <dt>Two-factor authentication</dt>
-        <dd>@(status.Enabled ? "On" : "Off") · <NavLink href="account/two-factor">Manage</NavLink></dd>
+        <dd>@(status.Enabled ? "On" : "Off") <NavLink href="account/two-factor" aria-label="Manage two-factor authentication">Manage</NavLink></dd>
         @if (status.Enabled)
         {
             <dt>Recovery codes left</dt>
-            <dd>@status.RecoveryCodesLeft</dd>
+            @* None left wants attention: the count takes the danger chip, the number still says it. *@
+            <dd>@if (status.RecoveryCodesLeft == 0) { <span class="pill danger">0</span> } else { @status.RecoveryCodesLeft }</dd>
         }
     </dl>
 }
@@ -32,7 +33,7 @@ else
 
 <section aria-labelledby="sessions-heading">
     <h2 id="sessions-heading">Sessions</h2>
-    <StepUpGate @ref="_gate" Requirement="StepUpNeed.RecentSignIn" ReturnUrl="account">
+    <StepUpGate @ref="_gate" Requirement="StepUpNeed.RecentSignIn" ReturnUrl="account" HeadingLevel="3">
         <p class="hint">Signs you out in every browser and device, this one included.</p>
         @if (_revokeError is not null)
         {

@@ -72,10 +72,10 @@ else
         }
 
         <button type="submit" disabled="@_busy">@(_busy ? "Verifying…" : "Verify")</button>
-        <p class="actions">
+        <div class="actions">
             <button type="button" class="link-button" disabled="@_busy" @onclick="SwapProof">@(_secondFactor.UseRecoveryCode ? "Use a code from the app instead" : "Use a recovery code instead")</button>
             <button type="button" class="link-button" disabled="@_busy" @onclick="Back">Back</button>
-        </p>
+        </div>
     </EditForm>
 }
 
@@ -207,15 +207,6 @@ else
         public bool UseRecoveryCode { get; init; }
 
         public IEnumerable<System.ComponentModel.DataAnnotations.ValidationResult> Validate(System.ComponentModel.DataAnnotations.ValidationContext validationContext)
-        {
-            if (UseRecoveryCode && string.IsNullOrWhiteSpace(RecoveryCode))
-            {
-                yield return new("Enter a recovery code.", [nameof(RecoveryCode)]);
-            }
-            else if (!UseRecoveryCode && string.IsNullOrWhiteSpace(Code))
-            {
-                yield return new("Enter the code from your authenticator app.", [nameof(Code)]);
-            }
-        }
+            => SecondFactorProof.Validate(UseRecoveryCode, Code, nameof(Code), RecoveryCode, nameof(RecoveryCode));
     }
 }

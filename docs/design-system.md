@@ -267,7 +267,7 @@ sets its tone, `var(--tone)`, to a status colour, which draws the hairline and t
 The word is always in the pill: colour is never the only signal. An invoice's status maps in one
 helper the list and the detail page share: Paid is `.pill.success`, Voided `.pill.danger`, Draft and
 Issued the neutral `.pill`. A count that wants attention takes the same chip, `.pill.danger` above zero
-(the outbox's dead letters). A pill never wraps, in a table cell or a summary, at any width.
+(the outbox's dead letters), or at zero when none left is the trouble (the recovery codes left). A pill never wraps, in a table cell or a summary, at any width.
 
 ### Summary list
 

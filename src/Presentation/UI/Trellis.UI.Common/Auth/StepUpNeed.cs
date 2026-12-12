@@ -10,6 +10,9 @@ public enum StepUpNeed
     /// <summary>A recent sign-in: sign-out everywhere and the two-factor settings.</summary>
     RecentSignIn,
 
-    /// <summary>The second factor if one is enrolled, however long ago: the password change.</summary>
+    /// <summary>
+    /// The second factor if one is enrolled: a sign-in made with it within the window, as for <see cref="RecentSignIn"/>;
+    /// an account without one needs only a session that is still current. The password change.
+    /// </summary>
     SecondFactorIfEnrolled,
 }

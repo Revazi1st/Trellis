@@ -67,6 +67,31 @@ public sealed class StepUpGateTests
         gate.Host.Api.Requests.Select(static r => r.Path).ShouldBe([StepUpPath], "the gate asked and sent nothing else");
     }
 
+    /// <summary>
+    /// The prompt's heading sits at the level the page gives (an h3 inside a section headed by an h2), names its
+    /// section under an id no other gate shares, and the prompt tells a password manager which account it is for.
+    /// </summary>
+    [Fact]
+    public async Task The_prompt_takes_its_heading_level_an_id_of_its_own_and_names_the_account()
+    {
+        await using Gate first = await Gate.OpenAsync(StepUpNeed.RecentSignIn, new StepUpStatusResponse(false, true, 600, ["password"]), headingLevel: 3);
+        await using Gate second = await Gate.OpenAsync(StepUpNeed.RecentSignIn, new StepUpStatusResponse(false, true, 600, ["password"]));
+
+        RenderedElement[] shown = await first.Page.ElementsAsync(descend: true);
+        shown.Any(static e => e.Name == "h2").ShouldBeFalse("a gate given level 3 renders no h2");
+        RenderedElement heading = shown.Where(static e => e.Name == "h3").ShouldHaveSingleItem("the prompt is headed at the level the page gave");
+        heading.Text.Trim().ShouldBe("Confirm it's you");
+        shown.Where(static e => e.Name == "section").ShouldHaveSingleItem()["aria-labelledby"].ShouldBe(heading["id"], "the section is named by its heading");
+        RenderedElement other = (await second.Page.ElementsAsync(descend: true)).Where(static e => e.Name == "h2").ShouldHaveSingleItem("level 2 by default");
+        string.Equals(other["id"], heading["id"], StringComparison.Ordinal).ShouldBeFalse("two gates never share a heading id");
+
+        RenderedElement userName = shown.Where(static e => e.Name == "input" && e["autocomplete"] == "username")
+            .ShouldHaveSingleItem("one user-name input, for a password manager: which account the password belongs to");
+        userName["type"].ShouldBe("text");
+        userName.Has("hidden").ShouldBeTrue("hidden by its attribute, never by a style");
+        userName.Has("readonly").ShouldBeTrue();
+    }
+
     [Fact]
     public async Task An_account_with_an_authenticator_is_asked_for_a_code()
     {
@@ -247,19 +272,29 @@ public sealed class StepUpGateTests
         /// <summary>The access token the API's re-authentication answers.</summary>
         public string Access { get; }
 
-        public static Dictionary<string, object?> Parameters(StepUpNeed requirement) => new Dictionary<string, object?>(StringComparer.Ordinal)
+        public static Dictionary<string, object?> Parameters(StepUpNeed requirement, int? headingLevel = null)
         {
-            [nameof(StepUpGate.Requirement)] = requirement,
-            [nameof(StepUpGate.ReturnUrl)] = ReturnAddress,
-            [nameof(StepUpGate.ChildContent)] = (RenderFragment)Probe,
-        };
+            var parameters = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [nameof(StepUpGate.Requirement)] = requirement,
+                [nameof(StepUpGate.ReturnUrl)] = ReturnAddress,
+                [nameof(StepUpGate.ChildContent)] = (RenderFragment)Probe,
+            };
+            if (headingLevel is { } level)
+            {
+                parameters[nameof(StepUpGate.HeadingLevel)] = level;
+            }
+
+            return parameters;
+        }
 
         public static async Task<Gate> OpenAsync(
             StepUpNeed requirement,
             StepUpStatusResponse? status,
             Hold? holdReauthentication = null,
             Func<HttpResponseMessage>? respondToStatus = null,
-            bool signedIn = true)
+            bool signedIn = true,
+            int? headingLevel = null)
         {
             var components = new RecordingComponentActivator();
             PageHost host = await PageHost.OpenAsync(ReturnAddress, signedIn: signedIn, configureServices: services =>
@@ -283,7 +318,7 @@ public sealed class StepUpGateTests
                 return Responses.Json(new TokenResponse(access, "refresh-2", 900));
             };
             var page = new ClickRenderer(host.Services);
-            await page.RenderAsync<StepUpGate>(Parameters(requirement));
+            await page.RenderAsync<StepUpGate>(Parameters(requirement, headingLevel));
             return new Gate(host, page, components, access);
         }
 

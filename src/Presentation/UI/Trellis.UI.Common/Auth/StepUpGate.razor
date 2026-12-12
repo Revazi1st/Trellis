@@ -14,14 +14,29 @@
         break;
 
     case GateState.Prompt:
-        <section aria-labelledby="step-up-heading">
-            <h2 id="step-up-heading">Confirm it's you</h2>
+        <section aria-labelledby="@_headingId">
+            @* At the level the page gives: below a section's own h2, an h3. *@
+            @switch (HeadingLevel)
+            {
+                case 3:
+                    <h3 id="@_headingId">Confirm it's you</h3>
+                    break;
+                case 4:
+                    <h4 id="@_headingId">Confirm it's you</h4>
+                    break;
+                default:
+                    <h2 id="@_headingId">Confirm it's you</h2>
+                    break;
+            }
             <p class="hint">@(_model.AskForSecondFactor
                 ? "Enter your password and a code from your authenticator app to continue."
                 : "Enter your password to continue.")</p>
             <EditForm Model="_model" OnValidSubmit="ConfirmAsync" class="form">
                 <DataAnnotationsValidator />
                 <ServerValidation @ref="_server" />
+
+                @* For a password manager only: which account the password belongs to. Hidden by its attribute, never by a style. *@
+                <input type="text" autocomplete="username" value="@_userName" readonly hidden />
 
                 <label>
                     Password
@@ -81,6 +96,11 @@
     /// <summary>The alert when the API answered a pair and this browser could not take it.</summary>
     private const string HandOverFailed = "This browser could not be signed in again. Reload the page and try again.";
 
+    /// <summary>Each gate's heading has an id of its own, so two gates on one page never share one.</summary>
+    private static int s_headings;
+
+    private readonly string _headingId = NextHeadingId();
+    private string? _userName;
     private StepUpForm _model = new();
     private ServerValidation? _server;
     private InputText? _passwordField;
@@ -109,6 +129,10 @@
     /// <summary>Where the new session opens after the prompt: the page the gate stands on, put through <c>LoginRedirect.LocalReturnUrl</c>.</summary>
     [Parameter, EditorRequired]
     public string ReturnUrl { get; set; } = string.Empty;
+
+    /// <summary>The prompt heading's level: 2, the default, under the page's h1; 3 inside a section headed by an h2; at most 4.</summary>
+    [Parameter]
+    public int HeadingLevel { get; set; } = 2;
 
     /// <summary>The form the gate guards.</summary>
     [Parameter]
@@ -148,6 +172,8 @@
             return;
         }
 
+        _userName = state.User.Identity.Name;
+
         await CheckAsync();
     }
 
@@ -183,6 +209,8 @@
         _error = status.Error;
         _state = GateState.Unavailable;
     }
+
+    private static string NextHeadingId() => $"step-up-heading-{Interlocked.Increment(ref s_headings)}";
 
     private void ShowPrompt(bool askForSecondFactor)
     {
