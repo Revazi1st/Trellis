@@ -70,7 +70,8 @@ satisfies (*Recent authentication (step-up)*). Ports:
 - **Account lockout**: 5 failed sign-in attempts, wrong passwords or second-factor attempts, lock the
   account for 15 minutes (`Auth.AccountLockedOut` → 403). A successful sign-in resets the counter (for an
   account with an authenticator, its second step does, never the password alone: *Two-factor sign-in*),
-  and so does a password change or a re-authentication, whose wrong password counts like a failed sign-in
+  and so does a re-authentication (on such an account, by its code or recovery code) and a password
+  change on an account without an authenticator; a wrong password at either counts like a failed sign-in
   (*Password change*, *Recent authentication (step-up)*). This is per-account
   defense; the `auth` rate-limit policy (10/min per user/IP) is the per-source layer.
   Login answers 401 `Auth.InvalidCredentials` for an unknown e-mail and a wrong password alike,
@@ -161,7 +162,8 @@ satisfies (*Recent authentication (step-up)*). Ports:
   password and gets a new token pair. The current password is verified as at sign-in: a locked account
   answers 403 `Auth.AccountLockedOut` whatever is supplied, a wrong one answers 400
   `Auth.CurrentPasswordIncorrect` on `currentPassword` and counts toward lockout (the fifth locks the
-  account), a right one resets the count. A new password that breaks one of Identity's password rules
+  account), a right one resets the count on an account without an authenticator; on one with an
+  authenticator it gives nothing back, a changed password included: only a second factor does. A new password that breaks one of Identity's password rules
   answers 400 `Auth.PasswordRejected` on `newPassword` with one fixed sentence per rule, the sentences a
   registration answers ("The new password cannot be used." for a rule a project's own password validator
   adds); the current password is checked first, so the rules are told only to someone who knows it. On
@@ -237,8 +239,10 @@ An account without an authenticator ignores both members.
   checked too, and a right code there signs in.
 - **A code.** A code is good for its 30-second step and one either side, read from the host's
   `TimeProvider`. Each step is accepted once, through one conditional statement on the authenticator's
-  last accepted step, so a code seen and sent again, or sent twice at once, is refused, counted and
-  written as event 1120.
+  last accepted step, so a code seen and sent again is refused, counted and written as event 1120. Of
+  codes sent at the same instant, those that lose the race to count the attempt are not checked at all:
+  each is refused as a wrong code, adds no strike and is written as event 1115 (`checked: False`); one
+  that was counted and lost only the step to another is a replay, 1120.
 - **Recovery codes.** Turning the authenticator on answers ten recovery codes, five groups of five
   characters (117 bits), shown once and stored only as SHA-256 hashes. Each works once, in place of a code
   from the app, at sign-in or at re-authentication; event 1116 says how many are left. A new set
