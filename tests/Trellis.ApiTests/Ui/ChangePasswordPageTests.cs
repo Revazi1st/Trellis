@@ -311,7 +311,7 @@ public sealed partial class ChangePasswordPageTests
 
         string html = await host.CurrentHtmlAsync();
         host.Api.CountTo(ChangePasswordPath).ShouldBe(1);
-        html.ShouldContain("Confirm it's you", Case.Sensitive, "the gate's prompt is back");
+        WebUtility.HtmlDecode(html).ShouldContain("Confirm it's you", Case.Sensitive, "the gate's prompt is back");
         LabelledInput().Matches(html).Select(static match => AttributeOf(match.Groups["input"].Value, "autocomplete"))
             .ShouldBe(["current-password"], "the prompt asks for the password alone, and the change's three fields are gone");
         host.Navigation.Navigations.ShouldBeEmpty("the page stays where it is");

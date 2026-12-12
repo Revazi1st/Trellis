@@ -34,7 +34,7 @@ values and never a rule. Each colour is written once as a light and a dark value
 |---|---|---|
 | `--bg` | the page | `body`, the reconnect dialog's backdrop |
 | `--surface` | a raised panel: an input, a secondary button, a tinted callout's or pill's base, the host's error bar | `input`, `select`, `.secondary`, `.callout`, the status pills' tints, `#blazor-error-ui`, `#components-reconnect-modal` |
-| `--surface-2` | a second step up: the neutral status pill's fill, and a code span's or a table header's ground when a component takes one | `.pill` |
+| `--surface-2` | a second step up: the neutral status pill's fill, and a code span's or a table header's ground when a component takes one | `.pill`, `.secret` |
 | `--line` | the hairline: borders and table rules | `--hairline`, the filter pills, the status pill, the secondary button, the table rows |
 | `--ink` | body text | `body`, `input`, `select`, the brand, `.secondary`, `.pill`, the error bar, the reconnect dialog |
 | `--muted` | secondary text: labels, hints, the signed-in user, the pager's count | `.user`, `.hint`, `.label`, `.summary dt`, `.pager span` |
@@ -52,7 +52,7 @@ values and never a rule. Each colour is written once as a light and a dark value
 | Token | Role | Used by |
 |---|---|---|
 | `--font-sans` | the face of everything but code: the system stack | `body` |
-| `--font-mono` | code spans and request ids | `code` |
+| `--font-mono` | code spans and request ids | `code`, `.secret`, `.code-list` |
 | `--text-xs` | 12 px: uppercase labels | `.label` |
 | `--text-sm` | 14 px: hints, meta, form labels, the signed-in user, the pager's count, a status | `.hint`, `.user`, `.form label`, `.pager span`, `.validation-message`, `.filter`, `.pill`, `.theme-select` |
 | `--text-md` | 16 px: body | `body` |
@@ -70,16 +70,16 @@ values and never a rule. Each colour is written once as a light and a dark value
 | Token | Role | Used by |
 |---|---|---|
 | `--space-1` | 4 px | the gap inside a label, the filter pill's and the theme switch's vertical padding, a table cell's below the breakpoint |
-| `--space-2` | 8 px | cell padding, the gap between actions and filters, the status pill's and the theme switch's side padding |
-| `--space-3` | 12 px | the gap between form fields, the back link's margin, the gap between the reconnect dialog's parts |
+| `--space-2` | 8 px | cell padding, the gap between actions and filters, the status pill's and the theme switch's side padding, the secret's vertical padding |
+| `--space-3` | 12 px | the gap between form fields, the back link's margin, the gap between the reconnect dialog's parts, the secret's side padding |
 | `--space-4` | 16 px | the page's side gutter, the top bar's gap and padding, the gutter beside the reconnect dialog on a phone |
-| `--space-6` | 24 px | the content's vertical padding, a callout's side padding, the reconnect dialog's padding, the smallest target |
+| `--space-6` | 24 px | the content's vertical padding, a callout's side padding, the reconnect dialog's padding, the code list's column gap, the smallest target |
 | `--space-10` | 40 px | the error bar's room for its dismiss button |
-| `--radius-sm` | 6 px: inputs and buttons | `input`, `select`, `button` |
+| `--radius-sm` | 6 px: inputs and buttons | `input`, `select`, `button`, `.secret` |
 | `--radius-md` | 10 px: panels | `.callout`, `#components-reconnect-modal` |
 | `--radius-lg` | 16 px: a card wider than a form | a card, when a component takes one |
 | `--radius-pill` | a full round | `.filter`, `.pill` |
-| `--hairline` | the one-pixel line in `--line` | `.topbar`, `input`, `select`, `.grid th`, `.grid td`, `.filter`, `.pill`, `.secondary`, `#components-reconnect-modal` |
+| `--hairline` | the one-pixel line in `--line` | `.topbar`, `input`, `select`, `.grid th`, `.grid td`, `.filter`, `.pill`, `.secondary`, `.secret`, `#components-reconnect-modal` |
 | `--focus-ring` | the focus outline: two pixels of accent | `:focus-visible` |
 | `--focus-offset` | the gap between the outline and the element | `:focus-visible` |
 | `--page-width` | the measure of the page shell | `.page` |
@@ -267,7 +267,7 @@ sets its tone, `var(--tone)`, to a status colour, which draws the hairline and t
 The word is always in the pill: colour is never the only signal. An invoice's status maps in one
 helper the list and the detail page share: Paid is `.pill.success`, Voided `.pill.danger`, Draft and
 Issued the neutral `.pill`. A count that wants attention takes the same chip, `.pill.danger` above zero
-(the outbox's dead letters). A pill never wraps, in a table cell or a summary, at any width.
+(the outbox's dead letters), or at zero when none left is the trouble (the recovery codes left). A pill never wraps, in a table cell or a summary, at any width.
 
 ### Summary list
 
@@ -291,6 +291,28 @@ detail.
   <button class="danger" @onclick="VoidAsync">Void</button>
 </div>
 ```
+
+### Inline confirmation
+
+An action that reaches further than the page (turning a factor off, replacing the recovery codes) asks on
+the page itself, in place of the button that opened it, never in a browser dialog: a `.callout.danger`
+whose sentence says what the action does, then an `.actions` row with a `.danger` button that repeats
+the verb, "Yes, …", and a `.secondary` Cancel. Both buttons are described by the sentence
+(`aria-describedby`), and the focus moves to Cancel when it opens, so a stray Enter does nothing; a
+confirmation that asks for the password holds a `.form` with that field, focused instead, and the
+"Yes, …" button is its submit. Cancel puts back the button that opened it, with the focus.
+
+```html
+<div class="callout danger">
+  <p id="turn-off-warning">Turning two-factor sign-in off signs you out everywhere, this browser included, and removes your recovery codes.</p>
+  <div class="actions">
+    <button class="danger" aria-describedby="turn-off-warning">Yes, turn it off</button>
+    <button class="secondary" aria-describedby="turn-off-warning">Cancel</button>
+  </div>
+</div>
+```
+
+A failure of the action is the one `.error` alert inside the callout, above the row.
 
 ### Back link
 
@@ -454,6 +476,13 @@ draw the ring when the navigation was started from the keyboard, and Chromium af
 load too, because it takes focus that a script moves on a freshly loaded page for a keyboard's. Every
 control keeps its ring, and so does a heading put in the tab order (`tabindex="0"`), which a keyboard
 can land on.
+
+Within a page, a step or a confirmation that replaces the control the user pressed moves the focus to
+what replaced it, after the render that put it there (`Focus.MoveToAsync`, Services/, over
+`ElementReference.FocusAsync`, which works in every render mode and does nothing without a browser):
+its first field, or, when it has none, its heading, focusable by script only (`tabindex="-1"`); a
+cancelled confirmation gives the focus back to the control that opened it. Such a heading below the
+`h1` keeps its ring: it marks where the keyboard now is.
 
 ## Voice
 

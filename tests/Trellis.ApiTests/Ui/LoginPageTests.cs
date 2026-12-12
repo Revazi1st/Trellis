@@ -111,6 +111,9 @@ public sealed class LoginPageTests
         RenderedElement code = step.Where(static e => e.Name == "input" && e["autocomplete"] == "one-time-code")
             .ShouldHaveSingleItem("the step has one field for the authenticator's code");
         code["inputmode"].ShouldBe("numeric", "a phone shows its number pad for the code");
+        RenderedElement focused = (await page.FocusedAsync()).ShouldNotBeNull("the Sign in button has left the page: the focus moves to the step");
+        focused["autocomplete"].ShouldBe("one-time-code", "the focus is on the step's field");
+        focused["aria-describedby"].ShouldBe("second-step-hint", "which is described by the step's instruction");
         step.Where(static e => e.Name == "input" && e["type"] == "password").ShouldBeEmpty("the password is not asked for twice");
         step.Where(static e => e.Name == "label").Select(static e => e.Text.Trim()).ShouldContain(static text => text == "Authenticator code", "the field is labelled by what it asks for");
         Buttons(step).ShouldBe(["Verify", "Use a recovery code instead", "Back"], "the step's submit, then its two links");
@@ -150,6 +153,8 @@ public sealed class LoginPageTests
 
         RenderedElement[] first = await page.ElementsAsync(descend: true);
         first.Where(static e => e.Name == "input" && e["type"] == "password").ShouldHaveSingleItem("Back shows the password again");
+        (await page.FocusedAsync()).ShouldNotBeNull("the Back button has left the page: the focus moves to the first step")["autocomplete"]
+            .ShouldBe("username", "the first step's first field, the e-mail");
         Buttons(first).ShouldBe(["Sign in"]);
 
         await SubmitAsync(page, components, form => Type(form, ("Email", TypedEmail), ("Password", TypedPassword)));

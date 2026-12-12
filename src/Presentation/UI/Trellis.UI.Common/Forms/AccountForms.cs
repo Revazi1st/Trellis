@@ -57,21 +57,9 @@ public sealed class StepUpForm : IValidatableObject
     public bool UseRecoveryCode { get; set; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
-    {
-        if (!AskForSecondFactor)
-        {
-            yield break;
-        }
-
-        if (UseRecoveryCode && string.IsNullOrWhiteSpace(RecoveryCode))
-        {
-            yield return new ValidationResult("Enter a recovery code.", [nameof(RecoveryCode)]);
-        }
-        else if (!UseRecoveryCode && string.IsNullOrWhiteSpace(TwoFactorCode))
-        {
-            yield return new ValidationResult("Enter the code from your authenticator app.", [nameof(TwoFactorCode)]);
-        }
-    }
+        => AskForSecondFactor
+            ? SecondFactorProof.Validate(UseRecoveryCode, TwoFactorCode, nameof(TwoFactorCode), RecoveryCode, nameof(RecoveryCode))
+            : [];
 
     /// <summary>The request: the password, and exactly one of the code and the recovery code when the account has an authenticator.</summary>
     public ReauthenticateRequest ToRequest()
@@ -114,4 +102,26 @@ public sealed class NewRecoveryCodesForm
     public string Password { get; set; } = string.Empty;
 
     public RegenerateRecoveryCodesRequest ToRequest() => new(Password);
+}
+
+/// <summary>
+/// The second factor's proof as the sign-in's second step and the step-up prompt both ask for it: whichever of the
+/// authenticator's code and a recovery code the user chose must be there, said under that field.
+/// </summary>
+internal static class SecondFactorProof
+{
+    public static IEnumerable<ValidationResult> Validate(bool useRecoveryCode, string code, string codeMember, string recoveryCode, string recoveryCodeMember)
+    {
+        if (useRecoveryCode && string.IsNullOrWhiteSpace(recoveryCode))
+        {
+            return [new ValidationResult("Enter a recovery code.", [recoveryCodeMember])];
+        }
+
+        if (!useRecoveryCode && string.IsNullOrWhiteSpace(code))
+        {
+            return [new ValidationResult("Enter the code from your authenticator app.", [codeMember])];
+        }
+
+        return [];
+    }
 }

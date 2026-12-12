@@ -15,7 +15,7 @@
 
         <label>
             Email
-            <InputText @bind-Value="_model.Email" autocomplete="username" />
+            <InputText @ref="_emailField" @bind-Value="_model.Email" autocomplete="username" />
             <ValidationMessage For="() => _model.Email" />
         </label>
         <label>
@@ -49,19 +49,19 @@ else
 
         @if (_secondFactor.UseRecoveryCode)
         {
-            <p class="hint">Enter one of the recovery codes you saved when you turned on two-factor sign-in. Each works once.</p>
+            <p id="second-step-hint" class="hint">Enter one of the recovery codes you saved when you turned on two-factor sign-in. Each works once.</p>
             <label>
                 Recovery code
-                <InputText @bind-Value="_secondFactor.RecoveryCode" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <InputText @ref="_proofField" @bind-Value="_secondFactor.RecoveryCode" aria-describedby="second-step-hint" autocomplete="off" autocapitalize="characters" spellcheck="false" />
                 <ValidationMessage For="() => _secondFactor.RecoveryCode" />
             </label>
         }
         else
         {
-            <p class="hint">Enter the code your authenticator app shows for this account.</p>
+            <p id="second-step-hint" class="hint">Enter the code your authenticator app shows for this account.</p>
             <label>
                 Authenticator code
-                <InputText @bind-Value="_secondFactor.Code" autocomplete="one-time-code" inputmode="numeric" />
+                <InputText @ref="_proofField" @bind-Value="_secondFactor.Code" aria-describedby="second-step-hint" autocomplete="one-time-code" inputmode="numeric" />
                 <ValidationMessage For="() => _secondFactor.Code" />
             </label>
         }
@@ -72,10 +72,10 @@ else
         }
 
         <button type="submit" disabled="@_busy">@(_busy ? "Verifying…" : "Verify")</button>
-        <p class="actions">
+        <div class="actions">
             <button type="button" class="link-button" disabled="@_busy" @onclick="SwapProof">@(_secondFactor.UseRecoveryCode ? "Use a code from the app instead" : "Use a recovery code instead")</button>
             <button type="button" class="link-button" disabled="@_busy" @onclick="Back">Back</button>
-        </p>
+        </div>
     </EditForm>
 }
 
@@ -92,6 +92,9 @@ else
     private Step _step = Step.Password;
     private string? _error;
     private bool _busy;
+    private InputText? _emailField;
+    private InputText? _proofField;
+    private bool _focusStep;
 
     private enum Step
     {
@@ -127,6 +130,7 @@ else
             // The password was right and the account has an authenticator: the second step, with no error.
             _secondFactor = new();
             _step = Step.SecondFactor;
+            _focusStep = true;
             return;
         }
 
@@ -134,6 +138,7 @@ else
         {
             // The password no longer signs in (changed elsewhere, or the account locked meanwhile): back to it.
             _step = Step.Password;
+            _focusStep = true;
         }
         else if (_step == Step.SecondFactor)
         {
@@ -168,6 +173,18 @@ else
         _secondFactor = new();
         _step = Step.Password;
         _error = null;
+        _focusStep = true;
+    }
+
+    // A step that replaced the other one takes the focus to its first field: the button that was pressed has left the
+    // page. The swap between a code and a recovery code keeps its button, and the focus with it.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusStep)
+        {
+            _focusStep = false;
+            await Focus.MoveToAsync((_step == Step.Password ? _emailField : _proofField)?.Element);
+        }
     }
 
     private sealed class Credentials
@@ -190,15 +207,6 @@ else
         public bool UseRecoveryCode { get; init; }
 
         public IEnumerable<System.ComponentModel.DataAnnotations.ValidationResult> Validate(System.ComponentModel.DataAnnotations.ValidationContext validationContext)
-        {
-            if (UseRecoveryCode && string.IsNullOrWhiteSpace(RecoveryCode))
-            {
-                yield return new("Enter a recovery code.", [nameof(RecoveryCode)]);
-            }
-            else if (!UseRecoveryCode && string.IsNullOrWhiteSpace(Code))
-            {
-                yield return new("Enter the code from your authenticator app.", [nameof(Code)]);
-            }
-        }
+            => SecondFactorProof.Validate(UseRecoveryCode, Code, nameof(Code), RecoveryCode, nameof(RecoveryCode));
     }
 }

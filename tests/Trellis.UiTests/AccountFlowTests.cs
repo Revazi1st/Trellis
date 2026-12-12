@@ -43,7 +43,7 @@ public sealed class AccountFlowTests(AppHostFixture app)
 
         using IPlaywright playwright = await Playwright.CreateAsync();
         await using IBrowser browser = await playwright.Chromium.LaunchAsync(new() { Headless = true });
-        IBrowserContext context = await browser.NewContextAsync(new() { IgnoreHTTPSErrors = true });
+        await using IBrowserContext context = await browser.NewContextAsync(new() { IgnoreHTTPSErrors = true });
         // Before the first page, as ProofBrowser.NewPageAsync does: a kept page reads what the policy refused.
         await PolicyViolations.CollectOnAsync(context);
         IPage page = await context.NewPageAsync();
@@ -65,7 +65,7 @@ public sealed class AccountFlowTests(AppHostFixture app)
         await KeepAsync(page, "account");
 
         // Off.
-        await page.ClickAsync("main a:has-text('Manage')");
+        await page.ClickAsync("main dl.summary a:has-text('Manage')");
         await page.WaitForURLAsync("**/account/two-factor", new() { Timeout = 15_000 });
         ILocator setUp = page.GetByRole(AriaRole.Button, new() { Name = "Set up an authenticator app" });
         await setUp.WaitForAsync(new() { Timeout = 15_000 });
@@ -89,9 +89,11 @@ public sealed class AccountFlowTests(AppHostFixture app)
 
         // "I have saved them" hands the pair over: a new session, back on this page, which says the factor is on.
         await page.ClickAsync("main button:has-text('I have saved them')");
-        await page.WaitForURLAsync("**/account/two-factor", new() { Timeout = 15_000 });
+        await page.WaitForURLAsync("**/account/two-factor?on=1", new() { Timeout = 15_000 });
         await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
         await page.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).WaitForAsync(new() { Timeout = 15_000 });
+        await Assertions.Expect(page.Locator(".notifications"), "the page says the factor is on")
+            .ToContainTextAsync("Two-factor sign-in turned on.", new() { Timeout = 15_000 });
         await KeepAsync(page, "two-factor-on");
 
         // A sign-in now asks for a code in place, after the password (2 calls): the second code.
@@ -105,7 +107,7 @@ public sealed class AccountFlowTests(AppHostFixture app)
         // The password changes under the gate, which the sign-in with the code satisfies.
         await page.ClickAsync("header.topbar a.nav-link:has-text('Account')");
         await page.WaitForURLAsync("**/account", new() { Timeout = 15_000 });
-        await page.ClickAsync("main a:has-text('Change password')");
+        await page.ClickAsync("main dl.summary a:has-text('Change password')");
         await page.WaitForURLAsync("**/account/password", new() { Timeout = 15_000 });
         ILocator next = page.Locator("main input[autocomplete='new-password']");
         await next.First.WaitForAsync(new() { Timeout = 15_000 });
@@ -118,9 +120,9 @@ public sealed class AccountFlowTests(AppHostFixture app)
         // The two-factor page now asks first: the new password and a recovery code (no third code without a wait).
         await page.ClickAsync("main a.back");
         await page.WaitForURLAsync("**/account", new() { Timeout = 15_000 });
-        await page.ClickAsync("main a:has-text('Manage')");
+        await page.ClickAsync("main dl.summary a:has-text('Manage')");
         await page.WaitForURLAsync("**/account/two-factor", new() { Timeout = 15_000 });
-        ILocator prompt = page.Locator("main section[aria-labelledby='step-up-heading']");
+        ILocator prompt = page.Locator("main section").Filter(new() { Has = page.GetByRole(AriaRole.Heading, new() { Name = "Confirm it's you" }) });
         await prompt.WaitForAsync(new() { Timeout = 15_000 });
         await KeepAsync(page, "step-up-prompt");
         await prompt.Locator("input[type='password']").FillAsync(SecondPassword);
@@ -148,14 +150,14 @@ public sealed class AccountFlowTests(AppHostFixture app)
         await SignOutAsync(page);
         await PasswordStepAsync(page, web, email, SecondPassword);
         await page.ClickAsync("main button:has-text('Use a recovery code instead')");
-        await page.GetByLabel("Recovery code").FillAsync(secondCodes[0]);
+        await page.Locator("main").GetByLabel("Recovery code").FillAsync(secondCodes[0]);
         await page.ClickAsync("main button:has-text('Verify')");
         await page.WaitForURLAsync("**/invoices", new() { Timeout = 15_000 });
 
         // Turned off: the session ends with it.
         await page.ClickAsync("header.topbar a.nav-link:has-text('Account')");
         await page.WaitForURLAsync("**/account", new() { Timeout = 15_000 });
-        await page.ClickAsync("main a:has-text('Manage')");
+        await page.ClickAsync("main dl.summary a:has-text('Manage')");
         await page.WaitForURLAsync("**/account/two-factor", new() { Timeout = 15_000 });
         await page.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync(new() { Timeout = 15_000 });
         await page.ClickAsync("main button:has-text('Yes, turn it off')");

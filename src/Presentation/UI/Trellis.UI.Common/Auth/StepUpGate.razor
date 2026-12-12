@@ -14,8 +14,20 @@
         break;
 
     case GateState.Prompt:
-        <section aria-labelledby="step-up-heading">
-            <h2 id="step-up-heading">Confirm it's you</h2>
+        <section aria-labelledby="@_headingId">
+            @* At the level the page gives: below a section's own h2, an h3. *@
+            @switch (HeadingLevel)
+            {
+                case 3:
+                    <h3 id="@_headingId">Confirm it's you</h3>
+                    break;
+                case 4:
+                    <h4 id="@_headingId">Confirm it's you</h4>
+                    break;
+                default:
+                    <h2 id="@_headingId">Confirm it's you</h2>
+                    break;
+            }
             <p class="hint">@(_model.AskForSecondFactor
                 ? "Enter your password and a code from your authenticator app to continue."
                 : "Enter your password to continue.")</p>
@@ -23,9 +35,12 @@
                 <DataAnnotationsValidator />
                 <ServerValidation @ref="_server" />
 
+                @* For a password manager only: which account the password belongs to. Hidden by its attribute, never by a style. *@
+                <input type="text" autocomplete="username" value="@_userName" readonly hidden />
+
                 <label>
                     Password
-                    <InputText type="password" @bind-Value="_model.Password" autocomplete="current-password" />
+                    <InputText @ref="_passwordField" type="password" @bind-Value="_model.Password" autocomplete="current-password" />
                     <ValidationMessage For="() => _model.Password" />
                 </label>
                 @if (_model.AskForSecondFactor)
@@ -81,8 +96,19 @@
     /// <summary>The alert when the API answered a pair and this browser could not take it.</summary>
     private const string HandOverFailed = "This browser could not be signed in again. Reload the page and try again.";
 
+    /// <summary>Each gate's heading has an id of its own, so two gates on one page never share one.</summary>
+    private static int s_headings;
+
+    private readonly string _headingId = NextHeadingId();
+    private string? _userName;
     private StepUpForm _model = new();
     private ServerValidation? _server;
+    private InputText? _passwordField;
+    private bool _focusPassword;
+
+    // The account's factors as the last status named them: a gate that opened satisfied still asks an account with an
+    // authenticator for its code when a page calls Require().
+    private bool _hasAuthenticator;
     private GateState _state = GateState.Checking;
     private string? _error;
     private bool _busy;
@@ -104,6 +130,10 @@
     [Parameter, EditorRequired]
     public string ReturnUrl { get; set; } = string.Empty;
 
+    /// <summary>The prompt heading's level: 2, the default, under the page's h1; 3 inside a section headed by an h2; at most 4.</summary>
+    [Parameter]
+    public int HeadingLevel { get; set; } = 2;
+
     /// <summary>The form the gate guards.</summary>
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
@@ -111,11 +141,24 @@
     /// <summary>
     /// Shows the prompt in place of the content: a page calls it when its submit is refused with
     /// <c>Auth.StepUpRequired</c> (the window ran out while the form was open). What was typed into the form is lost.
+    /// The prompt's alert says why it is back, and the focus moves to its password field: the button the user pressed
+    /// has left the page.
     /// </summary>
     public void Require()
     {
-        ShowPrompt(_model.AskForSecondFactor);
+        ShowPrompt(_hasAuthenticator);
+        _error = ApiResponses.StepUpRequired;
+        _focusPassword = true;
         StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusPassword && _state == GateState.Prompt)
+        {
+            _focusPassword = false;
+            await Focus.MoveToAsync(_passwordField?.Element);
+        }
     }
 
     protected override async Task OnInitializedAsync()
@@ -129,6 +172,8 @@
             return;
         }
 
+        _userName = state.User.Identity.Name;
+
         await CheckAsync();
     }
 
@@ -139,6 +184,7 @@
 
         if (status is { IsSuccess: true, Value: { } answer })
         {
+            _hasAuthenticator = answer.Factors.Contains(Totp, StringComparer.Ordinal);
             bool satisfied = Requirement == StepUpNeed.RecentSignIn ? answer.RecentSignIn : answer.SecondFactorIfEnrolled;
             if (satisfied)
             {
@@ -146,7 +192,7 @@
             }
             else
             {
-                ShowPrompt(answer.Factors.Contains(Totp, StringComparer.Ordinal));
+                ShowPrompt(_hasAuthenticator);
             }
 
             return;
@@ -163,6 +209,8 @@
         _error = status.Error;
         _state = GateState.Unavailable;
     }
+
+    private static string NextHeadingId() => $"step-up-heading-{Interlocked.Increment(ref s_headings)}";
 
     private void ShowPrompt(bool askForSecondFactor)
     {
