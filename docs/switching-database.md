@@ -125,6 +125,8 @@ outside C#, the connection strings, and the behaviour to prove again. The files 
 - `tests/Trellis.IntegrationTests/DatabaseFixture.cs`: Respawn's adapter and the schema it empties.
 - `tests/Trellis.IntegrationTests/OutboxRetryTests.Runbook.cs`: runs the runbook's re-drive statement
   as `docs/deployment.md` prints it.
+- `tests/Trellis.IntegrationTests/TwoFactorTests.Runbook.cs`: runs the operator's reset of a second
+  factor as `docs/deployment.md` prints it.
 - `tests/TestSupport/AppHost/AppHostTestingExtensions.cs`: swaps the AppHost's database server for a
   throwaway one, found by its resource name.
 - `tests/Trellis.ApiTests/ThrowawayDatabaseTests.cs`: pins that swap against an AppHost model with the
@@ -241,6 +243,9 @@ The other test files on the list, each with what changes there:
   version `Directory.Packages.props` pins.
 - `tests/Trellis.IntegrationTests/OutboxRetryTests.Runbook.cs`: the re-drive statement, which stays the
   runbook's text in [deployment.md](deployment.md#outbox-operations); the two change together.
+- `tests/Trellis.IntegrationTests/TwoFactorTests.Runbook.cs`: the statements of the second-factor reset
+  (`gen_random_uuid()`, the quoted identifiers), which stay the text of
+  [deployment.md](deployment.md#resetting-a-users-second-factor); the two change together.
 - `tests/TestSupport/AppHost/AppHostTestingExtensions.cs` and `tests/Trellis.ApiTests/ThrowawayDatabaseTests.cs`:
   the Aspire test's throwaway database server, found by its resource name (`ServiceNames.Postgres`);
   `ThrowawayDatabaseTests` also declares the server with `AddPostgres`.
@@ -274,6 +279,8 @@ Each item names its test and claims nothing about another engine.
   (`ProblemDetailsContractTests` for a body, `EndpointContractTests` for a query string,
   `EndpointMetadataTests` for a path). What another engine does is not known here, and the 400 can stay.
 - The runbook's SQL in [deployment.md](deployment.md#outbox-operations) and the test that runs it.
+- The second-factor reset in [deployment.md](deployment.md#resetting-a-users-second-factor) and the test
+  that runs it: `gen_random_uuid()` is PostgreSQL's, and so is the error an aborted transaction answers.
 
 ## What is not known
 
