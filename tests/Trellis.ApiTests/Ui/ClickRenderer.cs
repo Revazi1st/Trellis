@@ -30,16 +30,24 @@ internal sealed class ClickRenderer(IServiceProvider services)
     /// <summary>Each batch's edits in order, one line each (<c>UpdateText 'Invoice paid.'</c>); an empty batch changed nothing in the DOM.</summary>
     public IReadOnlyList<IReadOnlyList<string>> Batches => [.. _batches];
 
-    /// <summary>Renders <typeparamref name="TComponent"/> as this renderer's one root and waits for its loads.</summary>
-    public Task RenderAsync<TComponent>()
+    /// <summary>
+    /// Renders <typeparamref name="TComponent"/> as this renderer's one root, with <paramref name="parameters"/> when
+    /// given (a gate's requirement and its content), and waits for its loads.
+    /// </summary>
+    public Task RenderAsync<TComponent>(IDictionary<string, object?>? parameters = null)
         where TComponent : IComponent
         => Dispatcher.InvokeAsync(async () =>
         {
             _root.ShouldBeNull("a click renderer renders one component");
-            int root = AssignRootComponentId(InstantiateComponent(typeof(TComponent)));
+            IComponent component = InstantiateComponent(typeof(TComponent));
+            int root = AssignRootComponentId(component);
             _root = root;
-            await RenderRootComponentAsync(root);
+            Root = component;
+            await RenderRootComponentAsync(root, parameters is null ? ParameterView.Empty : ParameterView.FromDictionary(parameters));
         });
+
+    /// <summary>The component <see cref="RenderAsync{TComponent}"/> rendered, for a fact that calls one of its public members.</summary>
+    public IComponent? Root { get; private set; }
 
     /// <summary>
     /// The root component's elements as they stand now, in document order. A child component's are its own, unless
