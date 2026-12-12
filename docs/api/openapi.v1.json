@@ -2256,8 +2256,21 @@
           },
           "password": {
             "type": "string"
+          },
+          "twoFactorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recoveryCode": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
-        }
+        },
+        "description": "A sign-in. An account with an authenticator also sends one of its codes or one unused recovery code; an account\nwithout one sends neither."
       },
       "LogoutRequest": {
         "required": [
@@ -2516,9 +2529,21 @@
         "properties": {
           "password": {
             "type": "string"
+          },
+          "twoFactorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recoveryCode": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
-        "description": "The signed-in caller's password, sent again to satisfy step-up."
+        "description": "The signed-in caller's password, sent again to satisfy step-up, with a code from the authenticator or one unused\nrecovery code when the account has an authenticator."
       },
       "RefreshRequest": {
         "required": [

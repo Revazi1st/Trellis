@@ -25,6 +25,7 @@
        the application needs fails. -->
   <ItemGroup>
     <Compile Include="..\TestSupport\AppHost\AppHostTestingExtensions.cs" Link="TestSupport\AppHost\AppHostTestingExtensions.cs" />
+    <Compile Include="..\TestSupport\Totp\TestTotp.cs" Link="TestSupport\Totp\TestTotp.cs" />
   </ItemGroup>
 
 </Project>
