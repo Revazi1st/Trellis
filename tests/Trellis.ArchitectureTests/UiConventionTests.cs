@@ -6,7 +6,7 @@ using Xunit;
 namespace Trellis.ArchitectureTests;
 
 /// <summary>
-/// Six UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c>, <c>.cs</c> and <c>.js</c>
+/// Eight UI rules (.claude/rules/ui.md) held by source scan over the <c>.razor</c>, <c>.cs</c> and <c>.js</c>
 /// files under <c>src/Presentation/UI</c>, and two about the browser tests under <c>tests/</c>:
 /// <list type="bullet">
 /// <item>no endpoint <c>[Authorize]</c>: the web host's cookie names a session and authenticates nobody, and the
@@ -28,13 +28,18 @@ namespace Trellis.ArchitectureTests;
 /// <item>a page starts and ends a session through <c>ISessionHost</c>: no page or layout names
 /// <c>TokenAuthenticationStateProvider</c> or <c>ITokenStore</c>, or calls <c>SignInAsync</c>, <c>SignOutAsync</c> or
 /// <c>SetTokensAsync</c>, because on the web a session starts with a form post;</item>
+/// <item>no persisted state beside a credential: a file that takes a password, a one-time code, recovery codes, an
+/// authenticator key or a passkey names none of the three persisted-state words (spec-3 D35);</item>
+/// <item>a Razor file of UI.Common that calls a step-up endpoint renders <c>&lt;StepUpGate</c>, so the form asks
+/// for a recent sign-in before it is shown (spec-3 D32);</item>
 /// <item>no browser test switches the policy off or adds a style element of its own: the proof is of the
 /// policy the host sends;</item>
 /// <item>no browser test sets a password while it holds the seeded administrator's: a test that fills a
 /// new-password field works on an account it registered itself.</item>
 /// </list>
 /// Each fact has a positive control below it. The UI scans read <c>src/</c> only, so their controls' rows are
-/// written out whole; the browser-test scans read <c>tests/</c>, this file included, so their controls
+/// written out whole, but for the credential scan's, whose forbidden words are assembled from two literals as the
+/// spec asks; the browser-test scans read <c>tests/</c>, this file included, so their controls
 /// assemble each forbidden word from two literals. A deliberate exception goes on the fact's allowlist,
 /// keyed by repository-relative path, with its reason; an entry the scan no longer needs fails it.
 /// </summary>
@@ -72,6 +77,12 @@ public sealed partial class UiConventionTests
 
     /// <summary>Session files that may name persisted component state, each with its reason. Empty on purpose.</summary>
     private static readonly Dictionary<string, string> PersistedStateAllowlist = new(StringComparer.Ordinal);
+
+    /// <summary>UI files that may persist component state beside a credential, each with its reason. Empty on purpose.</summary>
+    private static readonly Dictionary<string, string> CredentialStateAllowlist = new(StringComparer.Ordinal);
+
+    /// <summary>Razor files that may call a step-up endpoint outside the gate, each with its reason. Empty on purpose.</summary>
+    private static readonly Dictionary<string, string> StepUpGateAllowlist = new(StringComparer.Ordinal);
 
     /// <summary>Pages and layouts that may hold the token pair themselves, each with its reason. Empty on purpose: a page goes through ISessionHost.</summary>
     private static readonly Dictionary<string, string> SessionBypassAllowlist = new(StringComparer.Ordinal);
@@ -246,6 +257,64 @@ public sealed partial class UiConventionTests
         => PersistedStateIn(new SourceFile($"{UiDirectory}/{path}", code)).Any().ShouldBe(flagged);
 
     [Fact]
+    public void No_page_that_takes_a_credential_persists_state()
+    {
+        List<SourceFile> files = UiFiles.Value;
+
+        files.Where(static file => TakesACredential(file.Code)).ShouldNotBeEmpty(
+            $"the scan found no file under {UiDirectory} that takes a password or a code; is the repository root right?");
+        SourceScan.StaleEntries(files, CredentialStateAllowlist, PersistedBesideACredentialIn).ShouldBeEmpty();
+        SourceScan.Violations(files, CredentialStateAllowlist, PersistedBesideACredentialIn).ShouldBeEmpty(
+            "a page that takes a password, a code, recovery codes or an authenticator key persists nothing: persisted state is "
+            + "written into the page, and into the browser's storage when a circuit is paused (spec-3 D35; ui.md)");
+    }
+
+    /// <summary>
+    /// Positive control for the credential scan, each row read as the scan reads its file (comments stripped): a page
+    /// with a password input and the attribute, a component naming recovery codes and the state service, a code field
+    /// and the registration are found; the invoice page's own persisted state, and a comment, are not.
+    /// </summary>
+    [Theory]
+    [InlineData("Pages/Planted.razor", "<InputText type=\"pass" + "word\" @bind-Value=\"_model.Password\" />\n@code { [Persistent" + "State] public string? Typed { get; set; } }", true)]
+    [InlineData("Auth/Planted.cs", "public IReadOnlyList<string> Recovery" + "Codes { get; set; } = [];\npublic Planted(Persistent" + "ComponentState state) => _state = state;", true)]
+    [InlineData("Pages/Planted.razor", "<InputText autocomplete=\"one-time-" + "code\" @bind-Value=\"_model.Code\" />\n@code { [Parameter, Persistent" + "State] public string? Code { get; set; } }", true)]
+    [InlineData("Pages/Planted.razor", "<p class=\"secret\">@_setup.Shared" + "Key</p>\n@code { protected override void OnInitialized() => Register" + "PersistentService(); }", true)]
+    [InlineData("Pages/Planted.razor", "@code { [Persistent" + "State] public Invoice? Invoice { get; set; } }", false)]
+    [InlineData("Pages/Planted.razor", "@* Nothing of this page is [Persistent" + "State]: it takes a password. *@\n<InputText type=\"pass" + "word\" @bind-Value=\"_model.Password\" />", false)]
+    public void The_scan_flags_persisted_state_beside_a_credential(string path, string code, bool flagged)
+        => PersistedBesideACredentialIn(AsScanned($"{UiDirectory}/Trellis.UI.Common/{path}", code)).Any().ShouldBe(flagged);
+
+    [Fact]
+    public void A_page_that_calls_a_step_up_endpoint_sits_in_the_gate()
+    {
+        List<SourceFile> files = UiFiles.Value;
+
+        // Positive control on the real tree (spec-3 F13): the password page calls its endpoint, inside the gate.
+        SourceFile passwordPage = files.SingleOrDefault(static file => file.RelativePath.EndsWith("/Pages/ChangePassword.razor", StringComparison.Ordinal))
+            .ShouldNotBeNull($"the scan found no ChangePassword.razor under {UiDirectory}; is the repository root right?");
+        StepUpCall().IsMatch(passwordPage.Code).ShouldBeTrue("the password page calls a step-up endpoint, so the scan has something to read");
+        StepUpCallsOutsideTheGateIn(passwordPage).ShouldBeEmpty("the password page calls it inside the gate");
+
+        SourceScan.StaleEntries(files, StepUpGateAllowlist, StepUpCallsOutsideTheGateIn).ShouldBeEmpty();
+        SourceScan.Violations(files, StepUpGateAllowlist, StepUpCallsOutsideTheGateIn).ShouldBeEmpty(
+            "a page that calls an endpoint which needs a recent sign-in puts its form inside <StepUpGate>, and calls the gate's "
+            + "Require() when the API still answers Auth.StepUpRequired (spec-3 D32; ui.md)");
+    }
+
+    /// <summary>
+    /// Positive control for the gate scan: a page that signs out everywhere, or turns off the factor, with no gate is
+    /// found; the same call inside a gate, a page that calls none, and a component outside UI.Common are not.
+    /// </summary>
+    [Theory]
+    [InlineData("Trellis.UI.Common/Pages/Planted.razor", "<button @onclick=\"GoAsync\">Go</button>\n@code { private Task GoAsync() => AccountApi.RevokeSessionsAsync(); }", true)]
+    [InlineData("Trellis.UI.Common/Pages/Planted.razor", "@code { private async Task OffAsync() => await AccountApi.DisableTwoFactorAsync(); }", true)]
+    [InlineData("Trellis.UI.Common/Pages/Planted.razor", "<StepUpGate Requirement=\"StepUpNeed.RecentSignIn\" ReturnUrl=\"account\"><button @onclick=\"GoAsync\">Go</button></StepUpGate>\n@code { private Task GoAsync() => AccountApi.RevokeSessionsAsync(); }", false)]
+    [InlineData("Trellis.UI.Common/Pages/Planted.razor", "@code { private Task LoadAsync() => AccountApi.GetTwoFactorAsync(); }", false)]
+    [InlineData("Trellis.UI.Web/Planted.razor", "@code { private Task GoAsync() => AccountApi.RevokeSessionsAsync(); }", false)]
+    public void The_scan_flags_a_step_up_call_outside_the_gate(string path, string code, bool flagged)
+        => StepUpCallsOutsideTheGateIn(AsScanned($"{UiDirectory}/{path}", code)).Any().ShouldBe(flagged);
+
+    [Fact]
     public void Pages_start_and_end_a_session_through_the_session_host()
     {
         List<SourceFile> files = UiFiles.Value;
@@ -349,6 +418,27 @@ public sealed partial class UiConventionTests
     /// <summary>A page or a layout: the files that render, which reach the API only through a typed client.</summary>
     private static bool IsPageOrLayout(string path)
         => path.Contains("/Pages/", StringComparison.Ordinal) || path.Contains("/Layout/", StringComparison.Ordinal);
+
+    /// <summary>A row of a positive control, read as the scan reads a file of its kind: comments stripped.</summary>
+    private static SourceFile AsScanned(string path, string code)
+        => new(path, IsRazor(path) ? RepositorySource.StripMarkupComments(code) : RepositorySource.StripComments(code));
+
+    /// <summary>The words of a file that takes a credential: a password input, a one-time code, recovery codes, an authenticator key, a passkey.</summary>
+    private static readonly string[] CredentialWords = ["type=\"password\"", "autocomplete=\"one-time-code\"", "RecoveryCodes", "SharedKey", "IPasskeyBrowser"];
+
+    private static bool TakesACredential(string code) => CredentialWords.Any(word => code.Contains(word, StringComparison.Ordinal));
+
+    /// <summary>In a file that takes a credential, each place it names persisted component state.</summary>
+    private static IEnumerable<int> PersistedBesideACredentialIn(SourceFile file)
+        => TakesACredential(file.Code) ? PersistedState().Matches(file.Code).Select(static m => m.Index) : [];
+
+    /// <summary>In a Razor file of UI.Common that renders no <c>&lt;StepUpGate</c>, each call of a step-up member.</summary>
+    private static IEnumerable<int> StepUpCallsOutsideTheGateIn(SourceFile file)
+        => IsRazor(file.RelativePath)
+            && file.RelativePath.Contains("/Trellis.UI.Common/", StringComparison.Ordinal)
+            && !file.Code.Contains("<StepUpGate", StringComparison.Ordinal)
+            ? StepUpCall().Matches(file.Code).Select(static m => m.Index)
+            : [];
 
     private static IEnumerable<int> EndpointAuthorizesIn(SourceFile file) => EndpointAuthorize().Matches(file.Code).Select(static m => m.Index);
 
@@ -469,6 +559,15 @@ public sealed partial class UiConventionTests
         @"[\[,]\s*(?:global::)?(?:\w+\.)*PersistentState(?:Attribute)?\b|\bPersistentComponentState\b|\bRegisterPersistentService\b",
         RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex PersistedState();
+
+    /// <summary>
+    /// A call, on something, of a member of <c>IAccountApiClient</c> whose endpoint answers <c>Auth.StepUpRequired</c>:
+    /// B's copy of the spec's D16 table. A member added to that table is added here.
+    /// </summary>
+    [GeneratedRegex(
+        @"\.\s*(?:RevokeSessionsAsync|ChangePasswordAsync|SetUpTwoFactorAsync|ConfirmTwoFactorAsync|RegenerateRecoveryCodesAsync|DisableTwoFactorAsync)\s*\(",
+        RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex StepUpCall();
 
     /// <summary>The token provider or the store named, or a sign-in, a sign-out or a store write called on something.</summary>
     [GeneratedRegex(
