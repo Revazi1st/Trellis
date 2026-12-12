@@ -107,7 +107,7 @@
                         }
 
                         <div class="actions">
-                            <button type="submit" disabled="@_busy">@(_busy ? "Making new codes…" : "Yes, make new codes")</button>
+                            <button type="submit" class="danger" disabled="@_busy">@(_busy ? "Making new codes…" : "Yes, make new codes")</button>
                             <button type="button" class="secondary" disabled="@_busy" @onclick="Cancel">Cancel</button>
                         </div>
                     </EditForm>
