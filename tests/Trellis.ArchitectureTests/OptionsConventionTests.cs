@@ -4,11 +4,16 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Shouldly;
+using Trellis.Application;
+using Trellis.Application.Abstractions;
+using Trellis.Infrastructure;
 using Trellis.Infrastructure.Email;
+using Trellis.Persistence;
 using Trellis.ServiceDefaults;
 using Xunit;
 
@@ -23,6 +28,9 @@ namespace Trellis.ArchitectureTests;
 public sealed partial class OptionsConventionTests
 {
     private const string SigningKey = "architecture-tests-signing-key-0123456789abcdef";
+
+    /// <summary>A protection key of 40 characters, built at run time: no literal here reads as a key.</summary>
+    private static readonly string SecondFactorKey = string.Concat("architecture-tests-second-factor-", new string('k', 7));
 
     /// <summary>
     /// The files under <c>src/</c> and <c>tools/</c> that may state a limit with <c>RangeAttribute</c> and a type
@@ -156,6 +164,13 @@ public sealed partial class OptionsConventionTests
     [InlineData("Telemetry", "SlowUseCaseThreshold", "1.00:00:00")]
     [InlineData("Authentication", "StepUpMinutes", "0")]
     [InlineData("Authentication", "StepUpMinutes", "1441")]
+    // A protection key of 31 characters: only the rule beside the binding refuses it.
+    [InlineData("Authentication:SecondFactor", "ProtectionKeys:0", "0123456789012345678901234567890",
+        "Authentication:SecondFactor:ProtectionKeys: every key must be 32 characters or more.")]
+    [InlineData("Authentication:SecondFactor", "Issuer", "Trellis:Accounts", "Authentication:SecondFactor:Issuer must not contain a colon.")]
+    // Role names are case-sensitive: the catalogue's role is Administrator.
+    [InlineData("Authentication:SecondFactor", "RequiredForRoles:0", "administrator",
+        "Authentication:SecondFactor:RequiredForRoles names a role that is not in the role catalogue")]
     public async Task An_out_of_range_setting_stops_the_api_at_boot_naming_the_key(string section, string key, string value, string? expected = null)
     {
         await using BuiltHost host = BuiltHost.Of(typeof(Program).Assembly, [.. ValidArguments(), $"--{section}:{key}={value}"]);
@@ -164,6 +179,85 @@ public sealed partial class OptionsConventionTests
             () => host.Services.GetRequiredService<IStartupValidator>().Validate());
 
         exception.Message.ShouldContain(expected ?? $"{section}:{key}");
+    }
+
+    /// <summary>
+    /// The protection key of the second factor is required: an API with none refuses to boot, naming the key, as it does
+    /// without a signing key (a host that could enrol would otherwise have nothing to protect the secrets with).
+    /// </summary>
+    [Fact]
+    public async Task An_api_without_a_second_factor_protection_key_stops_at_boot_naming_the_key()
+    {
+        string[] withoutTheKey = [.. ValidArguments().Where(static argument => !argument.StartsWith("--Authentication:SecondFactor:", StringComparison.Ordinal))];
+        await using BuiltHost host = BuiltHost.Of(typeof(Program).Assembly, withoutTheKey);
+
+        OptionsValidationException exception = Should.Throw<OptionsValidationException>(
+            () => host.Services.GetRequiredService<IStartupValidator>().Validate());
+
+        exception.Message.ShouldContain("Authentication:SecondFactor:ProtectionKeys needs at least one key.");
+    }
+
+    /// <summary>The control of the role row above: a role of the catalogue, spelled as it is there, boots.</summary>
+    [Fact]
+    public async Task A_role_of_the_catalogue_may_require_a_second_factor()
+    {
+        await using BuiltHost host = BuiltHost.Of(
+            typeof(Program).Assembly, [.. ValidArguments(), "--Authentication:SecondFactor:RequiredForRoles:0=Administrator"]);
+
+        Should.NotThrow(() => host.Services.GetRequiredService<IStartupValidator>().Validate());
+    }
+
+    /// <summary>
+    /// What every host must be able to construct (spec 9.6.4): the migration job, which the AppHost starts in Development,
+    /// validates its whole container when it is built, and it binds no authentication section of its own beyond the
+    /// placeholder signing key. So a service <c>IdentityService</c> takes must be registered where <c>IdentityService</c> is
+    /// (<c>AddPersistence</c>), never by a call only the API makes (<c>AddSecondFactor</c>). The job's three calls, with its
+    /// stand-in for the caller and an empty configuration, are built here with <c>ValidateOnBuild</c> and
+    /// <c>ValidateScopes</c>, as the Development host builds them; the fact beside it holds the job's <c>Program.cs</c> to
+    /// exactly those calls. (The job's real <c>Program</c> is not built here: a reference to it would put its
+    /// <c>appsettings.json</c> in place of the API's in this project's output, which every boot row above reads.)
+    /// </summary>
+    [Fact]
+    public async Task The_migration_job_builds_its_container_in_Development_with_no_authentication_setting()
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [$"ConnectionStrings:{ServiceNames.Database}"] = "Host=localhost;Database=architecture_tests",
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddSingleton(configuration);
+        services.AddLogging();
+        services.AddMetrics();
+        services.AddApplication();
+        services.AddInfrastructure(configuration);
+        services.AddSingleton<ICurrentUser, StandInCurrentUser>();
+#if (UseMultitenancy)
+        services.AddSingleton<ITenantContext, SystemTenantContext>();
+#endif
+        services.AddPersistence(configuration.GetConnectionString(ServiceNames.Database)!);
+
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        scope.ServiceProvider.GetRequiredService<IIdentityService>().ShouldNotBeNull();
+    }
+
+    /// <summary>
+    /// The fact above builds the job's registrations as this list names them; this one holds the job to the list: of the
+    /// calls that register a ring or a host's services, <c>tools/Trellis.MigrationService/Program.cs</c> makes exactly
+    /// these, in this order, and none that only the API makes.
+    /// </summary>
+    [Fact]
+    public void The_migration_job_registers_the_application_the_infrastructure_and_the_persistence_and_nothing_of_the_api()
+    {
+        string program = File.ReadAllText(Path.Combine(RepositorySource.Root.FullName, "tools", "Trellis.MigrationService", "Program.cs"));
+
+        HostRegistration().Matches(program).Select(static match => match.Groups["name"].Value)
+            .ShouldBe(["AddApplication", "AddInfrastructure", "AddPersistence"]);
     }
 
     /// <summary>
@@ -305,6 +399,7 @@ public sealed partial class OptionsConventionTests
         $"--ConnectionStrings:{ServiceNames.Cache}=localhost:6379",
 #endif
         $"--Authentication:SigningKey={SigningKey}",
+        $"--Authentication:SecondFactor:ProtectionKeys:0={SecondFactorKey}",
     ];
 
     /// <summary>The valid arguments plus a valid relay, selected: a row then breaks one setting.</summary>
@@ -315,6 +410,9 @@ public sealed partial class OptionsConventionTests
         "--Email:Smtp:Host=smtp.example.com",
         "--Email:Smtp:FromAddress=billing@example.com",
     ];
+
+    [GeneratedRegex(@"\.Services\.(?<name>Add(?:Application|Infrastructure|Persistence|OutboundIntegrations|SecondFactor|Passkeys|OutboxProcessing|DataRetention|ApiCommon|ApiAuthentication))\(", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex HostRegistration();
 
     [GeneratedRegex(@"\bclass\s+(?<name>\w+Options)\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex OptionsClassDeclaration();
@@ -328,6 +426,16 @@ public sealed partial class OptionsConventionTests
     /// </summary>
     [GeneratedRegex(@"\bRange(?:Attribute)?\s*\([^()]*?\btypeof\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TypedRange();
+
+    /// <summary>The migration job's caller: nobody, as its own stand-in says.</summary>
+    private sealed class StandInCurrentUser : ICurrentUser
+    {
+        public Guid? UserId => null;
+
+        public string? UserName => "system";
+
+        public CurrentSession? Session => null;
+    }
 
     /// <summary>
     /// An application's real host — its own <c>Program</c>, its own registrations, its own configuration —

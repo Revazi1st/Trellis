@@ -320,7 +320,8 @@ jobs:
 
       # Production (nothing sets ASPNETCORE_ENVIRONMENT, as in a real deploy) with the API's required
       # settings from docs/deployment.md and nothing else. Every NAME__KEY variable of this step's
-      # env goes to the container; the signing key is generated here, so no key is ever committed.
+      # env goes to the container; the signing key and the second-factor protection key are generated here, so no key is
+      # ever committed.
       - name: Start the API (api image)
         env:
           ConnectionStrings__trellis-db: ${{ env.SMOKE_DB }}
@@ -331,6 +332,7 @@ jobs:
 ##endif
         run: |
           printf 'Authentication__SigningKey=%s\n' "$(openssl rand -hex 32)" > "$RUNNER_TEMP/api.env"
+          printf 'Authentication__SecondFactor__ProtectionKeys__0=%s\n' "$(openssl rand -hex 32)" >> "$RUNNER_TEMP/api.env"
           env | grep -E '^[A-Za-z][A-Za-z0-9]*__' >> "$RUNNER_TEMP/api.env"
           docker run -d --name smoke-api --network "$SMOKE_NETWORK" -p 8080:8080 \
             --env-file "$RUNNER_TEMP/api.env" smoke/api:ci
