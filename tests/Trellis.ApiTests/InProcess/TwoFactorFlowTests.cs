@@ -40,7 +40,9 @@ public sealed class TwoFactorFlowTests(TwoFactorFlowTests.Factory factory) : ICl
         HttpResponseMessage first = await LoginAsync(account.Email, Password, ct);
         first.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         (await ProblemAsync(first, ct)).Code.ShouldBe("Auth.SecondFactorRequired");
-        (await first.Content.ReadAsStringAsync(ct)).ShouldNotContain("accessToken", Case.Insensitive);
+        string firstBody = await first.Content.ReadAsStringAsync(ct);
+        firstBody.ShouldNotContain("accessToken", Case.Insensitive);
+        firstBody.ShouldNotContain("refreshToken", Case.Insensitive);
 
         HttpResponseMessage second = await LoginAsync(account.Email, Password, ct, twoFactorCode: account.App.NextCode());
         second.StatusCode.ShouldBe(HttpStatusCode.OK, await second.Content.ReadAsStringAsync(ct));
@@ -151,12 +153,24 @@ public sealed class TwoFactorFlowTests(TwoFactorFlowTests.Factory factory) : ICl
             (await ProblemAsync(refused, ct)).Code.ShouldBe("Auth.StepUpRequired", path);
         }
 
+        // Past step-up, each answers as it does on an enrolled account.
         TokenResponse byCode = await PairAsync(await LoginAsync(account.Email, NewPassword, ct, twoFactorCode: account.App.NextCode()), ct);
-        foreach ((string path, object? body) in FactorPosts(NewPassword))
-        {
-            HttpResponseMessage passed = await SendAsync(HttpMethod.Post, path, byCode.AccessToken, ct, body);
-            passed.StatusCode.ShouldNotBe(HttpStatusCode.Unauthorized, $"{path}: {await passed.Content.ReadAsStringAsync(ct)}");
-        }
+        (string Path, object? Body)[] posts = FactorPosts(NewPassword);
+
+        HttpResponseMessage setUp = await SendAsync(HttpMethod.Post, posts[0].Path, byCode.AccessToken, ct);
+        setUp.StatusCode.ShouldBe(HttpStatusCode.Conflict, await setUp.Content.ReadAsStringAsync(ct));
+        (await ProblemAsync(setUp, ct)).Code.ShouldBe("Auth.TwoFactorAlreadyEnabled");
+
+        HttpResponseMessage confirmed = await SendAsync(HttpMethod.Post, posts[1].Path, byCode.AccessToken, ct, posts[1].Body);
+        confirmed.StatusCode.ShouldBe(HttpStatusCode.Conflict, await confirmed.Content.ReadAsStringAsync(ct));
+        (await ProblemAsync(confirmed, ct)).Code.ShouldBe("Auth.TwoFactorAlreadyEnabled", "the password is right, so the state answers");
+
+        HttpResponseMessage replaced = await SendAsync(HttpMethod.Post, posts[2].Path, byCode.AccessToken, ct, posts[2].Body);
+        replaced.StatusCode.ShouldBe(HttpStatusCode.OK, await replaced.Content.ReadAsStringAsync(ct));
+        (await replaced.Content.ReadFromJsonAsync<RecoveryCodesResponse>(ct)).ShouldNotBeNull().RecoveryCodes.Count.ShouldBe(10);
+
+        HttpResponseMessage disabled = await SendAsync(HttpMethod.Post, posts[3].Path, byCode.AccessToken, ct);
+        disabled.StatusCode.ShouldBe(HttpStatusCode.NoContent, await disabled.Content.ReadAsStringAsync(ct));
     }
 
     // H5
@@ -407,7 +421,10 @@ public sealed class TwoFactorFlowTests(TwoFactorFlowTests.Factory factory) : ICl
         return factory.CreateClient().SendAsync(request, ct);
     }
 
-    /// <summary>The four POSTs under step-up, each with a body that passes its validator.</summary>
+    /// <summary>
+    /// The four POSTs under step-up, each with a body that passes its validator: setup, confirm, recovery-codes and
+    /// disable, in that order, switching off last since it ends the session.
+    /// </summary>
     private static (string Path, object? Body)[] FactorPosts(string password) =>
     [
         ("/api/v1/auth/two-factor/setup", null),

@@ -52,7 +52,7 @@ public sealed partial class TwoFactorTests
         enrolment.RecoveryCodes.Count.ShouldBe(RecoveryCodes.Count);
         enrolment.RecoveryCodes.Distinct(StringComparer.Ordinal).Count().ShouldBe(RecoveryCodes.Count);
         (await RecoveryCodeRowsAsync(userId)).ShouldBe(RecoveryCodes.Count);
-        (await ConsumeAsync("t6-chain")).IsFailure.ShouldBeTrue("the chain that began before the factor is refused");
+        (await ConsumeAsync("t6-chain")).Error.ShouldBe(AuthErrors.InvalidRefreshToken, "the chain that began before the factor is refused");
 
         using IServiceScope scope = CreateScope();
         (await scope.ServiceProvider.GetRequiredService<IIdentityService>().SetUpTwoFactorAsync(userId, Ct))
@@ -195,7 +195,7 @@ public sealed partial class TwoFactorTests
         after.SessionEpoch.ShouldBe(epoch + 1);
         (await AuthenticatorRowAsync(account.UserId)).ShouldBeNull();
         (await RecoveryCodeRowsAsync(account.UserId)).ShouldBe(0);
-        (await ConsumeAsync("t7-chain")).IsFailure.ShouldBeTrue("every session ends with the factor");
+        (await ConsumeAsync("t7-chain")).Error.ShouldBe(AuthErrors.InvalidRefreshToken, "every session ends with the factor");
         Count(1118).ShouldBe(1);
         Count(1114).ShouldBe(2, "one for turning it on, one for turning it off");
 

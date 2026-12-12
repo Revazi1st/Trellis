@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Trellis.Application.Abstractions;
+using Trellis.Application.Features.Auth;
 using Trellis.Persistence;
 using Trellis.Persistence.Identity;
 using Xunit;
@@ -85,7 +86,7 @@ public sealed partial class TwoFactorTests
             facts.SessionEpoch.ShouldBe(epoch + 1);
         }
 
-        (await ConsumeAsync("t10-chain")).IsFailure.ShouldBeTrue("the epoch moved: every chain of the user is dead");
+        (await ConsumeAsync("t10-chain")).Error.ShouldBe(AuthErrors.InvalidRefreshToken, "the epoch moved: every chain of the user is dead");
         Count(1113).ShouldBe(1);
         (await AuthenticatorRowAsync(account.UserId)).ShouldBeNull();
         (await RecoveryCodeRowsAsync(account.UserId)).ShouldBe(0);

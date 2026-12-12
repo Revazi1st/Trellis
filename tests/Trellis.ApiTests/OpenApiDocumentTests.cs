@@ -810,7 +810,8 @@ public sealed partial class OpenApiDocumentTests
 
     /// <summary>
     /// The control of the walk: a signed-in operation answering a pair, recovery codes, or a pair inside another object
-    /// without a password is flagged; one that takes <c>password</c> or <c>currentPassword</c>, and an anonymous one, are not.
+    /// without a password is flagged, and so is one whose <c>password</c> is optional; one that requires <c>password</c>
+    /// or <c>currentPassword</c>, and an anonymous one, are not.
     /// </summary>
     [Fact]
     public void The_password_check_flags_a_signed_in_operation_that_answers_a_pair_without_one()
@@ -832,12 +833,15 @@ public sealed partial class OpenApiDocumentTests
                 "/f": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
                                   "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Wrapped" } } } } } } },
                 "/g": { "get": { "security": [ { "Bearer": [] } ],
-                                 "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } } } } }
+                                 "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } } } } },
+                "/h": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WithOptionalPassword" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Codes" } } } } } } }
               },
               "components": { "schemas": {
                 "Empty": { "type": "object", "properties": { "name": { "type": "string" } } },
-                "WithPassword": { "type": "object", "properties": { "password": { "type": "string" } } },
-                "WithCurrentPassword": { "type": "object", "properties": { "currentPassword": { "type": "string" } } },
+                "WithPassword": { "type": "object", "required": [ "password" ], "properties": { "password": { "type": "string" } } },
+                "WithCurrentPassword": { "type": "object", "required": [ "currentPassword" ], "properties": { "currentPassword": { "type": "string" } } },
+                "WithOptionalPassword": { "type": "object", "required": [ "name" ], "properties": { "name": { "type": "string" }, "password": { "type": "string" } } },
                 "Pair": { "type": "object", "properties": { "accessToken": { "type": "string" }, "refreshToken": { "type": "string" } } },
                 "Codes": { "type": "object", "properties": { "recoveryCodes": { "type": "array", "items": { "type": "string" } } } },
                 "Wrapped": { "type": "object", "properties": { "tokens": { "$ref": "#/components/schemas/Pair" } } }
@@ -847,13 +851,14 @@ public sealed partial class OpenApiDocumentTests
 
         (List<string> answering, List<string> withoutPassword) = PairsAndPasswords(planted);
 
-        answering.ShouldBe(["POST /a", "POST /b", "POST /d", "POST /e", "POST /f"]);
-        withoutPassword.ShouldBe(["POST /a", "POST /d", "POST /f"]);
+        answering.ShouldBe(["POST /a", "POST /b", "POST /d", "POST /e", "POST /f", "POST /h"]);
+        withoutPassword.ShouldBe(["POST /a", "POST /d", "POST /f", "POST /h"]);
     }
 
     /// <summary>
     /// The signed-in operations (a non-empty <c>security</c>) whose 2xx schema holds a token pair or <c>recoveryCodes</c>,
-    /// directly or in a member, and those of them whose request body holds neither <c>password</c> nor <c>currentPassword</c>.
+    /// directly or in a member, and those of them whose request body requires neither <c>password</c> nor
+    /// <c>currentPassword</c> (a property the schema does not list in <c>required</c> is one a client may leave out).
     /// </summary>
     private static (List<string> Answering, List<string> WithoutPassword) PairsAndPasswords(JsonDocument document)
     {
@@ -872,7 +877,7 @@ public sealed partial class OpenApiDocumentTests
 
                 string name = $"{operation.Name.ToUpperInvariant()} {path}";
                 answering.Add(name);
-                if (!PropertyNames(RequestSchema(operation.Value), schemas).Any(static p => p is "password" or "currentPassword"))
+                if (!RequiredPropertyNames(RequestSchema(operation.Value), schemas).Any(static p => p is "password" or "currentPassword"))
                 {
                     withoutPassword.Add(name);
                 }
@@ -909,6 +914,16 @@ public sealed partial class OpenApiDocumentTests
 
     private static IEnumerable<string> PropertyNames(JsonElement schema, JsonElement schemas)
         => Properties(Resolve(schema, schemas)).Select(static p => p.Name);
+
+    /// <summary>The properties a schema declares and lists in its <c>required</c> array.</summary>
+    private static IEnumerable<string> RequiredPropertyNames(JsonElement schema, JsonElement schemas)
+    {
+        JsonElement resolved = Resolve(schema, schemas);
+        string[] required = resolved.ValueKind == JsonValueKind.Object && resolved.TryGetProperty("required", out JsonElement list)
+            ? [.. list.EnumerateArray().Select(static name => name.GetString()!)]
+            : [];
+        return PropertyNames(resolved, schemas).Where(name => required.Contains(name, StringComparer.Ordinal));
+    }
 
     private static JsonProperty[] Properties(JsonElement schema)
         => schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("properties", out JsonElement properties)

@@ -183,6 +183,8 @@ public sealed class AuthCommandValidatorTests
         confirm.Validate(new ConfirmTwoFactorCommand("123456", "pw")).IsValid.ShouldBeTrue();
         confirm.Validate(new ConfirmTwoFactorCommand("", "pw")).Errors.ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Code));
         confirm.Validate(new ConfirmTwoFactorCommand("123456", "")).Errors.ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Password));
+        confirm.Validate(new ConfirmTwoFactorCommand(
+            new string('1', AuthInputLimits.TwoFactorCodeMaxLength), new string('p', AuthInputLimits.PasswordMaxLength))).IsValid.ShouldBeTrue();
         confirm.Validate(new ConfirmTwoFactorCommand(new string('1', AuthInputLimits.TwoFactorCodeMaxLength + 1), "pw")).Errors
             .ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Code));
         confirm.Validate(new ConfirmTwoFactorCommand("123456", new string('p', AuthInputLimits.PasswordMaxLength + 1))).Errors
@@ -190,8 +192,11 @@ public sealed class AuthCommandValidatorTests
 
         var regenerate = new RegenerateRecoveryCodesCommandValidator();
         regenerate.Validate(new RegenerateRecoveryCodesCommand("pw")).IsValid.ShouldBeTrue();
-        regenerate.Validate(new RegenerateRecoveryCodesCommand("")).IsValid.ShouldBeFalse();
-        regenerate.Validate(new RegenerateRecoveryCodesCommand(new string('p', AuthInputLimits.PasswordMaxLength + 1))).IsValid.ShouldBeFalse();
+        regenerate.Validate(new RegenerateRecoveryCodesCommand(new string('p', AuthInputLimits.PasswordMaxLength))).IsValid.ShouldBeTrue();
+        regenerate.Validate(new RegenerateRecoveryCodesCommand("")).Errors
+            .ShouldContain(static e => e.PropertyName == nameof(RegenerateRecoveryCodesCommand.Password));
+        regenerate.Validate(new RegenerateRecoveryCodesCommand(new string('p', AuthInputLimits.PasswordMaxLength + 1))).Errors
+            .ShouldContain(static e => e.PropertyName == nameof(RegenerateRecoveryCodesCommand.Password));
     }
 
     private static ValidationResult Validate(LoginCommand command) => new LoginCommandValidator().Validate(command);
