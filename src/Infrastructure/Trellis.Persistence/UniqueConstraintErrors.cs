@@ -36,6 +36,9 @@ internal static class UniqueConstraintErrors
 
         // Two registrations of one e-mail both passed Identity's lookups; its unique user name (the e-mail) decides.
         [ApplicationUserConfiguration.UserNameIndexName] = AuthErrors.EmailAlreadyInUse,
+
+        // Two first setups of one user's authenticator both found no row to replace; the one that inserted first stands.
+        [TotpAuthenticatorConfiguration.PrimaryKeyName] = AuthErrors.TwoFactorAlreadyEnabled,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>The constraint names the map registers, which <c>UniqueConstraintTests</c> holds to the model.</summary>
