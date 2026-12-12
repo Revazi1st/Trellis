@@ -22,6 +22,8 @@ internal sealed class Reauthenticate : IEndpoint
             "Verifies the signed-in caller's password again and returns a new access + refresh token pair: a new session, signed in now, which satisfies step-up "
             + "(the endpoints that change the account itself answer 401 Auth.StepUpRequired with an insufficient_user_authentication challenge to a sign-in that is not recent). "
             + "A wrong password is a 400 Auth.CurrentPasswordIncorrect at the field password and counts toward the account lockout; its 403 is a locked account, Auth.AccountLockedOut. "
+            + "On an account with two-factor authentication a right password alone is a 400 Auth.TwoFactorCodeRequired at the field twoFactorCode: send it again with twoFactorCode or recoveryCode, never both; "
+            + "a wrong one is a 400 Auth.TwoFactorCodeIncorrect at the field sent and counts toward the lockout. "
             + "The session the caller held is not ended: a client that replaces it logs the old one out. "
             + "Rate limited more strictly than the rest of the API, per user.");
 
@@ -30,7 +32,7 @@ internal sealed class Reauthenticate : IEndpoint
         ICommandHandler<ReauthenticateCommand, Trellis.Application.Features.Auth.AuthTokens> handler,
         CancellationToken cancellationToken)
     {
-        var result = await handler.Handle(new ReauthenticateCommand(request.Password), cancellationToken);
+        var result = await handler.Handle(new ReauthenticateCommand(request.Password, request.TwoFactorCode, request.RecoveryCode), cancellationToken);
 
         return result.IsSuccess
             ? TypedResults.Ok(new TokenResponse(result.Value.AccessToken, result.Value.RefreshToken, result.Value.ExpiresInSeconds))

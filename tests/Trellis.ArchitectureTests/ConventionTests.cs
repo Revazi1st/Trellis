@@ -60,6 +60,17 @@ public sealed partial class ConventionTests
     };
 
     /// <summary>The open handler contracts Application's assembly scan registers (ADR-0003).</summary>
+    /// <summary>
+    /// The one file under <c>src/</c> and <c>tools/</c> that mints an access token. The rule of
+    /// <c>Authentication:SecondFactor:RequiredForRoles</c> (D28) is decided in that mint, so a handler that mints for
+    /// itself is the one way round it (spec 9.6.6, SEC7).
+    /// </summary>
+    private static readonly Dictionary<string, string> AccessTokenMintAllowlist = new(StringComparer.Ordinal)
+    {
+        ["src/Core/Trellis.Application/Features/Auth/TokenIssuer.cs"] =
+            "the one mint: it applies Authentication:SecondFactor:RequiredForRoles at every sign-in, refresh, password change and enrolment",
+    };
+
     private static readonly Type[] HandlerContracts =
         [typeof(ICommandHandler<>), typeof(ICommandHandler<,>), typeof(IQueryHandler<,>), typeof(IDomainEventHandler<>)];
 
@@ -323,6 +334,28 @@ public sealed partial class ConventionTests
         violations.ShouldBeEmpty(
             "call IgnoreQueryFilters([\"SoftDeleted\"]) (or [\"Tenant\"]) by name; a deliberate wholesale bypass goes on the allowlist with its reason");
     }
+
+    [Fact]
+    public void Only_the_token_issuer_mints_an_access_token()
+    {
+        List<SourceFile> scanned = [.. RepositorySource.CSharpFiles("src", "tools")];
+
+        SourceScan.Violations(scanned, AccessTokenMintAllowlist, AccessTokenMintsIn).ShouldBeEmpty(
+            "mint a pair through TokenIssuer.IssueAsync: it decides Authentication:SecondFactor:RequiredForRoles, and a token minted anywhere else carries permissions the rule withholds");
+        SourceScan.StaleEntries(scanned, AccessTokenMintAllowlist, AccessTokenMintsIn).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Positive control for the mint scan: a call is flagged, the declaration and a reference in a comment are not. The
+    /// call is assembled from two literals, as the scan's other controls are.
+    /// </summary>
+    [Theory]
+    [InlineData("tokenProvider" + ".CreateAccessToken(user, origin, false)", true)]
+    [InlineData("tokens" + ".CreateAccessToken (subject, origin, pending)", true)]
+    [InlineData("string CreateAccessToken(AuthenticatedUser user, SessionOrigin origin, bool secondFactorPending)", false)]
+    [InlineData("<see cref=\"ITokenProvider.CreateAccessToken\"/>", false)]
+    public void The_scan_flags_a_call_that_mints_an_access_token(string code, bool flagged)
+        => AccessTokenMint().IsMatch(code).ShouldBe(flagged);
 
     /// <summary>
     /// Positive control for a scan that expects zero hits, whose pass cannot otherwise tell a clean codebase
@@ -624,6 +657,11 @@ public sealed partial class ConventionTests
 
     [GeneratedRegex(@"\.IgnoreQueryFilters\(\s*\)", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex BareIgnoreQueryFilters();
+
+    private static IEnumerable<int> AccessTokenMintsIn(SourceFile file) => AccessTokenMint().Matches(file.Code).Select(static m => m.Index);
+
+    [GeneratedRegex(@"\.\s*CreateAccessToken\s*\(", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex AccessTokenMint();
 
     [GeneratedRegex(@"^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex StableName();
