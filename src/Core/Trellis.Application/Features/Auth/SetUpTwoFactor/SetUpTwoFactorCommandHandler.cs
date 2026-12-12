@@ -5,8 +5,10 @@ using Trellis.SharedKernel.Results;
 namespace Trellis.Application.Features.Auth.SetUpTwoFactor;
 
 /// <summary>
-/// The pending row is written by the port and saved by the command's unit of work; two first setups racing for it lose
-/// at its primary key, which the commit answers as <see cref="AuthErrors.TwoFactorAlreadyEnabled"/>.
+/// A first setup's pending row is added by the port and saved by the command's unit of work; two first setups racing
+/// for it lose at its primary key, which the commit answers as <see cref="AuthErrors.TwoFactorAlreadyEnabled"/>. A later
+/// setup replaces the pending key in one statement of the port's that commits on its own, and the unit of work then
+/// has nothing to save.
 /// </summary>
 internal sealed class SetUpTwoFactorCommandHandler(
     ICurrentUser currentUser,

@@ -93,7 +93,9 @@ public sealed partial class TwoFactorTests(DatabaseFixture database) : Integrati
     {
         await Task.Yield();
         using IServiceScope scope = CreateScope();
-        return await scope.ServiceProvider.GetRequiredService<TotpVerifier>().VerifyAsync(userId, code, Ct);
+        var verifier = scope.ServiceProvider.GetRequiredService<TotpVerifier>();
+        StoredAuthenticator authenticator = (await verifier.OpenAsync(userId, pending: false, Ct)).ShouldNotBeNull();
+        return await verifier.CheckAsync(authenticator, code, Ct);
     }
 
     private async Task<bool> RedeemInOwnScopeAsync(Guid userId, string code)

@@ -400,25 +400,10 @@ internal sealed partial class IdentityService(
     /// </summary>
     public async Task<Result<VerifiedUser>> ChangePasswordAsync(
         Guid userId, string currentPassword, string newPassword, CancellationToken cancellationToken)
-    {
-        IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
-        int attempt = 0;
-        var commit = new CommitMarker();
-
-        return await strategy.ExecuteAsync(
-            async attemptToken =>
-            {
-                bool retried = attempt++ > 0;
-                if (retried)
-                {
-                    context.ChangeTracker.Clear();
-                }
-
-                return await ChangePasswordOnceAsync(
-                    userId, currentPassword, newPassword, retried && commit.Reached, commit, attemptToken);
-            },
+        => await InStrategyAsync(
+            (attempt, token) => ChangePasswordOnceAsync(
+                userId, currentPassword, newPassword, attempt.Retried && attempt.Commit.Reached, attempt.Commit, token),
             cancellationToken);
-    }
 
     private async Task<Result<VerifiedUser>> ChangePasswordOnceAsync(
         Guid userId, string currentPassword, string newPassword, bool retriedAfterACommit, CommitMarker commit,
@@ -604,6 +589,34 @@ internal sealed partial class IdentityService(
         IReadOnlyList<string> required = secondFactor.Options.Value.RequiredForRoles;
         return required.Count > 0 && roles.Any(role => required.Contains(role, StringComparer.Ordinal));
     }
+
+    /// <summary>
+    /// Runs one change in the execution strategy (which refuses a user-initiated transaction otherwise), with a clean
+    /// change tracker on a retried attempt and a marker its attempts share.
+    /// </summary>
+    private async Task<TResult> InStrategyAsync<TResult>(
+        Func<Attempt, CancellationToken, Task<TResult>> once, CancellationToken cancellationToken)
+    {
+        IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
+        int attempts = 0;
+        var commit = new CommitMarker();
+
+        return await strategy.ExecuteAsync(
+            async attemptToken =>
+            {
+                bool retried = attempts++ > 0;
+                if (retried)
+                {
+                    context.ChangeTracker.Clear();
+                }
+
+                return await once(new Attempt(retried, commit), attemptToken);
+            },
+            cancellationToken);
+    }
+
+    /// <summary>One attempt of a change: whether the strategy retried it, and the marker its attempts share.</summary>
+    private sealed record Attempt(bool Retried, CommitMarker Commit);
 
     /// <summary>
     /// Set by an attempt of one change on the line before its commit, and read by the attempts the execution strategy

@@ -12,6 +12,9 @@ internal enum TotpOutcome
     /// <summary>The code of a step already accepted (by an earlier sign-in, or by a request racing this one).</summary>
     Replayed,
 
-    /// <summary>No configured key opens the stored seed: nothing was checked.</summary>
+    /// <summary>
+    /// No configured key opens the stored seed: nothing was checked. <c>CheckAsync</c>'s guard for a caller that skipped
+    /// <c>Readable</c>; the service checks it first and answers <c>Auth.SecondFactorUnreadable</c> itself.
+    /// </summary>
     Unreadable,
 }

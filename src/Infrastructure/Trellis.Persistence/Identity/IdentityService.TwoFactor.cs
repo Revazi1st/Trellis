@@ -275,31 +275,6 @@ internal sealed partial class IdentityService
     }
 
     /// <summary>
-    /// Runs one change in the execution strategy (which refuses a user-initiated transaction otherwise), with a clean
-    /// change tracker on a retried attempt and a marker its attempts share.
-    /// </summary>
-    private async Task<TResult> InStrategyAsync<TResult>(
-        Func<Attempt, CancellationToken, Task<TResult>> once, CancellationToken cancellationToken)
-    {
-        IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
-        int attempts = 0;
-        var commit = new CommitMarker();
-
-        return await strategy.ExecuteAsync(
-            async attemptToken =>
-            {
-                bool retried = attempts++ > 0;
-                if (retried)
-                {
-                    context.ChangeTracker.Clear();
-                }
-
-                return await once(new Attempt(retried, commit), attemptToken);
-            },
-            cancellationToken);
-    }
-
-    /// <summary>
     /// The account row an attempt writes: on the first attempt the entity the check verified; on a retry the row
     /// reloaded, decided by evidence, as <see cref="ChangePasswordOnceAsync"/> decides: the stamp the check left means
     /// nothing stood (a first attempt again), a stamp this call's own save wrote means its commit stood and nothing was
@@ -335,16 +310,12 @@ internal sealed partial class IdentityService
     /// </summary>
     private static Result SavedOrConflict(IdentityResult result, string operation)
     {
-        if (result.Succeeded)
-        {
-            return Result.Success();
-        }
-
         if (result.Errors.Any(static error => error.Code is nameof(IdentityErrorDescriber.ConcurrencyFailure)))
         {
             return Result.Failure(UnitOfWorkErrors.ConcurrencyConflict);
         }
 
+        // Returns on a save that succeeded; throws on any other refusal, naming the operation and Identity's codes.
         IdentitySeed.EnsureSucceeded(result, operation);
         return Result.Success();
     }
@@ -382,9 +353,6 @@ internal sealed partial class IdentityService
         string encodedIssuer = Uri.EscapeDataString(issuer);
         return $"otpauth://totp/{encodedIssuer}:{Uri.EscapeDataString(email)}?secret={key}&issuer={encodedIssuer}&digits=6";
     }
-
-    /// <summary>One attempt of a change: whether the strategy retried it, and the marker its attempts share.</summary>
-    private sealed record Attempt(bool Retried, CommitMarker Commit);
 
     /// <summary>The account row an attempt writes, and whether it is this call's own earlier commit, standing.</summary>
     private sealed record AttemptAccount(ApplicationUser User, bool OwnCommitStood);

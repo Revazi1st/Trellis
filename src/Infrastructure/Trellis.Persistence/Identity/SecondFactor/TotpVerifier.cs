@@ -11,7 +11,7 @@ namespace Trellis.Persistence.Identity.SecondFactor;
 /// one is accepted, and a key replaced in between accepts nothing. Reading and comparing write nothing.
 /// <para>
 /// The members are separate because <c>IdentityService</c> opens the seed, counts the attempt and only then checks
-/// (9.6.3); <see cref="VerifyAsync"/> is the three in one, for a caller that counts nothing.
+/// (9.6.3).
 /// </para>
 /// </summary>
 internal sealed class TotpVerifier(AppDbContext context, SecondFactorProtector protector, TimeProvider timeProvider)
@@ -111,12 +111,6 @@ internal sealed class TotpVerifier(AppDbContext context, SecondFactorProtector p
         // No row: another request accepted this step or a later one first (or the authenticator went away under it).
         return accepted == 1 ? TotpOutcome.Accepted : TotpOutcome.Replayed;
     }
-
-    /// <summary>Opens the user's confirmed authenticator and checks the code against it; <see cref="TotpOutcome.Incorrect"/> without one.</summary>
-    public async Task<TotpOutcome> VerifyAsync(Guid userId, string code, CancellationToken cancellationToken)
-        => await OpenAsync(userId, pending: false, cancellationToken) is { } authenticator
-            ? await CheckAsync(authenticator, code, cancellationToken)
-            : TotpOutcome.Incorrect;
 
     /// <summary>
     /// The confirming statement (INT2): the pending row as it was read becomes confirmed at <paramref name="step"/>. One
