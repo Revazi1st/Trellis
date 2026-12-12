@@ -1,8 +1,10 @@
 #if (IncludeUI)
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Trellis.Api.Contracts.Auth;
@@ -22,7 +24,7 @@ namespace Trellis.ApiTests.Ui;
 /// status is satisfied, and a recording session host. The key and the codes are built at run time; no password,
 /// code or key reaches an assertion's message.
 /// </summary>
-public sealed class AccountPagesTests
+public sealed partial class AccountPagesTests
 {
     private const string TypedPassword = "a-typed-one!";
     private const string TypedCode = "123456";
@@ -32,6 +34,23 @@ public sealed class AccountPagesTests
 
     /// <summary>A key as the API answers one: 32 base32 characters, built here so that no literal reads as one.</summary>
     private static readonly string Key = string.Concat(Enumerable.Range(0, 32).Select(static i => (char)('A' + (i * 7 % 26))));
+
+    /// <summary>Every page has a <c>&lt;PageTitle&gt;</c> and one <c>h1</c> (ui.md, Accessibility).</summary>
+    [Fact]
+    public async Task Each_account_page_has_its_title_and_one_h1()
+    {
+        await using (Pages account = await Pages.OpenAsync("account", enabled: true))
+        {
+            string html = await account.Host.RenderAsync<Account>();
+            Heading().Matches(html).Select(static m => m.Groups["text"].Value).ShouldBe(["Account"], "/account has one h1");
+            account.Title().ShouldBe("Account — Trellis");
+        }
+
+        await using Pages twoFactor = await Pages.OpenAsync("account/two-factor", enabled: true);
+        string page = await twoFactor.Host.RenderAsync<TwoFactor>();
+        Heading().Matches(page).Select(static m => m.Groups["text"].Value).ShouldBe(["Two-factor authentication"], "/account/two-factor has one h1");
+        twoFactor.Title().ShouldBe("Two-factor authentication — Trellis");
+    }
 
     [Fact]
     public async Task The_account_page_summarises_the_account_and_signs_out_everywhere()
@@ -288,6 +307,9 @@ public sealed class AccountPagesTests
             return new Pages(host, components, access);
         }
 
+        /// <summary>The text of the last <c>&lt;PageTitle&gt;</c> a page rendered.</summary>
+        public string Title() => ClickRenderer.TextOf(_components.Created.OfType<PageTitle>().Last().ChildContent.ShouldNotBeNull("the page has a title")).Trim();
+
         /// <summary>Types into the page's form of <typeparamref name="TForm"/> and submits it as <c>EditForm</c> submits a valid form.</summary>
         public async Task SubmitAsync<TForm>(Action<TForm> type)
         {
@@ -302,5 +324,8 @@ public sealed class AccountPagesTests
             await Host.DisposeAsync();
         }
     }
+
+    [GeneratedRegex(@"<h1\b[^>]*>(?<text>.*?)</h1>", RegexOptions.Singleline, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Heading();
 }
 #endif

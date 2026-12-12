@@ -45,6 +45,30 @@ internal sealed class ClickRenderer : Renderer
     /// <summary>How many times the component moved the focus.</summary>
     public int FocusMoves => _focus.Count;
 
+    /// <summary>
+    /// The text a fragment writes, such as a <c>&lt;PageTitle&gt;</c>'s content, which a renderer without the host's
+    /// <c>HeadOutlet</c> never puts in a page: its text and markup frames, in order.
+    /// </summary>
+    public static string TextOf(RenderFragment fragment)
+    {
+        var builder = new Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder();
+        fragment(builder);
+        ArrayRange<RenderTreeFrame> frames = builder.GetFrames();
+        var text = new System.Text.StringBuilder();
+        for (int i = 0; i < frames.Count; i++)
+        {
+            RenderTreeFrame frame = frames.Array[i];
+            text.Append(frame.FrameType switch
+            {
+                RenderTreeFrameType.Text => frame.TextContent,
+                RenderTreeFrameType.Markup => frame.MarkupContent,
+                _ => null,
+            });
+        }
+
+        return text.ToString();
+    }
+
     /// <summary>Each batch's edits in order, one line each (<c>UpdateText 'Invoice paid.'</c>); an empty batch changed nothing in the DOM.</summary>
     public IReadOnlyList<IReadOnlyList<string>> Batches => [.. _batches];
 

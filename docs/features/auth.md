@@ -666,7 +666,7 @@ limits, the bound on one user's sessions, the asking circuit not told when its o
 its session; the account client's bearer and missing key; the change-password page and form, one
 change at a time and the sentence after a lost answer; `LoginPageTests` (the second step in place, one
 sign-in for two presses, the focus on each step's field), `StepUpGateTests` (a gate called again asks an
-account with an authenticator for its code, says why and takes the focus), `AccountPagesTests` (the key,
+account with an authenticator for its code, says why and takes the focus), `AccountPagesTests` (each page's title and one `h1`, the key,
 the password at "Turn on", the pair handed over only after the codes are saved, the notifications after
 turning on and after new codes, the focus after each part that replaces the pressed button), `ProtectedPageTests` (a session that owes a factor
 taken to enrolment); fake handlers, no browser) ·
