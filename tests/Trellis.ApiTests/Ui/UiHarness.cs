@@ -209,12 +209,20 @@ internal static class TestJwt
     /// <param name="expiresAt">The token's <c>exp</c>.</param>
     /// <param name="subject">The token's <c>sub</c>; the e-mail is derived from it. Null writes a token that names neither.</param>
     /// <param name="permissions">The token's <c>permission</c> claims, which the UI maps to roles (a page's <c>RequiredPermission</c>).</param>
-    public static string ExpiringAt(DateTimeOffset expiresAt, string? subject = "user-1", IReadOnlyList<string>? permissions = null)
+    /// <param name="claims">Further claims, each written as a string, such as <c>second_factor_required</c>.</param>
+    public static string ExpiringAt(
+        DateTimeOffset expiresAt,
+        string? subject = "user-1",
+        IReadOnlyList<string>? permissions = null,
+        IReadOnlyDictionary<string, string>? claims = null)
     {
         string header = Base64Url("""{"alg":"HS256","typ":"JWT"}""");
         string granted = permissions is { Count: > 0 }
             ? $$""","permission":[{{string.Join(',', permissions.Select(static permission => $"\"{permission}\""))}}]"""
             : string.Empty;
+        granted += claims is null
+            ? string.Empty
+            : string.Concat(claims.Select(static claim => $",\"{claim.Key}\":\"{claim.Value}\""));
         string named = subject is null ? string.Empty : $"\"sub\":\"{subject}\",\"email\":\"{subject}@example.com\",";
         string payload = Base64Url(string.Create(
             CultureInfo.InvariantCulture,
