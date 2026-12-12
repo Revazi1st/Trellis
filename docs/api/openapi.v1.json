@@ -1479,6 +1479,173 @@
         ]
       }
     },
+    "/api/v1/auth/two-factor/confirm": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Turn two-factor authentication on with the account's password and a code of the pending key",
+        "description": "Verifies the account's password, then the code against the key POST auth/two-factor/setup answered; only then turns two-factor authentication on, answers ten recovery codes (shown this once: each signs in once in place of a code) and ends every other session of the caller, with a new access + refresh token pair for this client, signed in now with both proofs. A wrong password is a 400 Auth.CurrentPasswordIncorrect at the field password and counts toward the account lockout; its 403 is a locked account, Auth.AccountLockedOut. A wrong code is a 400 Auth.TwoFactorCodeIncorrect at the field code and is not counted. 409 Auth.TwoFactorNotSetUp when no key is pending (or it was replaced meanwhile), Auth.TwoFactorAlreadyEnabled when one is on, Concurrency.Conflict when the account changed under the request. Needs a recent sign-in (within Authentication:StepUpMinutes), else 401 Auth.StepUpRequired with an insufficient_user_authentication challenge. Rate limited more strictly than the rest of the API, per user.",
+        "operationId": "ConfirmTwoFactor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmTwoFactorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorEnabledResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or the request could not be read; `errors[]` names each offending field (`field` is null for a whole-request error).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/two-factor/disable": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Turn two-factor authentication off and end every session",
+        "description": "Removes the authenticator and every recovery code and ends every session of the caller, this one included: the caller signs in again with the password alone. 409 Auth.TwoFactorNotEnabled when it is already off. Needs a recent sign-in made with the second factor (within Authentication:StepUpMinutes), else 401 Auth.StepUpRequired with an insufficient_user_authentication challenge.",
+        "operationId": "DisableTwoFactor",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/v1/auth/step-up": {
       "get": {
         "tags": [
@@ -1546,13 +1713,80 @@
         ]
       }
     },
+    "/api/v1/auth/two-factor": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Say whether the caller's account has an authenticator",
+        "description": "Answers whether two-factor authentication is on (enabled), how many unused recovery codes are left (recoveryCodesLeft, 0 when it is off) and whether a role of the account requires a second factor (required: until one is on, the account's sessions carry no permission). It never answers the authenticator's key.",
+        "operationId": "GetTwoFactorStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
           "Auth"
         ],
         "summary": "Exchange credentials for an access + refresh token pair",
-        "description": "Validates credentials and returns a short-lived access token plus a single-use refresh token. Rate limited more strictly than the rest of the API.",
+        "description": "Validates credentials and returns a short-lived access token plus a single-use refresh token. On an account with two-factor authentication a right password alone is answered 401 Auth.SecondFactorRequired, with no token: send the request again with twoFactorCode (a code from the authenticator app) or recoveryCode (one of the account's recovery codes, used once), never both (400). A wrong code is 401 Auth.SecondFactorIncorrect and counts toward the account lockout as a wrong password does; its 403 is a locked account, Auth.AccountLockedOut. Rate limited more strictly than the rest of the API.",
         "operationId": "Login",
         "requestBody": {
           "content": {
@@ -1689,7 +1923,7 @@
           "Auth"
         ],
         "summary": "Prove again who you are and get a fresh token pair",
-        "description": "Verifies the signed-in caller's password again and returns a new access + refresh token pair: a new session, signed in now, which satisfies step-up (the endpoints that change the account itself answer 401 Auth.StepUpRequired with an insufficient_user_authentication challenge to a sign-in that is not recent). A wrong password is a 400 Auth.CurrentPasswordIncorrect at the field password and counts toward the account lockout; its 403 is a locked account, Auth.AccountLockedOut. The session the caller held is not ended: a client that replaces it logs the old one out. Rate limited more strictly than the rest of the API, per user.",
+        "description": "Verifies the signed-in caller's password again and returns a new access + refresh token pair: a new session, signed in now, which satisfies step-up (the endpoints that change the account itself answer 401 Auth.StepUpRequired with an insufficient_user_authentication challenge to a sign-in that is not recent). A wrong password is a 400 Auth.CurrentPasswordIncorrect at the field password and counts toward the account lockout; its 403 is a locked account, Auth.AccountLockedOut. On an account with two-factor authentication a right password alone is a 400 Auth.TwoFactorCodeRequired at the field twoFactorCode: send it again with twoFactorCode or recoveryCode, never both; a wrong one is a 400 Auth.TwoFactorCodeIncorrect at the field sent and counts toward the lockout. The session the caller held is not ended: a client that replaces it logs the old one out. Rate limited more strictly than the rest of the API, per user.",
         "operationId": "Reauthenticate",
         "requestBody": {
           "content": {
@@ -1842,6 +2076,103 @@
         }
       }
     },
+    "/api/v1/auth/two-factor/recovery-codes": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Replace the caller's recovery codes with ten new ones, with the account's password",
+        "description": "Verifies the account's password, then replaces every recovery code with ten new ones, shown this once; the old codes no longer sign in. Sessions are not ended. A wrong password is a 400 Auth.CurrentPasswordIncorrect at the field password and counts toward the account lockout; its 403 is a locked account, Auth.AccountLockedOut. 409 Auth.TwoFactorNotEnabled when two-factor authentication is off, Concurrency.Conflict when the account changed under the request. Needs a recent sign-in made with the second factor, else 401 Auth.StepUpRequired with an insufficient_user_authentication challenge. Rate limited more strictly than the rest of the API, per user.",
+        "operationId": "RegenerateRecoveryCodes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenerateRecoveryCodesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed or the request could not be read; `errors[]` names each offending field (`field` is null for a whole-request error).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "tags": [
@@ -1983,6 +2314,83 @@
           }
         ]
       }
+    },
+    "/api/v1/auth/two-factor/setup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Start setting up an authenticator: answer a new key",
+        "description": "Creates a new authenticator key for the caller, pending until POST auth/two-factor/confirm, and answers it once: sharedKey (base32, no padding) and authenticatorUri (an otpauth:// address an authenticator app reads, usually from a QR code). Nothing changes at sign-in until the confirmation. A second call replaces the pending key, and a code of the first no longer confirms. 409 Auth.TwoFactorAlreadyEnabled when an authenticator is already on. Needs a recent sign-in (within Authentication:StepUpMinutes, made with the second factor when the account has one), else 401 Auth.StepUpRequired with an insufficient_user_authentication challenge.",
+        "operationId": "SetUpTwoFactor",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwoFactorSetupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but lacking the required permission.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; `Retry-After` says when to retry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure; quote `correlationId` or `traceId` when reporting it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -2021,6 +2429,22 @@
             "type": "string"
           }
         }
+      },
+      "ConfirmTwoFactorRequest": {
+        "required": [
+          "code",
+          "password"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "description": "A code from the pending authenticator, with the caller's password, to turn the second factor on."
       },
       "CreateInvoiceRequest": {
         "required": [
@@ -2256,8 +2680,21 @@
           },
           "password": {
             "type": "string"
+          },
+          "twoFactorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recoveryCode": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
-        }
+        },
+        "description": "A sign-in. An account with an authenticator also sends one of its codes or one unused recovery code; an account\nwithout one sends neither."
       },
       "LogoutRequest": {
         "required": [
@@ -2516,9 +2953,36 @@
         "properties": {
           "password": {
             "type": "string"
+          },
+          "twoFactorCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "recoveryCode": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         },
-        "description": "The signed-in caller's password, sent again to satisfy step-up."
+        "description": "The signed-in caller's password, sent again to satisfy step-up, with a code from the authenticator or one unused\nrecovery code when the account has an authenticator."
+      },
+      "RecoveryCodesResponse": {
+        "required": [
+          "recoveryCodes"
+        ],
+        "type": "object",
+        "properties": {
+          "recoveryCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "The ten new recovery codes, shown once; the earlier ones no longer work."
       },
       "RefreshRequest": {
         "required": [
@@ -2530,6 +2994,18 @@
             "type": "string"
           }
         }
+      },
+      "RegenerateRecoveryCodesRequest": {
+        "required": [
+          "password"
+        ],
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string"
+          }
+        },
+        "description": "The caller's password, to replace every recovery code."
       },
       "RegisterRequest": {
         "required": [
@@ -2613,6 +3089,66 @@
             "format": "int32"
           }
         }
+      },
+      "TwoFactorEnabledResponse": {
+        "required": [
+          "tokens",
+          "recoveryCodes"
+        ],
+        "type": "object",
+        "properties": {
+          "tokens": {
+            "$ref": "#/components/schemas/TokenResponse"
+          },
+          "recoveryCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "The new session the confirmation starts (every other one has ended), and the ten recovery codes, shown once."
+      },
+      "TwoFactorSetupResponse": {
+        "required": [
+          "sharedKey",
+          "authenticatorUri"
+        ],
+        "type": "object",
+        "properties": {
+          "sharedKey": {
+            "type": "string"
+          },
+          "authenticatorUri": {
+            "type": "string"
+          }
+        },
+        "description": "A pending authenticator's key: the base32 text to type, and the `otpauth://` URI a QR code carries."
+      },
+      "TwoFactorStatusResponse": {
+        "required": [
+          "enabled",
+          "recoveryCodesLeft",
+          "required"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "recoveryCodesLeft": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "description": "Whether the caller's account has an authenticator, how many recovery codes it has left, and whether its role requires one."
       }
     },
     "securitySchemes": {

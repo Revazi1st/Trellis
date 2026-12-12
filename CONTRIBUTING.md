@@ -83,7 +83,7 @@ shipped file, one initial migration with the leg's tenant columns, no file that 
 multi-tenancy, where it also proves that the shipped migration matches the model), builds Release,
 runs the generated `ci.yml`'s format check (`dotnet format --verify-no-changes`) and then the tests
 on the legs Template CI tests and, when you set `RUN_UI_TESTS=1`, the browser tests of the leg that
-has them (it needs `pwsh`, installs Chromium and starts the generated AppHost twice), as Template
+has them (it needs `pwsh`, installs Chromium and starts the generated AppHost three times), as Template
 CI's instantiate job does; a failed step ends its leg. It prints a table of results and exits 1 on
 any failure, keeping the logs and the generated solutions in the folder it names.
 Because it packs, the legs get the package's content, as an install from nuget.org does, where

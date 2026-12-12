@@ -12,7 +12,8 @@ namespace Trellis.Infrastructure.Authentication;
 /// <summary>
 /// Mints HMAC-SHA256 access tokens carrying the user's permissions as "permission" claims and what the chain's
 /// origin says of its sign-in (<c>auth_time</c>, <c>amr</c>, <c>session_epoch</c>), plus opaque, high-entropy
-/// refresh tokens (only their SHA-256 hash is ever persisted).
+/// refresh tokens (only their SHA-256 hash is ever persisted). <c>second_factor_required</c> is written when the one mint
+/// (<c>TokenIssuer</c>) says a second factor is pending.
 /// </summary>
 internal sealed class JwtTokenProvider(TimeProvider timeProvider, AuthTokenOptions options) : ITokenProvider
 {
@@ -20,7 +21,7 @@ internal sealed class JwtTokenProvider(TimeProvider timeProvider, AuthTokenOptio
         new SymmetricSecurityKey(Encoding.UTF8.GetBytes(options.SigningKey)),
         SecurityAlgorithms.HmacSha256);
 
-    public string CreateAccessToken(AuthenticatedUser user, SessionOrigin origin)
+    public string CreateAccessToken(AuthenticatedUser user, SessionOrigin origin, bool secondFactorPending)
     {
         DateTime now = timeProvider.GetUtcNow().UtcDateTime;
 
@@ -48,6 +49,13 @@ internal sealed class JwtTokenProvider(TimeProvider timeProvider, AuthTokenOptio
         if (origin.AuthenticatedAtUtc is { } authenticatedAt)
         {
             session[AuthClaims.AuthenticationTime] = authenticatedAt.ToUnixTimeSeconds();
+        }
+
+        // TokenIssuer decided that a role of the user requires a second factor this chain did not sign in with: it
+        // passed the user without permissions, and the token says why.
+        if (secondFactorPending)
+        {
+            session[AuthClaims.SecondFactorRequired] = true;
         }
 
         var descriptor = new SecurityTokenDescriptor

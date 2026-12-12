@@ -92,6 +92,15 @@ h1[tabindex="-1"]:focus-visible { outline: none; }
 .back::before { content: "\2190\00a0"; }
 .back:hover { text-decoration: underline; }
 
+/* A secret the user copies once, such as an authenticator key: monospace, wrapping anywhere, selected whole by
+   one click. Recovery codes as an ordered list of monospace codes, two columns above the one breakpoint. */
+.secret { font-family: var(--font-mono); overflow-wrap: anywhere; user-select: all; padding: var(--space-2) var(--space-3); background: var(--surface-2); border: var(--hairline); border-radius: var(--radius-sm); }
+.code-list { font-family: var(--font-mono); columns: 2; column-gap: var(--space-6); }
+.code-list li { white-space: nowrap; }
+@media (max-width: 50rem) {
+  .code-list { columns: 1; }
+}
+
 /* The list's filter row: links (the filter is in the address), the current one filled. */
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-4); }
 .filters-label { margin-right: var(--space-1); }

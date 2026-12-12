@@ -126,14 +126,14 @@ public sealed class CurrentUserSessionTests
         using IServiceScope scope = provider.CreateScope();
 
         var user = new AuthenticatedUser(
-            Guid.CreateVersion7(), "session@inprocess.test", []
+            Guid.CreateVersion7(), "session@inprocess.test", [], SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
             , "tenant-a"
 #endif
             );
         var origin = new SessionOrigin(
             5, SignedIn, AuthenticationMethods.Password | AuthenticationMethods.OneTimePassword | AuthenticationMethods.MultipleFactors);
-        string accessToken = scope.ServiceProvider.GetRequiredService<ITokenProvider>().CreateAccessToken(user, origin);
+        string accessToken = scope.ServiceProvider.GetRequiredService<ITokenProvider>().CreateAccessToken(user, origin, false);
 
         // Validated now, whatever instant the token says it was minted at: the lifetime is not this fact's subject.
         JwtBearerOptions bearer = provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(JwtBearerDefaults.AuthenticationScheme);

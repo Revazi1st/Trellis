@@ -24,6 +24,7 @@
     <Compile Include="..\TestSupport\ResultAssertions.cs" Link="TestSupport\ResultAssertions.cs" />
     <Compile Include="..\TestSupport\Database\*.cs" LinkBase="TestSupport\Database" />
     <Compile Include="..\TestSupport\Invoices\InvoiceFactory.cs" Link="TestSupport\Invoices\InvoiceFactory.cs" />
+    <Compile Include="..\TestSupport\Totp\TestTotp.cs" Link="TestSupport\Totp\TestTotp.cs" />
     <Using Include="Trellis.TestSupport" />
   </ItemGroup>
 

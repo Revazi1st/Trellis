@@ -28,4 +28,10 @@ internal static class AuthInputLimits
     /// still bounding what gets hashed.
     /// </summary>
     public const int RefreshTokenMaxLength = 512;
+
+    /// <summary>An authenticator code is six digits; the head-room is for the spaces an app shows and a user types.</summary>
+    public const int TwoFactorCodeMaxLength = 16;
+
+    /// <summary>A recovery code is 25 symbols in five groups with dashes (29); the head-room is for spaces typed.</summary>
+    public const int RecoveryCodeMaxLength = 64;
 }

@@ -3,10 +3,12 @@ using FluentValidation.Results;
 using Shouldly;
 using Trellis.Application.Features.Auth;
 using Trellis.Application.Features.Auth.ChangePassword;
+using Trellis.Application.Features.Auth.ConfirmTwoFactor;
 using Trellis.Application.Features.Auth.Login;
 using Trellis.Application.Features.Auth.Logout;
 using Trellis.Application.Features.Auth.Reauthenticate;
 using Trellis.Application.Features.Auth.RefreshToken;
+using Trellis.Application.Features.Auth.RegenerateRecoveryCodes;
 using Trellis.Domain.Common;
 using Xunit;
 
@@ -136,6 +138,65 @@ public sealed class AuthCommandValidatorTests
         Validate(new ReauthenticateCommand("")).Errors.ShouldContain(static error => error.PropertyName == nameof(ReauthenticateCommand.Password));
         Validate(new ReauthenticateCommand(new string('p', AuthInputLimits.PasswordMaxLength + 1))).Errors
             .ShouldContain(static error => error.PropertyName == nameof(ReauthenticateCommand.Password));
+    }
+
+    [Fact]
+    public void SecondFactor_OneMemberAlone_IsValid()
+    {
+        Validate(new LoginCommand("member@acme.com", "pw", TwoFactorCode: "123456")).IsValid.ShouldBeTrue();
+        Validate(new LoginCommand("member@acme.com", "pw", RecoveryCode: "BCDFG-HJKMN-PQRTV-WXY23-45678")).IsValid.ShouldBeTrue();
+        Validate(new ReauthenticateCommand("pw", TwoFactorCode: "123456")).IsValid.ShouldBeTrue();
+        Validate(new ReauthenticateCommand("pw", RecoveryCode: "BCDFG-HJKMN-PQRTV-WXY23-45678")).IsValid.ShouldBeTrue();
+        Validate(new LoginCommand("member@acme.com", "pw", TwoFactorCode: "", RecoveryCode: "BCDFG")).IsValid.ShouldBeTrue("an empty member is no member");
+    }
+
+    [Fact]
+    public void SecondFactor_BothMembers_AreRejectedAtEachWithOneCode()
+    {
+        foreach (ValidationResult result in new[]
+                 {
+                     Validate(new LoginCommand("member@acme.com", "pw", "123456", "BCDFG")),
+                     Validate(new ReauthenticateCommand("pw", "123456", "BCDFG")),
+                 })
+        {
+            result.Errors.Where(static e => e.ErrorCode == SecondFactorRules.OneSecondFactorCode)
+                .Select(static e => e.PropertyName)
+                .ShouldBe([nameof(LoginCommand.TwoFactorCode), nameof(LoginCommand.RecoveryCode)], ignoreOrder: true);
+        }
+    }
+
+    [Fact]
+    public void SecondFactor_OversizedMembers_AreRejected()
+    {
+        Validate(new LoginCommand("member@acme.com", "pw", new string('1', AuthInputLimits.TwoFactorCodeMaxLength))).IsValid.ShouldBeTrue();
+        Validate(new LoginCommand("member@acme.com", "pw", new string('1', AuthInputLimits.TwoFactorCodeMaxLength + 1))).Errors
+            .ShouldContain(static error => error.PropertyName == nameof(LoginCommand.TwoFactorCode));
+        Validate(new ReauthenticateCommand("pw", RecoveryCode: new string('B', AuthInputLimits.RecoveryCodeMaxLength))).IsValid.ShouldBeTrue();
+        Validate(new ReauthenticateCommand("pw", RecoveryCode: new string('B', AuthInputLimits.RecoveryCodeMaxLength + 1))).Errors
+            .ShouldContain(static error => error.PropertyName == nameof(ReauthenticateCommand.RecoveryCode));
+    }
+
+    [Fact]
+    public void TwoFactorChanges_AreShapedAndBounded()
+    {
+        var confirm = new ConfirmTwoFactorCommandValidator();
+        confirm.Validate(new ConfirmTwoFactorCommand("123456", "pw")).IsValid.ShouldBeTrue();
+        confirm.Validate(new ConfirmTwoFactorCommand("", "pw")).Errors.ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Code));
+        confirm.Validate(new ConfirmTwoFactorCommand("123456", "")).Errors.ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Password));
+        confirm.Validate(new ConfirmTwoFactorCommand(
+            new string('1', AuthInputLimits.TwoFactorCodeMaxLength), new string('p', AuthInputLimits.PasswordMaxLength))).IsValid.ShouldBeTrue();
+        confirm.Validate(new ConfirmTwoFactorCommand(new string('1', AuthInputLimits.TwoFactorCodeMaxLength + 1), "pw")).Errors
+            .ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Code));
+        confirm.Validate(new ConfirmTwoFactorCommand("123456", new string('p', AuthInputLimits.PasswordMaxLength + 1))).Errors
+            .ShouldContain(static e => e.PropertyName == nameof(ConfirmTwoFactorCommand.Password));
+
+        var regenerate = new RegenerateRecoveryCodesCommandValidator();
+        regenerate.Validate(new RegenerateRecoveryCodesCommand("pw")).IsValid.ShouldBeTrue();
+        regenerate.Validate(new RegenerateRecoveryCodesCommand(new string('p', AuthInputLimits.PasswordMaxLength))).IsValid.ShouldBeTrue();
+        regenerate.Validate(new RegenerateRecoveryCodesCommand("")).Errors
+            .ShouldContain(static e => e.PropertyName == nameof(RegenerateRecoveryCodesCommand.Password));
+        regenerate.Validate(new RegenerateRecoveryCodesCommand(new string('p', AuthInputLimits.PasswordMaxLength + 1))).Errors
+            .ShouldContain(static e => e.PropertyName == nameof(RegenerateRecoveryCodesCommand.Password));
     }
 
     private static ValidationResult Validate(LoginCommand command) => new LoginCommandValidator().Validate(command);

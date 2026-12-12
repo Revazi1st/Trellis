@@ -9,6 +9,7 @@ using Trellis.Application.Abstractions;
 using Trellis.Application.Features.Auth;
 using Trellis.Persistence;
 using Trellis.Persistence.Identity;
+using Trellis.Persistence.Identity.SecondFactor;
 using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Results;
 using Xunit;
@@ -88,7 +89,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         // The change stands: the new password signs in, and the user's token was revoked with it.
         using IServiceScope scope = CreateScope();
         (await scope.ServiceProvider.GetRequiredService<IIdentityService>()
-            .ValidateCredentialsAsync(Email, NewPassword, TestContext.Current.CancellationToken)).ShouldBeSuccess();
+            .ValidateCredentialsAsync(Email, NewPassword, null, TestContext.Current.CancellationToken)).ShouldBeSuccess();
         (await scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>()
             .ConsumeAsync("hash-bookkeeping", TestContext.Current.CancellationToken)).Error.ShouldBe(AuthErrors.InvalidRefreshToken);
     }
@@ -108,6 +109,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
                     UpdateRefusingUserManager.From(scope.ServiceProvider),
                     scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
                     scope.ServiceProvider.GetRequiredService<IRefreshTokenStore>(),
+                    scope.ServiceProvider.GetRequiredService<SecondFactorCollaborators>(),
                     log)
                 .ChangePasswordAsync(userId, Password, NewPassword, TestContext.Current.CancellationToken);
         }
@@ -121,7 +123,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
         // Nothing changed: the old password signs in, and the user's token is live.
         using IServiceScope after = CreateScope();
         (await after.ServiceProvider.GetRequiredService<IIdentityService>()
-            .ValidateCredentialsAsync(Email, Password, TestContext.Current.CancellationToken)).ShouldBeSuccess();
+            .ValidateCredentialsAsync(Email, Password, null, TestContext.Current.CancellationToken)).ShouldBeSuccess();
         (await after.ServiceProvider.GetRequiredService<IRefreshTokenStore>()
             .ConsumeAsync("hash-unsaved", TestContext.Current.CancellationToken)).ShouldBeSuccess().UserId.ShouldBe(userId);
     }
@@ -148,7 +150,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
     {
         using IServiceScope scope = CreateScope();
         return await CountRefusingService(scope.ServiceProvider, logger)
-            .ValidateCredentialsAsync(Email, password, TestContext.Current.CancellationToken);
+            .ValidateCredentialsAsync(Email, password, null, TestContext.Current.CancellationToken);
     }
 
     private async Task<Result<VerifiedUser>> ChangePasswordAsync(ILogger<IdentityService> logger, string currentPassword)
@@ -165,6 +167,7 @@ public sealed class LockoutBookkeepingTests(DatabaseFixture database) : Integrat
             CountRefusingUserManager.From(services),
             services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
             services.GetRequiredService<IRefreshTokenStore>(),
+            services.GetRequiredService<SecondFactorCollaborators>(),
             logger);
 
     private sealed record CapturedEntry(LogLevel Level, EventId EventId, string Message);

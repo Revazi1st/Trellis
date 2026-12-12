@@ -46,6 +46,12 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
     // 64 bytes: long enough that a test can mint HS384/HS512 tokens with the same key, so a
     // foreign-algorithm token differs from a valid one in nothing but its algorithm.
     public const string SigningKey = "in-process-test-signing-key-long-enough-to-mint-hs384-and-hs512!";
+
+    /// <summary>
+    /// The host's one second-factor protection key (Authentication:SecondFactor:ProtectionKeys:0): 40 characters, built at
+    /// run time so no literal of the repository reads as a key.
+    /// </summary>
+    public static readonly string SecondFactorKey = string.Concat("in-process-second-factor-", new string('k', 15));
 #if (UseMultitenancy)
     /// <summary>The seeded admin's tenant; <see cref="TenantB"/> gets its own administrator on first use.</summary>
     public const string TenantA = "tenant-a";
@@ -85,6 +91,7 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
     {
         builder.UseSetting($"ConnectionStrings:{ServiceNames.Database}", _database.ConnectionString);
         builder.UseSetting("Authentication:SigningKey", SigningKey);
+        builder.UseSetting("Authentication:SecondFactor:ProtectionKeys:0", SecondFactorKey);
         // Fixtures register throwaway members; do not depend on appsettings.Development.json opting in.
         builder.UseSetting("Registration:Mode", "Open");
 
@@ -170,7 +177,7 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
         var user = new AuthenticatedUser(
             userId,
             $"scoped-{userId:N}@inprocess.test",
-            permissions
+            permissions, SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
             , TenantA
 #endif
@@ -181,7 +188,7 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
         {
             // A chain signed in by password now, at epoch 0: what a fresh sign-in of a new account carries.
             token = scope.ServiceProvider.GetRequiredService<ITokenProvider>()
-                .CreateAccessToken(user, new SessionOrigin(0, Time.GetUtcNow(), AuthenticationMethods.Password));
+                .CreateAccessToken(user, new SessionOrigin(0, Time.GetUtcNow(), AuthenticationMethods.Password), false);
         }
 
         HttpClient client = CreateClient();

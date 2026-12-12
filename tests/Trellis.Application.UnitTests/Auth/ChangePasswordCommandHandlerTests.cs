@@ -19,7 +19,7 @@ public sealed class ChangePasswordCommandHandlerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 7, 20, 12, 0, 0, TimeSpan.Zero);
     private static readonly AuthenticatedUser User = new(
-        Guid.CreateVersion7(), "member@acme.com", ["invoices:read"]
+        Guid.CreateVersion7(), "member@acme.com", ["invoices:read"], SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
         , "tenant-a"
 #endif
@@ -96,7 +96,7 @@ public sealed class ChangePasswordCommandHandlerTests
     {
         _identity.ChangePasswordAsync(User.Id, "old-pw", "new-pw", Arg.Any<CancellationToken>())
             .Returns(Result.Success(new VerifiedUser(User, 6, AuthenticationMethods.Password)));
-        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("access-token");
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>(), false).Returns("access-token");
         _tokens.CreateRefreshToken().Returns("refresh-token");
         _tokens.HashRefreshToken("refresh-token").Returns("hashed");
 
@@ -110,7 +110,7 @@ public sealed class ChangePasswordCommandHandlerTests
 
         // A sign-in by the password just verified, at the epoch the change's own cut-off answered and the handler's clock.
         var origin = new SessionOrigin(6, Now, AuthenticationMethods.Password);
-        _tokens.Received(1).CreateAccessToken(User, origin);
+        _tokens.Received(1).CreateAccessToken(User, origin, false);
         await _refreshStore.Received(1).StoreAsync(User.Id, "hashed", Now.AddDays(7), origin, Arg.Any<CancellationToken>());
 
         // The port moves the account's cut-off, so the token this pair carries is stored after it returned.
@@ -127,7 +127,7 @@ public sealed class ChangePasswordCommandHandlerTests
 
     private async Task NothingWasStoredAsync()
     {
-        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!, default!);
+        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!, default!, default);
         await _refreshStore.DidNotReceiveWithAnyArgs().StoreAsync(
             Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
     }

@@ -69,7 +69,9 @@ The capabilities this solution has, each with the doc that explains it and the d
 ## Security
 
 - ASP.NET Core Identity with JWT access tokens and single-use, rotating refresh tokens
-  ([features/auth.md](features/auth.md); [ADR-0007](adr/0007-identity-in-persistence-custom-jwt-endpoints.md)).
+  ([features/auth.md](features/auth.md); [ADR-0007](adr/0007-identity-in-persistence-custom-jwt-endpoints.md)),
+  and two-factor sign-in with an authenticator app and recovery codes
+  ([features/auth.md](features/auth.md#two-factor-sign-in); [ADR-0034](adr/0034-authentication-factors.md)).
 - Sessions that end at a per-user cut-off (a sign-out everywhere, a password change or a replayed token
   ends every chain that began before), and a recent sign-in asked for before a change to the account's
   credentials or sessions (a password change, whose request carries the password, asks for one only on

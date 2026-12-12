@@ -70,14 +70,14 @@ public sealed partial class AuthSecurityTests(DatabaseFixture database) : Integr
         // MaxFailedAccessAttempts is 5; the fifth failure trips the lockout.
         for (int attempt = 1; attempt <= 4; attempt++)
         {
-            Result<VerifiedUser> failed = await identity.ValidateCredentialsAsync("lockout@test.dev", "wrong-password", ct);
+            Result<VerifiedUser> failed = await identity.ValidateCredentialsAsync("lockout@test.dev", "wrong-password", null, ct);
             failed.Error.ShouldBe(AuthErrors.InvalidCredentials);
         }
 
-        Result<VerifiedUser> locking = await identity.ValidateCredentialsAsync("lockout@test.dev", "wrong-password", ct);
+        Result<VerifiedUser> locking = await identity.ValidateCredentialsAsync("lockout@test.dev", "wrong-password", null, ct);
         locking.Error.ShouldBe(AuthErrors.AccountLockedOut);
 
-        Result<VerifiedUser> lockedOut = await identity.ValidateCredentialsAsync("lockout@test.dev", Password, ct);
+        Result<VerifiedUser> lockedOut = await identity.ValidateCredentialsAsync("lockout@test.dev", Password, null, ct);
         lockedOut.Error.ShouldBe(AuthErrors.AccountLockedOut);
     }
 
@@ -90,15 +90,15 @@ public sealed partial class AuthSecurityTests(DatabaseFixture database) : Integr
 
         for (int attempt = 1; attempt <= 4; attempt++)
         {
-            (await identity.ValidateCredentialsAsync("reset@test.dev", "wrong-password", ct)).IsFailure.ShouldBeTrue();
+            (await identity.ValidateCredentialsAsync("reset@test.dev", "wrong-password", null, ct)).IsFailure.ShouldBeTrue();
         }
 
-        (await identity.ValidateCredentialsAsync("reset@test.dev", Password, ct)).ShouldBeSuccess();
+        (await identity.ValidateCredentialsAsync("reset@test.dev", Password, null, ct)).ShouldBeSuccess();
 
         // The counter restarted: four more failures stay "invalid credentials", not "locked".
         for (int attempt = 1; attempt <= 4; attempt++)
         {
-            Result<VerifiedUser> failed = await identity.ValidateCredentialsAsync("reset@test.dev", "wrong-password", ct);
+            Result<VerifiedUser> failed = await identity.ValidateCredentialsAsync("reset@test.dev", "wrong-password", null, ct);
             failed.Error.ShouldBe(AuthErrors.InvalidCredentials);
         }
     }
@@ -118,7 +118,7 @@ public sealed partial class AuthSecurityTests(DatabaseFixture database) : Integr
 
         using IServiceScope signingIn = CreateScope();
         VerifiedUser verified = (await signingIn.ServiceProvider.GetRequiredService<IIdentityService>()
-            .ValidateCredentialsAsync("signed-in-epoch@test.dev", Password, ct)).ShouldBeSuccess();
+            .ValidateCredentialsAsync("signed-in-epoch@test.dev", Password, null, ct)).ShouldBeSuccess();
 
         verified.User.Id.ShouldBe(userId);
         verified.SessionEpoch.ShouldBe(await EpochOfAsync(userId, ct));
@@ -144,12 +144,12 @@ public sealed partial class AuthSecurityTests(DatabaseFixture database) : Integr
         var identity = reauthenticating.ServiceProvider.GetRequiredService<IIdentityService>();
         for (int attempt = 1; attempt <= 4; attempt++)
         {
-            (await identity.ReauthenticateAsync(userId, "wrong-password", ct)).Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect, $"attempt {attempt}");
+            (await identity.ReauthenticateAsync(userId, "wrong-password", null, ct)).Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect, $"attempt {attempt}");
         }
 
         (await AccessFailedCountAsync(userId)).ShouldBe(4, "each wrong password counts toward lockout");
 
-        VerifiedUser verified = (await identity.ReauthenticateAsync(userId, Password, ct)).ShouldBeSuccess();
+        VerifiedUser verified = (await identity.ReauthenticateAsync(userId, Password, null, ct)).ShouldBeSuccess();
         verified.User.Id.ShouldBe(userId);
         verified.SessionEpoch.ShouldBe(cutOff.Epoch);
         verified.SessionEpoch.ShouldBe(await EpochOfAsync(userId, ct));
@@ -158,12 +158,12 @@ public sealed partial class AuthSecurityTests(DatabaseFixture database) : Integr
 
         for (int attempt = 1; attempt <= 4; attempt++)
         {
-            (await identity.ReauthenticateAsync(userId, "wrong-password", ct)).Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect, $"attempt {attempt} after the reset");
+            (await identity.ReauthenticateAsync(userId, "wrong-password", null, ct)).Error.ShouldBe(AuthErrors.CurrentPasswordIncorrect, $"attempt {attempt} after the reset");
         }
 
-        (await identity.ReauthenticateAsync(userId, "wrong-password", ct)).Error.ShouldBe(AuthErrors.AccountLockedOut);
-        (await identity.ReauthenticateAsync(userId, Password, ct)).Error.ShouldBe(AuthErrors.AccountLockedOut, "a 403 never confirms a password");
-        (await identity.ReauthenticateAsync(Guid.CreateVersion7(), Password, ct)).Error.ShouldBe(AuthErrors.InvalidCredentials);
+        (await identity.ReauthenticateAsync(userId, "wrong-password", null, ct)).Error.ShouldBe(AuthErrors.AccountLockedOut);
+        (await identity.ReauthenticateAsync(userId, Password, null, ct)).Error.ShouldBe(AuthErrors.AccountLockedOut, "a 403 never confirms a password");
+        (await identity.ReauthenticateAsync(Guid.CreateVersion7(), Password, null, ct)).Error.ShouldBe(AuthErrors.InvalidCredentials);
     }
 
     /// <summary>

@@ -108,13 +108,14 @@ public sealed class AuthFlowTests(AuthFlowTests.Factory factory) : IClassFixture
 
         // Deliberately not an ApiFactory: every fixture states Registration:Mode=Open, and a host setting
         // cannot be unset (a null value reaches the app as an empty string). This host is Production,
-        // so it reads the committed appsettings.json and nothing else, given only the two values the
-        // repository leaves to each environment: a database and a signing key.
+        // so it reads the committed appsettings.json and nothing else, given only the three values the
+        // repository leaves to each environment: a database, a signing key and a second-factor protection key.
         await using var unconfigured = new WebApplicationFactory<apihost::Program>();
         WebApplicationFactory<apihost::Program> shipped = unconfigured.WithWebHostBuilder(builder => builder
             .UseEnvironment(Environments.Production)
             .UseSetting($"ConnectionStrings:{ServiceNames.Database}", database)
-            .UseSetting("Authentication:SigningKey", ApiFactory.SigningKey));
+            .UseSetting("Authentication:SigningKey", ApiFactory.SigningKey)
+            .UseSetting("Authentication:SecondFactor:ProtectionKeys:0", ApiFactory.SecondFactorKey));
 
         // The committed value, not merely the enum's default: deleting the line from appsettings.json fails here.
         string? configuredMode = shipped.Services.GetRequiredService<IConfiguration>()["Registration:Mode"];

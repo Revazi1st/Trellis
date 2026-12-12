@@ -50,16 +50,21 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
     };
 
     /// <summary>
-    /// Signed in, with no permission: acting on the caller's own account or sessions. Three of them also go through the
-    /// step-up filter (<see cref="StepUpEndpoints"/>): two ask for a recent sign-in, and the status for a session of the
-    /// account's current epoch.
+    /// Signed in, with no permission: acting on the caller's own account, sessions or second factor. Seven of them also go
+    /// through the step-up filter (<see cref="StepUpEndpoints"/>): six ask for a recent sign-in, and the status for a session
+    /// of the account's current epoch.
     /// </summary>
-    private static readonly HashSet<string> AuthenticatedOnly = new(StringComparer.Ordinal)
+    internal static readonly HashSet<string> AuthenticatedOnly = new(StringComparer.Ordinal)
     {
         "POST auth/revoke-all",
         "POST auth/change-password",
         "POST auth/reauthenticate",
         "GET auth/step-up",
+        "GET auth/two-factor",
+        "POST auth/two-factor/setup",
+        "POST auth/two-factor/confirm",
+        "POST auth/two-factor/recovery-codes",
+        "POST auth/two-factor/disable",
     };
 
     /// <summary>
@@ -76,6 +81,10 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         ["POST auth/revoke-all"] = StepUpRequirement.RecentSignIn,
         ["POST auth/change-password"] = StepUpRequirement.SecondFactorIfEnrolled,
         ["GET auth/step-up"] = StepUpRequirement.None,
+        ["POST auth/two-factor/setup"] = StepUpRequirement.RecentSignIn,
+        ["POST auth/two-factor/confirm"] = StepUpRequirement.RecentSignIn,
+        ["POST auth/two-factor/recovery-codes"] = StepUpRequirement.RecentSignIn,
+        ["POST auth/two-factor/disable"] = StepUpRequirement.RecentSignIn,
     };
 
     /// <summary>
@@ -83,7 +92,7 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
     /// a write declared with Read (anyone who may look could pay or void); this table is what turns that
     /// mix-up into a red build. A new endpoint is a new row, reviewed with its <c>RequirePermission</c>.
     /// </summary>
-    private static readonly Dictionary<string, string> ExpectedPermissions = new(StringComparer.Ordinal)
+    internal static readonly Dictionary<string, string> ExpectedPermissions = new(StringComparer.Ordinal)
     {
         ["GET invoices"] = Permissions.Invoices.Read,
         ["GET invoices/{id}"] = Permissions.Invoices.Read,
@@ -108,6 +117,8 @@ public sealed class EndpointMetadataTests(ApiFactory factory) : IClassFixture<Ap
         "POST auth/login",
         "POST auth/change-password",
         "POST auth/reauthenticate",
+        "POST auth/two-factor/confirm",
+        "POST auth/two-factor/recovery-codes",
     };
 
     [Fact]

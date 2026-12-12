@@ -1,10 +1,13 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Trellis.Application.Abstractions;
+using Trellis.Application.Features.Auth;
 using Trellis.Persistence;
+using Trellis.Persistence.Identity;
 using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Results;
 using Xunit;
@@ -40,6 +43,15 @@ public sealed class UniqueConstraintTests(DatabaseFixture database) : Integratio
         ["PK_AspNetUserTokens"] = "nothing writes the table: refresh tokens live in RefreshTokens",
     };
 
+    /// <summary>The second factor's settings, as the API binds them, for the setup race: a key built at run time.</summary>
+    protected override void ConfigureServices(IServiceCollection services)
+        => services.AddSecondFactor(new ConfigurationBuilder()
+            .AddInMemoryCollection([
+                new KeyValuePair<string, string?>(
+                    "Authentication:SecondFactor:ProtectionKeys:0", string.Concat("unique-constraint-tests-", new string('u', 16))),
+            ])
+            .Build());
+
     [Fact]
     public async Task An_unregistered_unique_violation_throws_out_of_the_commit_and_writes_nothing()
     {
@@ -73,6 +85,37 @@ public sealed class UniqueConstraintTests(DatabaseFixture database) : Integratio
         Result outcome = await second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(ct);
 
         outcome.Error.ShouldBe(IdempotencyErrors.Duplicate);
+    }
+
+    /// <summary>
+    /// T9: two first setups of one account, each past its replacing statement (no pending row to replace) and holding an
+    /// unsaved row, then both commit: the first stands, the second loses at <c>PK_TotpAuthenticators</c> and comes back
+    /// as <see cref="AuthErrors.TwoFactorAlreadyEnabled"/> (a 409), not a 500.
+    /// </summary>
+    [Fact]
+    public async Task Two_first_setups_of_one_account_store_one_authenticator_and_answer_the_other_a_conflict()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await IdentitySeed.EnsureRolesAndPermissionsAsync(Services.GetRequiredService<RoleManager<IdentityRole<Guid>>>());
+        Guid userId;
+        using (IServiceScope registering = CreateScope())
+        {
+            userId = (await registering.ServiceProvider.GetRequiredService<IIdentityService>()
+                .RegisterAsync("setup-race@unique.test", "Unique-c0nstraint!", ct)).ShouldBeSuccess();
+        }
+
+        using IServiceScope first = CreateScope();
+        using IServiceScope second = CreateScope();
+        (await first.ServiceProvider.GetRequiredService<IIdentityService>().SetUpTwoFactorAsync(userId, ct)).ShouldBeSuccess();
+        (await second.ServiceProvider.GetRequiredService<IIdentityService>().SetUpTwoFactorAsync(userId, ct)).ShouldBeSuccess();
+
+        (await first.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(ct)).ShouldBeSuccess();
+        Result lost = await second.ServiceProvider.GetRequiredService<IUnitOfWork>().CommitAsync(ct);
+
+        lost.Error.ShouldBe(AuthErrors.TwoFactorAlreadyEnabled);
+        using IServiceScope reader = CreateScope();
+        (await reader.ServiceProvider.GetRequiredService<AppDbContext>().Set<TotpAuthenticator>()
+            .CountAsync(a => a.UserId == userId, ct)).ShouldBe(1);
     }
 
     [Fact]

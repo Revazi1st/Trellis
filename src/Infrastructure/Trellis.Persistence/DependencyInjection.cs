@@ -3,9 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Trellis.Application.Abstractions;
+using Trellis.Application.Authorization;
 using Trellis.Domain.Invoices;
 using Trellis.Persistence.Idempotency;
 using Trellis.Persistence.Identity;
+using Trellis.Persistence.Identity.SecondFactor;
 using Trellis.Persistence.Interceptors;
 using Trellis.Persistence.Outbox;
 using Trellis.Persistence.Repositories;
@@ -64,6 +66,13 @@ public static class DependencyInjection
             .AddEntityFrameworkStores<AppDbContext>();
 
         services.AddScoped<IIdentityService, IdentityService>();
+        // What IdentityService takes for the second factor is registered here, beside it, never by AddSecondFactor:
+        // every host that constructs IdentityService (the migration job included, which binds no authentication
+        // setting) can construct these (spec 9.6.4; OptionsConventionTests' migration-job fact).
+        services.AddScoped<SecondFactorProtector>();
+        services.AddScoped<TotpVerifier>();
+        services.AddScoped<RecoveryCodeStore>();
+        services.AddScoped<SecondFactorCollaborators>();
         services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
         services.AddScoped<IIdempotencyStore, IdempotencyStore>();
         services.AddScoped<IOutboxOperations, OutboxOperations>();
@@ -96,6 +105,29 @@ public static class DependencyInjection
             provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<OutboxOptions>>().Value);
         services.AddSingleton<OutboxMetrics>();
         services.AddHostedService<OutboxProcessor>();
+        return services;
+    }
+
+    /// <summary>
+    /// Binds the authenticator's settings from <c>Authentication:SecondFactor</c> and states their cross-field rules, and
+    /// nothing else: the services that read them (<c>SecondFactorProtector</c>, <c>TotpVerifier</c>, <c>IdentityService</c>)
+    /// are registered by <see cref="AddPersistence(IServiceCollection, Action{DbContextOptionsBuilder})"/> in every host and
+    /// read the options when they are called, so a host that never calls this (the migration job) still builds them
+    /// (spec 9.6.4). The API calls it and promotes the DataAnnotations to a boot check
+    /// (<c>AddOptions&lt;SecondFactorOptions&gt;().ValidateDataAnnotations().ValidateOnStart()</c>): it refuses to boot
+    /// without a protection key, with a short one, with a colon in the issuer, or with a role the catalogue does not hold.
+    /// </summary>
+    public static IServiceCollection AddSecondFactor(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<SecondFactorOptions>()
+            .Bind(configuration.GetSection(SecondFactorOptions.SectionName))
+            .Validate(
+                static o => o.ProtectionKeys.All(static key => key is { Length: >= 32 }),
+                "Authentication:SecondFactor:ProtectionKeys: every key must be 32 characters or more.")
+            // A misspelt role would require a factor of nobody: the catalogue is the one list the seed creates roles from.
+            .Validate(
+                static o => o.RequiredForRoles.All(Roles.Permissions.ContainsKey),
+                "Authentication:SecondFactor:RequiredForRoles names a role that is not in the role catalogue (Roles.Permissions); role names are case-sensitive.");
         return services;
     }
 

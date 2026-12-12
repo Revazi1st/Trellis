@@ -14,7 +14,7 @@ public sealed class RefreshTokenCommandHandlerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 7, 20, 12, 0, 0, TimeSpan.Zero);
     private static readonly AuthenticatedUser User = new(
-        Guid.CreateVersion7(), "member@acme.com", ["invoices:read"]
+        Guid.CreateVersion7(), "member@acme.com", ["invoices:read"], SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
         , "tenant-a"
 #endif
@@ -36,7 +36,7 @@ public sealed class RefreshTokenCommandHandlerTests
         _tokens.HashRefreshToken("presented").Returns("hashed");
         _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(new ConsumedRefreshToken(User.Id, Origin)));
         _identity.GetUserAsync(User.Id, Arg.Any<CancellationToken>()).Returns(Result.Success(User));
-        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("new-access");
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>(), false).Returns("new-access");
         _tokens.CreateRefreshToken().Returns("new-refresh");
         _tokens.HashRefreshToken("new-refresh").Returns("new-hashed");
 
@@ -60,14 +60,14 @@ public sealed class RefreshTokenCommandHandlerTests
         _tokens.HashRefreshToken("presented").Returns("hashed");
         _refreshStore.ConsumeAsync("hashed", Arg.Any<CancellationToken>()).Returns(Result.Success(new ConsumedRefreshToken(User.Id, origin)));
         _identity.GetUserAsync(User.Id, Arg.Any<CancellationToken>()).Returns(Result.Success(User));
-        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("new-access");
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>(), false).Returns("new-access");
         _tokens.CreateRefreshToken().Returns("new-refresh");
         _tokens.HashRefreshToken("new-refresh").Returns("new-hashed");
 
         (await CreateHandler().Handle(new RefreshTokenCommand("presented"), TestContext.Current.CancellationToken))
             .ShouldBeSuccess();
 
-        _tokens.Received(1).CreateAccessToken(User, origin);
+        _tokens.Received(1).CreateAccessToken(User, origin, false);
         await _refreshStore.Received(1).StoreAsync(User.Id, "new-hashed", Arg.Any<DateTimeOffset>(), origin, Arg.Any<CancellationToken>());
     }
 

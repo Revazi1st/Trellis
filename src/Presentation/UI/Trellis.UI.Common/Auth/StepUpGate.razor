@@ -1,0 +1,274 @@
+@* A form that needs a recent sign-in asks for it before it is shown (spec-3 D32). The gate asks the API what the
+   session satisfies; satisfied, it renders its content; otherwise a prompt whose pair starts a new session at
+   ReturnUrl, never one replaced in place. It injects the account client, the session host and the auth state (to ask
+   nothing for a signed-out visitor, whom the page sends to sign-in) and nothing else of the session; what is typed
+   stays in its private fields (UiConventionTests). *@
+@inject IAccountApiClient AccountApi
+@inject ISessionHost Session
+@inject AuthenticationStateProvider AuthState
+
+@switch (_state)
+{
+    case GateState.Satisfied:
+        @ChildContent
+        break;
+
+    case GateState.Prompt:
+        <section aria-labelledby="@_headingId">
+            @* At the level the page gives: below a section's own h2, an h3. *@
+            @switch (HeadingLevel)
+            {
+                case 3:
+                    <h3 id="@_headingId">Confirm it's you</h3>
+                    break;
+                case 4:
+                    <h4 id="@_headingId">Confirm it's you</h4>
+                    break;
+                default:
+                    <h2 id="@_headingId">Confirm it's you</h2>
+                    break;
+            }
+            <p class="hint">@(_model.AskForSecondFactor
+                ? "Enter your password and a code from your authenticator app to continue."
+                : "Enter your password to continue.")</p>
+            <EditForm Model="_model" OnValidSubmit="ConfirmAsync" class="form">
+                <DataAnnotationsValidator />
+                <ServerValidation @ref="_server" />
+
+                @* For a password manager only: which account the password belongs to. Hidden by its attribute, never by a style. *@
+                <input type="text" autocomplete="username" value="@_userName" readonly hidden />
+
+                <label>
+                    Password
+                    <InputText @ref="_passwordField" type="password" @bind-Value="_model.Password" autocomplete="current-password" />
+                    <ValidationMessage For="() => _model.Password" />
+                </label>
+                @if (_model.AskForSecondFactor)
+                {
+                    @if (_model.UseRecoveryCode)
+                    {
+                        <label>
+                            Recovery code
+                            <InputText @bind-Value="_model.RecoveryCode" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                            <ValidationMessage For="() => _model.RecoveryCode" />
+                        </label>
+                    }
+                    else
+                    {
+                        <label>
+                            Authenticator code
+                            <InputText @bind-Value="_model.TwoFactorCode" autocomplete="one-time-code" inputmode="numeric" />
+                            <ValidationMessage For="() => _model.TwoFactorCode" />
+                        </label>
+                    }
+                    <p>
+                        <button type="button" class="link-button" disabled="@_busy" @onclick="SwapProof">@(_model.UseRecoveryCode ? "Use a code from the app instead" : "Use a recovery code instead")</button>
+                    </p>
+                }
+
+                @if (_error is not null)
+                {
+                    <p class="error" role="alert">@_error</p>
+                }
+
+                <button type="submit" disabled="@_busy">@(_busy ? "Confirming…" : "Continue")</button>
+            </EditForm>
+        </section>
+        break;
+
+    case GateState.Unavailable:
+        <p class="error" role="alert">@_error</p>
+        break;
+
+    case GateState.Ended:
+        @* The session's chain has ended elsewhere: neither the form nor a prompt; the host takes the user to sign-in. *@
+        break;
+
+    default:
+        <p class="hint" role="status">Checking…</p>
+        break;
+}
+
+@code {
+    /// <summary>The way the API names an authenticator among the ways an account can step up.</summary>
+    private const string Totp = "totp";
+
+    /// <summary>The alert when the API answered a pair and this browser could not take it.</summary>
+    private const string HandOverFailed = "This browser could not be signed in again. Reload the page and try again.";
+
+    /// <summary>Each gate's heading has an id of its own, so two gates on one page never share one.</summary>
+    private static int s_headings;
+
+    private readonly string _headingId = NextHeadingId();
+    private string? _userName;
+    private StepUpForm _model = new();
+    private ServerValidation? _server;
+    private InputText? _passwordField;
+    private bool _focusPassword;
+
+    // The account's factors as the last status named them: a gate that opened satisfied still asks an account with an
+    // authenticator for its code when a page calls RequireAsync().
+    private bool _hasAuthenticator;
+    private GateState _state = GateState.Checking;
+    private string? _error;
+    private bool _busy;
+
+    private enum GateState
+    {
+        Checking,
+        Satisfied,
+        Prompt,
+        Unavailable,
+        Ended,
+    }
+
+    /// <summary>What the content needs of the session.</summary>
+    [Parameter, EditorRequired]
+    public StepUpNeed Requirement { get; set; }
+
+    /// <summary>Where the new session opens after the prompt: the page the gate stands on, put through <c>LoginRedirect.LocalReturnUrl</c>.</summary>
+    [Parameter, EditorRequired]
+    public string ReturnUrl { get; set; } = string.Empty;
+
+    /// <summary>The prompt heading's level: 2, the default, under the page's h1; 3 inside a section headed by an h2; at most 4.</summary>
+    [Parameter]
+    public int HeadingLevel { get; set; } = 2;
+
+    /// <summary>The form the gate guards.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>
+    /// Shows the prompt in place of the content: a page calls it when its submit is refused with
+    /// <c>Auth.StepUpRequired</c> (the window ran out while the form was open). What was typed into the form is lost.
+    /// The prompt's alert says why it is back, and the focus moves to its password field: the button the user pressed
+    /// has left the page. The account's factors are asked again first: one turned on since the gate's check (on a host
+    /// that navigates in place, the same gate) is asked for, or the API's <c>Auth.TwoFactorCodeRequired</c> has no field.
+    /// </summary>
+    public async Task RequireAsync()
+    {
+        ApiResult<StepUpStatusResponse> status = await AccountApi.GetStepUpAsync();
+        if (status is { IsSuccess: true, Value: { } answer })
+        {
+            _hasAuthenticator = answer.Factors.Contains(Totp, StringComparer.Ordinal);
+        }
+
+        ShowPrompt(_hasAuthenticator);
+        _error = ApiResponses.StepUpRequired;
+        _focusPassword = true;
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusPassword && _state == GateState.Prompt)
+        {
+            _focusPassword = false;
+            await Focus.MoveToAsync(_passwordField?.Element);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The page around the gate sends a signed-out visitor to sign-in. Asked, the API would answer 401, and the
+        // gate would end a session that is not there while the page redirects.
+        AuthenticationState state = await AuthState.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated != true)
+        {
+            _state = GateState.Ended;
+            return;
+        }
+
+        _userName = state.User.Identity.Name;
+
+        await CheckAsync();
+    }
+
+    private async Task CheckAsync()
+    {
+        _state = GateState.Checking;
+        ApiResult<StepUpStatusResponse> status = await AccountApi.GetStepUpAsync();
+
+        if (status is { IsSuccess: true, Value: { } answer })
+        {
+            _hasAuthenticator = answer.Factors.Contains(Totp, StringComparer.Ordinal);
+            bool satisfied = Requirement == StepUpNeed.RecentSignIn ? answer.RecentSignIn : answer.SecondFactorIfEnrolled;
+            if (satisfied)
+            {
+                _state = GateState.Satisfied;
+            }
+            else
+            {
+                ShowPrompt(_hasAuthenticator);
+            }
+
+            return;
+        }
+
+        if (status.StatusCode == 401)
+        {
+            // The session's chain has ended (a sign-out everywhere elsewhere, a factor changed): no factor to ask for.
+            _state = GateState.Ended;
+            await Session.EndSessionAsync();
+            return;
+        }
+
+        _error = status.Error;
+        _state = GateState.Unavailable;
+    }
+
+    private static string NextHeadingId() => $"step-up-heading-{Interlocked.Increment(ref s_headings)}";
+
+    private void ShowPrompt(bool askForSecondFactor)
+    {
+        _model = new StepUpForm { AskForSecondFactor = askForSecondFactor };
+        _error = null;
+        _busy = false;
+        _state = GateState.Prompt;
+    }
+
+    private void SwapProof()
+    {
+        _model.UseRecoveryCode = !_model.UseRecoveryCode;
+        _model.TwoFactorCode = _model.RecoveryCode = string.Empty;
+        _error = null;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        // One confirmation at a time: a press while the first is at the API sends nothing.
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        ApiResult<TokenResponse> result = await AccountApi.ReauthenticateAsync(_model.ToRequest());
+
+        if (result is { IsSuccess: true, Value: { } tokens })
+        {
+            try
+            {
+                // A fresher pair always starts a new session: on the web a new session id and a page load at ReturnUrl,
+                // where the gate asks again and lets the form through; a host that holds its own tokens stores the
+                // pair and stays, so the gate asks again here.
+                await Session.StartSessionAsync(tokens.AccessToken, tokens.RefreshToken, LoginRedirect.LocalReturnUrl(ReturnUrl));
+                await CheckAsync();
+            }
+            catch (Exception handOverFailed) when (handOverFailed is TimeoutException or Microsoft.JSInterop.JSException or InvalidOperationException)
+            {
+                _model.Password = _model.TwoFactorCode = _model.RecoveryCode = string.Empty;
+                _error = HandOverFailed;
+                _busy = false;
+            }
+
+            return;
+        }
+
+        _error = _server?.Show(result) ?? result.Error;
+        _model.TwoFactorCode = _model.RecoveryCode = string.Empty;
+        _busy = false;
+    }
+}

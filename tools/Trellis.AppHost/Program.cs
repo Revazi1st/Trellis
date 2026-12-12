@@ -90,13 +90,16 @@ if (builder.ExecutionContext.IsRunMode)
 
 if (builder.ExecutionContext.IsPublishMode)
 {
-    // The two secrets a deployment must supply, as parameters: the compose file reads them from .env
-    // (SIGNING_KEY, SEED_ADMIN_PASSWORD) instead of leaving them to hand edits of the YAML, and 'aspire publish'
-    // and 'aspire deploy' ask for them unless the AppHost's configuration holds them (Parameters:signing-key,
-    // Parameters:seed-admin-password). Run mode declares neither: F5 uses the Development key and password.
+    // The three secrets a deployment must supply, as parameters: the compose file reads them from .env
+    // (SIGNING_KEY, SECOND_FACTOR_KEY, SEED_ADMIN_PASSWORD) instead of leaving them to hand edits of the YAML, and
+    // 'aspire publish' and 'aspire deploy' ask for them unless the AppHost's configuration holds them
+    // (Parameters:signing-key, Parameters:second-factor-key, Parameters:seed-admin-password). Run mode declares none:
+    // F5 uses the Development keys and password.
     var signingKey = builder.AddParameter("signing-key", secret: true);
+    var secondFactorKey = builder.AddParameter("second-factor-key", secret: true);
     var seedAdminPassword = builder.AddParameter("seed-admin-password", secret: true);
     api.WithEnvironment("Authentication__SigningKey", signingKey);
+    api.WithEnvironment("Authentication__SecondFactor__ProtectionKeys__0", secondFactorKey);
     migrations.WithEnvironment("Seed__AdminPassword", seedAdminPassword);
 
     // The long-running services come back after a crash or a reboot of the host. The migration job keeps no

@@ -72,6 +72,11 @@ builder.EnrichNpgsqlDbContext<AppDbContext>(static settings =>
 builder.Services.AddOptions<Trellis.Persistence.Maintenance.RetentionOptions>().ValidateDataAnnotations().ValidateOnStart();
 builder.Services.AddOptions<Trellis.Persistence.Outbox.OutboxOptions>().ValidateDataAnnotations().ValidateOnStart();
 
+// The authenticator's settings (Authentication:SecondFactor): bound by AddSecondFactor with its cross-field rules, checked
+// here at boot. Without a protection key of 32 characters or more the API refuses to start, naming the key.
+builder.Services.AddSecondFactor(builder.Configuration);
+builder.Services.AddOptions<Trellis.Persistence.Identity.SecondFactorOptions>().ValidateDataAnnotations().ValidateOnStart();
+
 // This host mints and validates tokens, so a missing or too-short signing key must stop it at boot
 // with an actionable message rather than fail the first login. AddApiAuthentication then reads those
 // same validated options — the Authentication section is never bound a second time.

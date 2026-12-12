@@ -6,7 +6,8 @@ Identity lives in Persistence; the API maps custom endpoints — no `MapIdentity
 ## Application (`src/Core/Trellis.Application/Features/Auth/`)
 
 Slices: `Login`, `Register`, `RefreshToken`, `Logout`, `RevokeSessions`, `ChangePassword`,
-`Reauthenticate` — command + `internal sealed` handler each — and `GetStepUpStatus`, a query.
+`Reauthenticate`, `SetUpTwoFactor`, `ConfirmTwoFactor`, `RegenerateRecoveryCodes`, `DisableTwoFactor` —
+command + `internal sealed` handler each — and `GetStepUpStatus` and `GetTwoFactorStatus`, queries.
 `TokenIssuer` mints the access+refresh pair (shared by login, refresh, password change and
 re-authentication) with the origin its caller passes; `StepUpPolicy` beside it decides what a session
 satisfies (*Recent authentication (step-up)*). Ports:
@@ -66,10 +67,12 @@ satisfies (*Recent authentication (step-up)*). Ports:
 | unmarked and unexpired, of an earlier epoch (the successor of a rotation in flight when the epoch moved, or a sign-in saved after it) | nothing | 1113, Warning |
 | expired and unmarked, or unknown | nothing | nothing |
 
-- **Account lockout**: 5 failed password attempts lock the account for 15 minutes
-  (`Auth.AccountLockedOut` → 403). A successful login resets the counter, and so does a password
-  change or a re-authentication, whose wrong password counts like a failed sign-in (*Password change*,
-  *Recent authentication (step-up)*). This is per-account
+- **Account lockout**: 5 failed sign-in attempts, wrong passwords or second-factor attempts, lock the
+  account for 15 minutes (`Auth.AccountLockedOut` → 403). A successful sign-in resets the counter (for an
+  account with an authenticator, its second step does, never the password alone: *Two-factor sign-in*),
+  and so does a re-authentication (on such an account, by its code or recovery code) and a password
+  change on an account without an authenticator; a wrong password at either counts like a failed sign-in
+  (*Password change*, *Recent authentication (step-up)*). This is per-account
   defense; the `auth` rate-limit policy (10/min per user/IP) is the per-source layer.
   Login answers 401 `Auth.InvalidCredentials` for an unknown e-mail and a wrong password alike,
   spending the same password-hash work on both (`DummyPasswordHash`), so neither the answer nor
@@ -111,8 +114,16 @@ satisfies (*Recent authentication (step-up)*). Ports:
   others), after a fault between the move of a sign-out everywhere or a replay and its marking, when an
   instance of a version before the session cut-off stored it while both versions ran, or after an
   operator moved the epoch by hand) and 1114 `SessionsEnded` (Information, user id, the new epoch and
-  how many tokens were marked revoked: a cut-off made on purpose, by a sign-out everywhere or a password
-  change). After a statement the database ran but whose acknowledgement was lost, which the server then
+  how many tokens were marked revoked: a cut-off made on purpose, by a sign-out everywhere, a password
+  change or a second factor added or removed). Two-factor sign-in writes 1115 `SecondFactorFailed`
+  (Warning, user id and whether the proof was checked; message "Second factor failed for user {UserId}
+  (checked: {Checked})"), which reads two ways: "checked: True" is a wrong code or recovery code after a
+  correct password, so whoever typed it has the password; "checked: False" is an attempt refused
+  unchecked because another attempt on the account was being counted at that instant, a burst, which is
+  an attack or a client that sends twice. Then 1116 `RecoveryCodeRedeemed` (Information, user id and how
+  many codes are left), 1117 `TwoFactorEnabled`, 1118 `TwoFactorDisabled` and 1119
+  `RecoveryCodesRegenerated` (Information, user id), and 1120 `TwoFactorCodeReplayed` (Warning, user id:
+  a correct code for a step already accepted, so someone saw a code). After a statement the database ran but whose acknowledgement was lost, which the server then
   sends again, 1107's flag and the counts of 1107 and 1114 can understate: false, or a count of 0, for a
   presentation or a cut-off that did end and mark sessions. A password change writes 1109
   `PasswordChanged` (Information, user id and how many refresh tokens it revoked) and 1114 after
@@ -127,7 +138,8 @@ satisfies (*Recent authentication (step-up)*). Ports:
   `PasswordChangeRejectedLockedOut` (Information, user id) and 1112 `PasswordChangeNotSaved` (Warning,
   user id and Identity's error codes: Identity refused the update, the 500 below), and 1103, 1105 and
   1106 when its wrong passwords lock the account or the count cannot be written.
-  Never a password, current or new, never the e-mail as typed, never a token.
+  Never a password, current or new, never the e-mail as typed, never a token, a code, a recovery code or
+  an authenticator key.
 - **The caller on every signal**: right after authentication, `UserTelemetryMiddleware` (Api.Common)
   puts the signed-in caller's user id in the log scope (`CallerUserId`; not `UserId`, which the security
   events above use for the account an event is about) and on the request span (`enduser.id`), so the
@@ -150,7 +162,8 @@ satisfies (*Recent authentication (step-up)*). Ports:
   password and gets a new token pair. The current password is verified as at sign-in: a locked account
   answers 403 `Auth.AccountLockedOut` whatever is supplied, a wrong one answers 400
   `Auth.CurrentPasswordIncorrect` on `currentPassword` and counts toward lockout (the fifth locks the
-  account), a right one resets the count. A new password that breaks one of Identity's password rules
+  account), a right one resets the count on an account without an authenticator; on one with an
+  authenticator it gives nothing back, a changed password included: only a second factor does. A new password that breaks one of Identity's password rules
   answers 400 `Auth.PasswordRejected` on `newPassword` with one fixed sentence per rule, the sentences a
   registration answers ("The new password cannot be used." for a rule a project's own password validator
   adds); the current password is checked first, so the rules are told only to someone who knows it. On
@@ -202,6 +215,65 @@ satisfies (*Recent authentication (step-up)*). Ports:
   normalise, refused before the lookup with the sentence an e-mail Identity refuses gets
   (`RegistrationErrors.EmailRejected`).
 
+### Two-factor sign-in
+
+An account can add an authenticator app as a second factor (TOTP, RFC 6238: six digits, 30 seconds),
+with ten recovery codes for a lost phone (ADR-0034, its amendment on the authenticator). Sign-in is the
+same request sent twice (`LoginRequest`'s `twoFactorCode` or `recoveryCode`); nothing half-signed-in is
+kept between the two:
+
+| The account has an authenticator, and the request carries | `auth/login` (anonymous) | `auth/reauthenticate` (signed in) |
+|---|---|---|
+| a correct password, no second factor | 401 `Auth.SecondFactorRequired` | 400 `Auth.TwoFactorCodeRequired` at `twoFactorCode` |
+| a correct password, a wrong or replayed code or recovery code | 401 `Auth.SecondFactorIncorrect` (counted) | 400 `Auth.TwoFactorCodeIncorrect` at the member sent (counted) |
+| a correct password and a correct second factor | 200, the pair | 200, the pair |
+| both members | 400 from the validator, each naming the other | the same |
+| a wrong password, whatever else | 401 `Auth.InvalidCredentials`, counted | 400 `Auth.CurrentPasswordIncorrect` at `password`, counted |
+
+An account without an authenticator ignores both members.
+
+- **The count.** An attempt at the second step is counted toward the lockout before its code or recovery
+  code is checked, and checked only if the count was saved, so attempts sent at the same instant buy one
+  check between them (the others are event 1115 with "checked: False"). A correct second factor gives the
+  count back, and a correct password alone never does while the factor is pending. The fifth attempt is
+  checked too, and a right code there signs in.
+- **A code.** A code is good for its 30-second step and one either side, read from the host's
+  `TimeProvider`. Each step is accepted once, through one conditional statement on the authenticator's
+  last accepted step, so a code seen and sent again is refused, counted and written as event 1120. Of
+  codes sent at the same instant, those that lose the race to count the attempt are not checked at all:
+  each is refused as a wrong code, adds no strike and is written as event 1115 (`checked: False`); one
+  that was counted and lost only the step to another is a replay, 1120.
+- **Recovery codes.** Turning the authenticator on answers ten recovery codes, five groups of five
+  characters (117 bits), shown once and stored only as SHA-256 hashes. Each works once, in place of a code
+  from the app, at sign-in or at re-authentication; event 1116 says how many are left. A new set
+  (`two-factor/recovery-codes`, with the password) replaces every code left, and switching the factor off
+  removes them.
+- **Turning it on and off.** `two-factor/setup` answers a key (base32, shown in groups of four) and an
+  `otpauth:` address an authenticator app opens; the key is pending until `two-factor/confirm` sends a
+  code from the app and the account's password. A wrong code there is 400 `Auth.TwoFactorCodeIncorrect`
+  at `code`, not counted (the key is not a factor yet); a wrong password is 400
+  `Auth.CurrentPasswordIncorrect` at `password`, counted. A confirmation moves the session cut-off: every
+  other session ends and the answer carries a new pair with the ten codes. `two-factor/disable` answers 204
+  and ends every session, the caller's included; the user signs in again with the password alone. The
+  key is stored encrypted under `Authentication:SecondFactor:ProtectionKeys` (AES-256-GCM, bound to its
+  user; `docs/deployment.md`) and is never answered again once confirmed. A confirmation, a new set of codes or a switch-off
+  whose account changed after its password was checked (a password change, an operator's reset) answers 409
+  `Concurrency.Conflict`, also when the server retries it after a fault at its commit; if an earlier commit
+  of that request had already stood, what it did stands (the factor on, the codes replaced or the factor off),
+  and a new set of codes needs the new password.
+- **Requiring a second factor for a role** (`Authentication:SecondFactor:RequiredForRoles`, empty by
+  default). For a user of a listed role, a session that did not sign in with a second factor is minted
+  with no permission and the claim `second_factor_required`, at sign-in and at every refresh. Such a user
+  can reach their own account and nothing else: the step-up status, re-authentication, the password
+  change, sign-out everywhere and the five two-factor endpoints; every endpoint with a permission answers
+  403. Enrolling answers a pair with both proofs, and the permissions are back. The rule keeps a session
+  without a factor from working, not from binding one: until such a user has enrolled, the password alone
+  enrols. To require it of administrators, set `Authentication__SecondFactor__RequiredForRoles__0=Administrator`;
+  the seeded administrator then enrols at its first sign-in. A role that is not in `Roles.Permissions`
+  (names are case-sensitive) stops the API at boot.
+- **A lost authenticator with no code left** is reset by an operator (`docs/deployment.md`, *Resetting a
+  user's second factor*): nothing here proves who is asking.
+
 ### Recent authentication (step-up)
 
 A change to the account's credentials or sessions asks for more than a valid token: a recent sign-in,
@@ -209,12 +281,16 @@ with the second factor on an account that has one; where the request already car
 password change), it asks for this only on an account that has a second factor.
 Recent is `Authentication:StepUpMinutes` (10; 1 to 1440), counted from the sign-in the session began
 with: a refresh does not renew it. An account that has a second factor must have signed in with it
-(Identity's `TwoFactorEnabled`; nothing in the template sets it yet).
+(Identity's `TwoFactorEnabled`, which confirming an authenticator sets: *Two-factor sign-in*).
 
 | Endpoint | Asks for |
 | --- | --- |
 | `POST /auth/revoke-all` | a recent sign-in |
 | `POST /auth/change-password` | nothing more on an account without a second factor (the request carries the current password); a recent sign-in with the factor on an account that has one |
+| `POST /auth/two-factor/setup` | a recent sign-in |
+| `POST /auth/two-factor/confirm` | a recent sign-in (the request also carries the password) |
+| `POST /auth/two-factor/recovery-codes` | a recent sign-in, with the factor (the request also carries the password) |
+| `POST /auth/two-factor/disable` | a recent sign-in, with the factor |
 | `GET /auth/step-up` | nothing more |
 
 Each of them refuses an access token issued before the account's last cut-off (its `session_epoch` is
@@ -228,7 +304,8 @@ account once per call (its epoch and whether it has a second factor), and it run
 authentication, authorization and the rate limiter and before the handler, so a stale sign-in costs no
 lockout strike. A refresh would not help, since the instant is inherited: the client sends the password
 again to `POST /auth/reauthenticate` and uses the pair it gets, a new session signed in now.
-Re-authentication verifies the password as sign-in does, for the caller's own account: a locked account
+Re-authentication verifies the password as sign-in does, for the caller's own account (and, on an account
+with an authenticator, the code or recovery code beside it, *Two-factor sign-in*): a locked account
 is 403 `Auth.AccountLockedOut`, a wrong password counts toward lockout and is 400
 `Auth.CurrentPasswordIncorrect` at the field `password` (the bearer was valid, so not a 401), a right
 one resets the count, and events 1101, 1103 and 1104 are written as at sign-in. It takes the `auth` rate
@@ -236,7 +313,8 @@ limit, per user; it is not under step-up and does not compare the token's epoch,
 full proof; and it does not end the session the caller held: a client that replaces that session sends
 its refresh token to `POST /auth/logout`. `GET /auth/step-up` answers what the caller's session
 satisfies (`recentSignIn`, `secondFactorIfEnrolled`), the window in seconds (`maxAgeSeconds`) and the
-ways the account can step up (`factors`: `["password"]`), so a client can ask before it shows a form
+ways the account can step up (`factors`: `["password"]`, or `["totp"]` for an account with an
+authenticator, meaning the password and a code), so a client can ask before it shows a form
 rather than read the access token itself; it and the filter decide through the same `StepUpPolicy`. The
 access token carries what the check reads: `auth_time`, `amr` (`pwd` for a password; RFC 8176's `otp`,
 `swk` and `mfa` are mapped too, for a second factor) and `session_epoch`.
@@ -267,21 +345,28 @@ reads the account's epoch in `OnTokenValidated` (`AuthenticationExtensions`) and
 | POST | `/api/v1/auth/change-password` | authenticated, `auth` rate limit (per user), step-up: a recent sign-in with the second factor, on an account that has one |
 | POST | `/api/v1/auth/reauthenticate` | authenticated, `auth` rate limit (per user) |
 | GET | `/api/v1/auth/step-up` | authenticated, a token of the account's current epoch |
+| GET | `/api/v1/auth/two-factor` | authenticated |
+| POST | `/api/v1/auth/two-factor/setup` | authenticated, step-up |
+| POST | `/api/v1/auth/two-factor/confirm` | authenticated, `auth` rate limit (per user), step-up; body `code` and `password` |
+| POST | `/api/v1/auth/two-factor/recovery-codes` | authenticated, `auth` rate limit (per user), step-up; body `password` |
+| POST | `/api/v1/auth/two-factor/disable` | authenticated, step-up |
 
 The strict `auth` policy guards the endpoints that take a guessable credential (register, login, the
-current password of change-password and the password of reauthenticate, where the caller is signed in
-and the limit is therefore per user); refresh and logout take an unguessable token and sit under the
+current password of change-password, the password of reauthenticate, and the code and password of
+two-factor confirm and recovery-codes, where the caller is signed in and the limit is therefore per user); refresh and logout take an unguessable token and sit under the
 global per-client limiter only, so a shared source such as the Blazor Server host never turns silent
 refreshes into 429s (ADR-0021). Every other endpoint on the versioned group requires authentication by
 default; these four are the whole anonymous allowlist (`EndpointMetadataTests`). Each remaining
-endpoint but the four of `EndpointMetadataTests.AuthenticatedOnly` (`revoke-all`, `change-password`,
-`reauthenticate` and `step-up`, which act on the caller's own account) requires exactly one
+endpoint but the nine of `EndpointMetadataTests.AuthenticatedOnly` (`revoke-all`, `change-password`,
+`reauthenticate`, `step-up` and the five two-factor endpoints, which act on the caller's own account)
+requires exactly one
 permission, pinned row by row in `EndpointMetadataTests.ExpectedPermissions` (a write declared with
 `invoices:read` fails the build), and proved on the wire with clients that
 `ApiFactory.CreateClientWithPermissions(...)` mints through the host's own `ITokenProvider`: the one
 permission gets the endpoint's own answer, every other permission a 403. In the OpenAPI document each
 operation's `operationId` is its endpoint class (`Register`, `Login`, `Refresh`, `Logout`,
-`RevokeSessions`, `ChangePassword`, `Reauthenticate`, `GetStepUpStatus`), the 400/429/500 problem
+`RevokeSessions`, `ChangePassword`, `Reauthenticate`, `GetStepUpStatus`, `GetTwoFactorStatus`,
+`SetUpTwoFactor`, `ConfirmTwoFactor`, `RegenerateRecoveryCodes`, `DisableTwoFactor`), the 400/429/500 problem
 responses (401/403 on the four signed-in operations) are declared by shape, and the Result statuses an
 anonymous operation's shape cannot imply are declared on the endpoint with a bare `.Produces(status)`:
 login 401/403, register 403/409, refresh 401 — each with the `ProblemResponse` body (ADR-0025,
@@ -293,7 +378,10 @@ Contracts in `Api.Contracts/Auth/AuthContracts.cs`. Errors flow as RFC 9457 prob
 `Auth.InvalidRefreshToken` 401, `Auth.EmailAlreadyInUse` 409, `Auth.RegistrationClosed` 403,
 `Auth.RegistrationRejected` 400, `Auth.RegistrationFailed` 500, `Auth.CurrentPasswordIncorrect` 400,
 `Auth.PasswordRejected` 400, `Auth.PasswordChangeFailed` 500, `Auth.StepUpRequired` 401 (with RFC
-9470's challenge, *Recent authentication (step-up)*), and 400
+9470's challenge, *Recent authentication (step-up)*), `Auth.SecondFactorRequired` and
+`Auth.SecondFactorIncorrect` 401, `Auth.TwoFactorCodeRequired` and `Auth.TwoFactorCodeIncorrect` 400 at a
+field, `Auth.TwoFactorAlreadyEnabled`, `Auth.TwoFactorNotSetUp` and `Auth.TwoFactorNotEnabled` 409,
+`Auth.SecondFactorUnreadable` 500 (*Two-factor sign-in*), and 400
 `Validation.General` with `errors[]` (`{field, code, description}`, e.g. `email` / `Validation.NotEmpty`)
 for input that fails a validator. The host's own rejections use the same vocabulary:
 `Auth.Unauthenticated` (the bearer challenge, 401), `Auth.Forbidden` (403), `RateLimit.Exceeded` (429).
@@ -453,7 +541,7 @@ on, so after a reload follow a link. Signing in there a second time starts anoth
 first tab to sign-in. The web host answers no request that names another origin, the circuit's WebSocket
 included (`UseSameOrigin`).
 
-`ChangePassword.razor` (`/account/password`, "Account" in the top bar) changes the signed-in user's
+`ChangePassword.razor` (`/account/password`, through "Account" in the top bar and the account's summary) changes the signed-in user's
 password through `IAccountApiClient`, which carries the bearer and, because its answer is a token pair,
 no `Idempotency-Key`. The form asks for the current password, the new one and the new one again (no
 reset flow exists, so a mistyped password would lock its owner out); a wrong current password and a
@@ -492,7 +580,31 @@ exception (`ApiCall`). The seeded-admin hint on the sign-in page renders only wh
 `UiOptions.ShowDevelopmentHints` (UI.Web: in Development).
 
 <!--#if (IncludeUI) -->
-The three pages are built from the design system's documented components ([design-system.md](../design-system.md)): the form, its hint and its one alert are its classes, and none of them writes a colour or a style of its own.
+**Two-factor sign-in in the web UI.** The sign-in page asks for the second factor in place: after a right
+password it shows "Authenticator code" (or "Recovery code", one press away) and sends the same request
+again with it; a wrong password at that step goes back to the first. `Account.razor` (`/account`, "Account"
+in the top bar) sums up the account (the password, two-factor sign-in on or off, the recovery codes left)
+and holds "Sign out everywhere". `TwoFactor.razor` (`/account/two-factor`) sets the authenticator up (the
+key as text in groups of four and as an "Open in an authenticator app" link, then a code and the
+password), shows the ten recovery codes once, with "I have saved them", makes a new set, and turns the
+factor off; each change asks to be confirmed on the page itself. A form that needs a recent sign-in asks
+before it is shown (`StepUpGate`): the prompt takes the password, and a code or a recovery code on an
+account with an authenticator, under a heading at the level the page gives (`HeadingLevel`: an `h3` in
+the account page's Sessions section); confirming starts a new session, so the page loads again. A session whose
+role requires a second factor it has not got is taken to `/account/two-factor` from every other page. The
+pair `confirm` answers reaches the session host only when the user presses "I have saved them", so the
+codes stay on screen until then; the new session opens at `account/two-factor?on=1`, which says
+"Two-factor sign-in turned on." once, as a notification, after its first render reaches the browser
+(the change-password page's model). A new set says "Recovery codes replaced." as it is shown. A device host's `ISessionHost` takes the same calls. A step or a
+confirmation that replaces the button the user pressed takes the focus to what replaced it (`Focus`,
+Services/, over `ElementReference.FocusAsync`): the sign-in's second step to its field, described by its
+instruction, and Back to the e-mail; the setup to its code field, described by the instruction and the
+key; the recovery codes to their heading; "New recovery codes" to the password it asks for, "Turn off"
+to Cancel, and a cancelled confirmation back to the button that opened it; a gate the page calls again
+(`Require()`) to its password field, under the alert "Confirm it's you to continue.". A page opened
+afresh moves nothing: the host's navigation focus stands.
+
+The pages are built from the design system's documented components ([design-system.md](../design-system.md)): the form, its hint and its one alert are its classes, and none of them writes a colour or a style of its own.
 <!--#endif -->
 
 Auth rejections are RFC 9457 everywhere: JwtBearer challenges (401) and forbidden (403) responses
@@ -561,9 +673,25 @@ cookie's flags, the antiforgery requirement and the one-time ticket, a new id at
 left to its circuit, sign-out reaching every circuit, the same-origin rule, the idle and absolute
 limits, the bound on one user's sessions, the asking circuit not told when its own hand-over replaces
 its session; the account client's bearer and missing key; the change-password page and form, one
-change at a time and the sentence after a lost answer; fake handlers, no browser) ·
+change at a time and the sentence after a lost answer; `LoginPageTests` (the second step in place, one
+sign-in for two presses, the focus on each step's field), `StepUpGateTests` (a gate called again asks an
+account with an authenticator for its code, says why and takes the focus), `AccountPagesTests` (each page's title and one `h1`, the key,
+the password at "Turn on", the pair handed over only after the codes are saved, the notifications after
+turning on and after new codes, the focus after each part that replaces the pressed button), `ProtectedPageTests` (a session that owes a factor
+taken to enrolment); fake handlers, no browser) ·
 `UiTests/PasswordChangeFlowTests` (with the browser tests: a change in a browser on an account the test
-registers, a new session cookie, the other tab sent to sign-in) ·
+registers, a new session cookie, the other tab sent to sign-in) · `UiTests/AccountFlowTests` (run alone
+with `UI_TESTS_ACCOUNT_RUN=1`: an account it registers takes an authenticator, signs in with a code and
+a recovery code, makes new codes and turns it off, its pages kept and scanned) ·
+`IntegrationTests/TotpTests` and `SecondFactorProtectorTests` (no Docker: RFC 6238's and RFC 4648's
+vectors; the key's envelope) · `IntegrationTests/TwoFactorTests` (a code accepted once and in its
+window, codes and recovery codes sent at once, the count before the check, the factor on only after the
+password and a correct code, new codes only with the password, switching off, an unreadable secret, the
+operator's reset as `docs/deployment.md` prints it) · `ApiTests/InProcess/TwoFactorFlowTests` (sign-in
+in two requests, re-authentication's fields, a role that requires a factor, the settings asking for the
+factor, a stolen fresh session unable to add one, the pair of an enrolment, wrong codes sent at once) ·
+`OpenApiDocumentTests` (every signed-in operation that answers a pair or recovery codes takes the
+password) ·
 `ApiTests/InProcess/TenantIsolationTests` (multi-tenancy toggle, all-options leg: the token carries
 the tenant claim, a token without it is 401, `X-Tenant-Id` never overrides the claim).
 

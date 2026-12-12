@@ -206,7 +206,7 @@ public sealed partial class DesignSystemProofTests
             {
                 await page.SetViewportSizeAsync(width, ViewportHeight);
                 await page.EmulateMediaAsync(new() { ColorScheme = scheme is Dark ? ColorScheme.Dark : ColorScheme.Light });
-                await KeepAndCheckAsync(page, $"reconnect-{state}-{width}-{scheme}",
+                await KeptPage.KeepAndCheckAsync(page, $"reconnect-{state}-{width}-{scheme}",
                     $"the reconnect dialog ({state}) over {Login} at {width} px in {scheme}");
                 // A modal dialog is in the top layer and the document behind it cannot scroll: the proof step's
                 // sideways-scroll check cannot see a dialog wider than the window, so its box is held here.

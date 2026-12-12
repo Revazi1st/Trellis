@@ -8,45 +8,101 @@
 
 <h1>Sign in</h1>
 
-<EditForm Model="_model" OnValidSubmit="SubmitAsync" class="form">
-    <DataAnnotationsValidator />
+@if (_step == Step.Password)
+{
+    <EditForm Model="_model" OnValidSubmit="SubmitAsync" class="form">
+        <DataAnnotationsValidator />
 
-    <label>
-        Email
-        <InputText @bind-Value="_model.Email" autocomplete="username" />
-        <ValidationMessage For="() => _model.Email" />
-    </label>
-    <label>
-        Password
-        <InputText type="password" @bind-Value="_model.Password" autocomplete="current-password" />
-        <ValidationMessage For="() => _model.Password" />
-    </label>
+        <label>
+            Email
+            <InputText @ref="_emailField" @bind-Value="_model.Email" autocomplete="username" />
+            <ValidationMessage For="() => _model.Email" />
+        </label>
+        <label>
+            Password
+            <InputText type="password" @bind-Value="_model.Password" autocomplete="current-password" />
+            <ValidationMessage For="() => _model.Password" />
+        </label>
 
-    @if (_error is not null)
-    {
-        <p class="error" role="alert">@_error</p>
-    }
-
-    <button type="submit" disabled="@_busy">@(_busy ? "Signing in…" : "Sign in")</button>
-    <p class="hint">
-        @* Well-known local-dev credentials: advertised only where the host says it is a developer's machine. *@
-        @if (UiOptions.Value.ShowDevelopmentHints)
+        @if (_error is not null)
         {
-            <span>Seeded admin: <code>admin@example.com</code> / <code>Admin123!</code> · </span>
+            <p class="error" role="alert">@_error</p>
         }
-        No account? <NavLink href="register">Create one</NavLink>
-    </p>
-</EditForm>
+
+        <button type="submit" disabled="@_busy">@(_busy ? "Signing in…" : "Sign in")</button>
+        <p class="hint">
+            @* Well-known local-dev credentials: advertised only where the host says it is a developer's machine. *@
+            @if (UiOptions.Value.ShowDevelopmentHints)
+            {
+                <span>Seeded admin: <code>admin@example.com</code> / <code>Admin123!</code> · </span>
+            }
+            No account? <NavLink href="register">Create one</NavLink>
+        </p>
+    </EditForm>
+}
+else
+{
+    @* The second step: the same request again with a code or a recovery code. The e-mail and the password stay in
+       this component's private fields, never persisted, so a reload starts at the password (spec-3 D31, D35). *@
+    <EditForm Model="_secondFactor" OnValidSubmit="SubmitAsync" class="form">
+        <DataAnnotationsValidator />
+
+        @if (_secondFactor.UseRecoveryCode)
+        {
+            <p id="second-step-hint" class="hint">Enter one of the recovery codes you saved when you turned on two-factor sign-in. Each works once.</p>
+            <label>
+                Recovery code
+                <InputText @ref="_proofField" @bind-Value="_secondFactor.RecoveryCode" aria-describedby="second-step-hint" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <ValidationMessage For="() => _secondFactor.RecoveryCode" />
+            </label>
+        }
+        else
+        {
+            <p id="second-step-hint" class="hint">Enter the code your authenticator app shows for this account.</p>
+            <label>
+                Authenticator code
+                <InputText @ref="_proofField" @bind-Value="_secondFactor.Code" aria-describedby="second-step-hint" autocomplete="one-time-code" inputmode="numeric" />
+                <ValidationMessage For="() => _secondFactor.Code" />
+            </label>
+        }
+
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+
+        <button type="submit" disabled="@_busy">@(_busy ? "Verifying…" : "Verify")</button>
+        <div class="actions">
+            <button type="button" class="link-button" disabled="@_busy" @onclick="SwapProof">@(_secondFactor.UseRecoveryCode ? "Use a code from the app instead" : "Use a recovery code instead")</button>
+            <button type="button" class="link-button" disabled="@_busy" @onclick="Back">Back</button>
+        </div>
+    </EditForm>
+}
 
 @code {
+    /// <summary>The API's answer to a correct password for an account with an authenticator: show the second step, say nothing.</summary>
+    private const string SecondFactorRequired = "Auth.SecondFactorRequired";
+
     /// <summary>The page a protected page sent the user here from; honoured only when it is a page of this app.</summary>
     [SupplyParameterFromQuery(Name = LoginRedirect.ReturnUrlParameter)]
     public string? ReturnUrl { get; set; }
 
     private readonly Credentials _model = new();
+    private SecondFactor _secondFactor = new();
+    private Step _step = Step.Password;
     private string? _error;
     private bool _busy;
+    private InputText? _emailField;
+    private InputText? _proofField;
+    private bool _focusStep;
 
+    private enum Step
+    {
+        Password,
+        SecondFactor,
+    }
+
+    // Both steps send the same request: the second adds exactly one of the code and the recovery code. One at a time.
     private async Task SubmitAsync()
     {
         if (_busy)
@@ -57,18 +113,77 @@
         _busy = true;
         _error = null;
 
-        ApiResult<TokenResponse> result = await AuthApi.LoginAsync(new LoginRequest(_model.Email, _model.Password));
+        ApiResult<TokenResponse> result = await AuthApi.LoginAsync(Request());
 
         if (result is { IsSuccess: true, Value: { } tokens })
         {
             // The host keeps the pair and takes the user on. On the web that ends in a page load, so the
-            // button stays busy until the browser leaves.
+            // button stays busy until the browser leaves. A session starts only for a pair.
             await Session.StartSessionAsync(tokens.AccessToken, tokens.RefreshToken, LoginRedirect.LocalReturnUrl(ReturnUrl));
+            return;
         }
-        else
+
+        _busy = false;
+        string? code = result.Problem?.Code;
+        if (string.Equals(code, SecondFactorRequired, StringComparison.Ordinal))
         {
-            _error = result.Error;
-            _busy = false;
+            // The password was right and the account has an authenticator: the second step, with no error.
+            _secondFactor = new();
+            _step = Step.SecondFactor;
+            _focusStep = true;
+            return;
+        }
+
+        if (_step == Step.SecondFactor && code is "Auth.InvalidCredentials" or "Auth.AccountLockedOut")
+        {
+            // The password no longer signs in (changed elsewhere, or the account locked meanwhile): back to it.
+            _step = Step.Password;
+            _focusStep = true;
+        }
+        else if (_step == Step.SecondFactor)
+        {
+            // A refused code: the next one is typed into an empty field.
+            _secondFactor.Code = string.Empty;
+            _secondFactor.RecoveryCode = string.Empty;
+        }
+
+        _error = result.Error;
+    }
+
+    private LoginRequest Request()
+    {
+        if (_step == Step.Password)
+        {
+            return new LoginRequest(_model.Email, _model.Password);
+        }
+
+        return _secondFactor.UseRecoveryCode
+            ? new LoginRequest(_model.Email, _model.Password, RecoveryCode: _secondFactor.RecoveryCode)
+            : new LoginRequest(_model.Email, _model.Password, TwoFactorCode: _secondFactor.Code);
+    }
+
+    private void SwapProof()
+    {
+        _secondFactor = new() { UseRecoveryCode = !_secondFactor.UseRecoveryCode };
+        _error = null;
+    }
+
+    private void Back()
+    {
+        _secondFactor = new();
+        _step = Step.Password;
+        _error = null;
+        _focusStep = true;
+    }
+
+    // A step that replaced the other one takes the focus to its first field: the button that was pressed has left the
+    // page. The swap between a code and a recovery code keeps its button, and the focus with it.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusStep)
+        {
+            _focusStep = false;
+            await Focus.MoveToAsync((_step == Step.Password ? _emailField : _proofField)?.Element);
         }
     }
 
@@ -80,5 +195,18 @@
 
         [System.ComponentModel.DataAnnotations.Required]
         public string Password { get; set; } = string.Empty;
+    }
+
+    /// <summary>The second step: the authenticator's code, or one recovery code, whichever the user chose.</summary>
+    private sealed class SecondFactor : System.ComponentModel.DataAnnotations.IValidatableObject
+    {
+        public string Code { get; set; } = string.Empty;
+
+        public string RecoveryCode { get; set; } = string.Empty;
+
+        public bool UseRecoveryCode { get; init; }
+
+        public IEnumerable<System.ComponentModel.DataAnnotations.ValidationResult> Validate(System.ComponentModel.DataAnnotations.ValidationContext validationContext)
+            => SecondFactorProof.Validate(UseRecoveryCode, Code, nameof(Code), RecoveryCode, nameof(RecoveryCode));
     }
 }

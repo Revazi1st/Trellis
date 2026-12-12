@@ -786,6 +786,175 @@ public sealed partial class OpenApiDocumentTests
         return tokens;
     }
 
+    /// <summary>
+    /// P1 (spec 9.6.2) as a table nobody keeps by hand: every operation that needs a signed-in caller and whose success
+    /// holds a token pair or recovery codes asks for the account's password (<c>password</c> or <c>currentPassword</c>) in
+    /// its body, so a session alone, a stolen one included, can neither mint a stronger session nor take a way back in.
+    /// </summary>
+    [Fact]
+    public void Every_signed_in_operation_that_answers_a_pair_or_recovery_codes_takes_the_password()
+    {
+        using JsonDocument document = ReadDocument();
+
+        (List<string> answering, List<string> withoutPassword) = PairsAndPasswords(document);
+
+        string[] expected =
+        [
+            "POST /api/v1/auth/reauthenticate", "POST /api/v1/auth/change-password",
+            "POST /api/v1/auth/two-factor/confirm", "POST /api/v1/auth/two-factor/recovery-codes",
+        ];
+        expected.Except(answering, StringComparer.Ordinal).ShouldBeEmpty("the walk no longer finds the operations it is for: the document's shape changed under it");
+        withoutPassword.ShouldBeEmpty(
+            "a signed-in operation that answers a token pair or recovery codes takes the account's password in its body and verifies it first (spec 9.6.2)");
+    }
+
+    /// <summary>
+    /// The control of the walk: a signed-in operation answering a pair, recovery codes, or a pair inside another object
+    /// without a password is flagged, and so is one whose <c>password</c> is optional; one that requires <c>password</c>
+    /// or <c>currentPassword</c>, and an anonymous one, are not.
+    /// </summary>
+    [Fact]
+    public void The_password_check_flags_a_signed_in_operation_that_answers_a_pair_without_one()
+    {
+        using JsonDocument planted = JsonDocument.Parse(
+            """
+            {
+              "paths": {
+                "/a": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pair" } } } } } } },
+                "/b": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WithPassword" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pair" } } } } } } },
+                "/c": { "post": { "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pair" } } } } } } },
+                "/d": { "post": { "security": [ { "Bearer": [] } ],
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Codes" } } } } } } },
+                "/e": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WithCurrentPassword" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Wrapped" } } } } } } },
+                "/f": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Wrapped" } } } } } } },
+                "/g": { "get": { "security": [ { "Bearer": [] } ],
+                                 "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } } } } },
+                "/h": { "post": { "security": [ { "Bearer": [] } ], "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WithOptionalPassword" } } } },
+                                  "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Codes" } } } } } } }
+              },
+              "components": { "schemas": {
+                "Empty": { "type": "object", "properties": { "name": { "type": "string" } } },
+                "WithPassword": { "type": "object", "required": [ "password" ], "properties": { "password": { "type": "string" } } },
+                "WithCurrentPassword": { "type": "object", "required": [ "currentPassword" ], "properties": { "currentPassword": { "type": "string" } } },
+                "WithOptionalPassword": { "type": "object", "required": [ "name" ], "properties": { "name": { "type": "string" }, "password": { "type": "string" } } },
+                "Pair": { "type": "object", "properties": { "accessToken": { "type": "string" }, "refreshToken": { "type": "string" } } },
+                "Codes": { "type": "object", "properties": { "recoveryCodes": { "type": "array", "items": { "type": "string" } } } },
+                "Wrapped": { "type": "object", "properties": { "tokens": { "$ref": "#/components/schemas/Pair" } } }
+              } }
+            }
+            """);
+
+        (List<string> answering, List<string> withoutPassword) = PairsAndPasswords(planted);
+
+        answering.ShouldBe(["POST /a", "POST /b", "POST /d", "POST /e", "POST /f", "POST /h"]);
+        withoutPassword.ShouldBe(["POST /a", "POST /d", "POST /f", "POST /h"]);
+    }
+
+    /// <summary>
+    /// The signed-in operations (a non-empty <c>security</c>) whose 2xx schema holds a token pair or <c>recoveryCodes</c>,
+    /// directly or in a member, and those of them whose request body requires neither <c>password</c> nor
+    /// <c>currentPassword</c> (a property the schema does not list in <c>required</c> is one a client may leave out).
+    /// </summary>
+    private static (List<string> Answering, List<string> WithoutPassword) PairsAndPasswords(JsonDocument document)
+    {
+        JsonElement schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        List<string> answering = [];
+        List<string> withoutPassword = [];
+        foreach ((string path, JsonElement item) in PathsOf(document))
+        {
+            foreach (JsonProperty operation in item.EnumerateObject().Where(static o => HttpMethods.Contains(o.Name, StringComparer.Ordinal)))
+            {
+                bool signedIn = operation.Value.TryGetProperty("security", out JsonElement security) && security.GetArrayLength() > 0;
+                if (!signedIn || !SuccessSchemas(operation.Value).Any(schema => HoldsPairOrCodes(schema, schemas, depth: 1)))
+                {
+                    continue;
+                }
+
+                string name = $"{operation.Name.ToUpperInvariant()} {path}";
+                answering.Add(name);
+                if (!RequiredPropertyNames(RequestSchema(operation.Value), schemas).Any(static p => p is "password" or "currentPassword"))
+                {
+                    withoutPassword.Add(name);
+                }
+            }
+        }
+
+        return (answering, withoutPassword);
+    }
+
+    private static IEnumerable<JsonElement> SuccessSchemas(JsonElement operation)
+        => operation.GetProperty("responses").EnumerateObject()
+            .Where(static response => response.Name.StartsWith('2'))
+            .Select(static response => response.Value.TryGetProperty("content", out JsonElement content)
+                && content.TryGetProperty("application/json", out JsonElement json)
+                && json.TryGetProperty("schema", out JsonElement schema) ? schema : default)
+            .Where(static schema => schema.ValueKind == JsonValueKind.Object);
+
+    private static JsonElement RequestSchema(JsonElement operation)
+        => operation.TryGetProperty("requestBody", out JsonElement body)
+           && body.GetProperty("content").TryGetProperty("application/json", out JsonElement json)
+           && json.TryGetProperty("schema", out JsonElement schema) ? schema : default;
+
+    private static bool HoldsPairOrCodes(JsonElement schema, JsonElement schemas, int depth)
+    {
+        string[] names = [.. PropertyNames(schema, schemas)];
+        if (names.Contains("recoveryCodes", StringComparer.Ordinal)
+            || (names.Contains("accessToken", StringComparer.Ordinal) && names.Contains("refreshToken", StringComparer.Ordinal)))
+        {
+            return true;
+        }
+
+        return depth > 0 && Properties(Resolve(schema, schemas)).Any(member => HoldsPairOrCodes(member.Value, schemas, depth - 1));
+    }
+
+    private static IEnumerable<string> PropertyNames(JsonElement schema, JsonElement schemas)
+        => Properties(Resolve(schema, schemas)).Select(static p => p.Name);
+
+    /// <summary>The properties a schema declares and lists in its <c>required</c> array.</summary>
+    private static IEnumerable<string> RequiredPropertyNames(JsonElement schema, JsonElement schemas)
+    {
+        JsonElement resolved = Resolve(schema, schemas);
+        string[] required = resolved.ValueKind == JsonValueKind.Object && resolved.TryGetProperty("required", out JsonElement list)
+            ? [.. list.EnumerateArray().Select(static name => name.GetString()!)]
+            : [];
+        return PropertyNames(resolved, schemas).Where(name => required.Contains(name, StringComparer.Ordinal));
+    }
+
+    private static JsonProperty[] Properties(JsonElement schema)
+        => schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("properties", out JsonElement properties)
+            ? [.. properties.EnumerateObject()]
+            : [];
+
+    /// <summary>A schema by its <c>$ref</c>, or by the one reference of an <c>allOf</c>/<c>oneOf</c>/<c>anyOf</c> (a nullable member), or itself.</summary>
+    private static JsonElement Resolve(JsonElement schema, JsonElement schemas)
+    {
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return schema;
+        }
+
+        if (schema.TryGetProperty("$ref", out JsonElement reference))
+        {
+            return schemas.GetProperty(reference.GetString()!["#/components/schemas/".Length..]);
+        }
+
+        foreach (string union in new[] { "allOf", "oneOf", "anyOf" })
+        {
+            if (schema.TryGetProperty(union, out JsonElement members)
+                && members.EnumerateArray().FirstOrDefault(static m => m.TryGetProperty("$ref", out _)) is { ValueKind: JsonValueKind.Object } member)
+            {
+                return Resolve(member, schemas);
+            }
+        }
+
+        return schema;
+    }
+
     private static JsonElement Operation(string method, string path)
     {
         (string Path, JsonElement Item) entry = Operations().Single(e => string.Equals(e.Path, path, StringComparison.Ordinal));

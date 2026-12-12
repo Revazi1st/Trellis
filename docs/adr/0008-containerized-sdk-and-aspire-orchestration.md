@@ -4,6 +4,7 @@
 - **Date**: 2026-07-15
 <!--#if (IncludeUiTests && IncludeUI) -->
 - **Amended**: 2026-11-21 — the browser tests start the AppHost too (see *Amendment* below)
+- **Amended**: 2026-12-12 — the account flow runs alone too, in a test run of its own (see *Amendment (2026-12-12): the account flow runs alone* below)
 <!--#endif -->
 
 ## Context
@@ -63,4 +64,16 @@ isolation only the first-run pictures need, which get it from a test run of thei
 process through `WebApplicationFactory` on real listeners (two hosts, the migration job and a database
 wired together by hand in the test, which is what the removed shell steps did and is not what
 `aspire run` starts).
+<!--#endif -->
+
+<!--#if (IncludeUiTests && IncludeUI) -->
+
+## Amendment (2026-12-12): the account flow runs alone
+
+A second browser test runs in a test run of its own, after the first-run pictures: the account flow
+(`AccountFlowTests`, with `UI_TESTS_ACCOUNT_RUN=1`), which registers an account, signs in four times and
+turns a second factor on and off. It runs alone for its `auth` budget: its seven anonymous `auth` requests and the
+main run's ten would share the API's ten a minute from the web host's address. So the AppHost starts
+three times in CI's `ui-tests` job and in the generated project's: the first-run pictures, the account
+flow, the rest. Without the variable the class skips, as the first-run pictures do without theirs.
 <!--#endif -->

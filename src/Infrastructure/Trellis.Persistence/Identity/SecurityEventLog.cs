@@ -41,7 +41,7 @@ internal static partial class SecurityEventLog
     private static partial void LoginFailedUnknownAccountMasked(ILogger logger, string maskedEmail);
 
     [LoggerMessage(EventId = 1103, EventName = "AccountLockedOut", Level = LogLevel.Warning,
-        Message = "User {UserId} locked out after repeated wrong passwords")]
+        Message = "User {UserId} locked out after repeated failed sign-in attempts")]
     public static partial void AccountLockedOut(ILogger logger, Guid userId);
 
     [LoggerMessage(EventId = 1104, EventName = "LoginRejectedLockedOut", Level = LogLevel.Information,
@@ -58,7 +58,7 @@ internal static partial class SecurityEventLog
     public static partial void FailedSignInNotCounted(ILogger logger, Guid userId, string identityErrorCodes);
 
     [LoggerMessage(EventId = 1106, EventName = "FailedSignInCountNotReset", Level = LogLevel.Warning,
-        Message = "The wrong-password count for user {UserId} was not reset after a correct password ({IdentityErrorCodes})")]
+        Message = "The failed sign-in count for user {UserId} was not reset after a correct sign-in ({IdentityErrorCodes})")]
     public static partial void FailedSignInCountNotReset(ILogger logger, Guid userId, string identityErrorCodes);
 
     /// <summary>
@@ -136,6 +136,51 @@ internal static partial class SecurityEventLog
     [LoggerMessage(EventId = 1114, EventName = "SessionsEnded", Level = LogLevel.Information,
         Message = "Sessions ended for user {UserId}; session epoch {SessionEpoch}, revoked {RevokedCount} refresh tokens")]
     public static partial void SessionsEnded(ILogger logger, Guid userId, int sessionEpoch, int revokedCount);
+
+    /// <summary>
+    /// A second factor was refused after a correct password, on an account with an authenticator. "Checked: True": a
+    /// wrong code or recovery code, counted toward lockout before it was checked. "Checked: False": the attempt was not
+    /// checked, because another attempt on the account was being counted at the same instant and this one's count could
+    /// not be saved; it is answered as a wrong code is. Warning, because whoever typed it has the password, and it is the
+    /// only trace of guessing under the lockout's threshold; a run of "False" lines is a burst, or a client sending twice.
+    /// </summary>
+    [LoggerMessage(EventId = 1115, EventName = "SecondFactorFailed", Level = LogLevel.Warning,
+        Message = "Second factor failed for user {UserId} (checked: {Checked})")]
+    public static partial void SecondFactorFailed(ILogger logger, Guid userId, bool @checked);
+
+    /// <summary>A recovery code signed the user in and is spent; the count is how many the user has left.</summary>
+    [LoggerMessage(EventId = 1116, EventName = "RecoveryCodeRedeemed", Level = LogLevel.Information,
+        Message = "Recovery code redeemed for user {UserId}; {RecoveryCodesLeft} left")]
+    public static partial void RecoveryCodeRedeemed(ILogger logger, Guid userId, int recoveryCodesLeft);
+
+    /// <summary>
+    /// An authenticator was confirmed with the account's password and a code: the flag, ten recovery codes and the
+    /// account's session cut-off (event 1114, written beside this one after the commit) committed together.
+    /// </summary>
+    [LoggerMessage(EventId = 1117, EventName = "TwoFactorEnabled", Level = LogLevel.Information,
+        Message = "Two-factor authentication enabled for user {UserId}")]
+    public static partial void TwoFactorEnabled(ILogger logger, Guid userId);
+
+    /// <summary>
+    /// The authenticator and every recovery code were removed and the account's session cut-off moved (event 1114,
+    /// written beside this one after the commit): every session of the user ended, the caller's included.
+    /// </summary>
+    [LoggerMessage(EventId = 1118, EventName = "TwoFactorDisabled", Level = LogLevel.Information,
+        Message = "Two-factor authentication disabled for user {UserId}")]
+    public static partial void TwoFactorDisabled(ILogger logger, Guid userId);
+
+    /// <summary>The account's recovery codes were replaced by ten new ones, with its password; no session ended.</summary>
+    [LoggerMessage(EventId = 1119, EventName = "RecoveryCodesRegenerated", Level = LogLevel.Information,
+        Message = "Recovery codes regenerated for user {UserId}")]
+    public static partial void RecoveryCodesRegenerated(ILogger logger, Guid userId);
+
+    /// <summary>
+    /// A correct code for a step the authenticator already accepted, after a correct password: refused and counted.
+    /// Someone saw a code (over a shoulder, or relayed), or a client sent one twice.
+    /// </summary>
+    [LoggerMessage(EventId = 1120, EventName = "TwoFactorCodeReplayed", Level = LogLevel.Warning,
+        Message = "A second-factor code was presented again for user {UserId}")]
+    public static partial void TwoFactorCodeReplayed(ILogger logger, Guid userId);
 
     /// <summary>
     /// Every control character left after <see cref="string.ReplaceLineEndings(string)"/> (the sanitiser the analysers

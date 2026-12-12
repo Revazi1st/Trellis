@@ -13,6 +13,7 @@
 <!--#endif -->
 - **Amended**: 2026-11-29 — password change: the current password verified as at sign-in, every live refresh token revoked with the new password, a new pair for the caller (see *Amendment (2026-11-29): password change* below)
 - **Amended**: 2026-12-06 — a session ends at the account's cut-off; a rotated token ends its epoch once (see *Amendment (2026-12-06): the session cut-off* below)
+- **Amended**: 2026-12-12 — sign-in can take a second step; the count of failed passwords is no longer cleared before it (see *Amendment (2026-12-12): the second step* below)
 - **Prior art**: [ASP.NET Core](https://github.com/dotnet/aspnetcore) Identity's `MapIdentityApi` by Microsoft (MIT): a refused password change answered as a 400 validation problem, not a 401 (the password-change amendment)
 - **Prior art**: [Phoenix](https://github.com/phoenixframework/phoenix)'s `phx.gen.auth` by Chris McCord (MIT): every session of the user ended when the password changes, and the caller signed in again with a fresh token (the password-change amendment)
 
@@ -333,3 +334,15 @@ two gaps, turned round (`AuthSecurityTests.A_rotation_in_flight_when_a_revocatio
 `AuthFlowTests.ChangePassword_ThenATokenRotatedBeforeItIsPresented_IsAReplayThatEndsNothing`), and
 `AuthSecurityTests.A_rotated_token_whose_replay_found_nothing_live_is_a_replay_again_once_its_successor_is_saved`,
 which holds the attack that marking rotated tokens revoked would open.
+
+## Amendment (2026-12-12): the second step
+
+The lockout amendment said a successful sign-in resets the counter. For an account with an
+authenticator "successful" now means both steps: a correct password no longer clears the count before
+the code, and a wrong code or recovery code is a failed sign-in like a wrong password, counted before it
+is checked (ADR-0034's amendment on the authenticator). The lockout amendment's "5 failed passwords" is
+therefore five failed sign-in attempts, passwords or second-factor attempts, and the problem
+`Auth.AccountLockedOut` says "after too many failed sign-in attempts".
+
+Identity's token providers and `SignInManager` stay unregistered: the reason against `MapIdentityApi`
+stands, and the second factor does not change it.

@@ -17,6 +17,12 @@ public static class AuthClaims
     /// <summary>The account's session epoch the access token's chain began under.</summary>
     public const string SessionEpoch = "session_epoch";
 
+    /// <summary>
+    /// <c>true</c> on an access token minted with no permission because a role of the user requires a second factor and
+    /// the chain did not sign in with two (<c>Authentication:SecondFactor:RequiredForRoles</c>); absent otherwise.
+    /// </summary>
+    public const string SecondFactorRequired = "second_factor_required";
+
     private static readonly (AuthenticationMethods Method, string Name)[] MethodNames =
     [
         (Abstractions.AuthenticationMethods.Password, "pwd"),

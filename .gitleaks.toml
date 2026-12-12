@@ -1,9 +1,11 @@
 # Config for the CI secret scan (.github/workflows/ci.yml -> gitleaks): the default rule set and,
 # deliberately, no allowlist. Nothing committed on purpose trips a default rule (checked with the
 # digest-pinned ghcr.io/gitleaks/gitleaks:v8.30.1 image over the tracked tree, the full history and
-# generated output): the development signing-key placeholder, the dev-only-<64 hex> key every
-# generated project gets in its place, the in-process test host's fixed key, the local-only
-# Postgres credentials of the compose stack and Testcontainers, and the generated OpenAPI document.
+# generated output): the Development placeholders for the signing key and the second-factor
+# protection key (Authentication:SecondFactor:ProtectionKeys:0, appsettings.Development.json), the
+# dev-only-<64 hex> keys every generated project gets in their place, the in-process test host's
+# fixed key, the local-only Postgres credentials of the compose stack and Testcontainers, and the
+# generated OpenAPI document.
 # A bare random value of the generated key's length is flagged, which is the point.
 #
 # If a rule starts flagging a value committed on purpose, add the narrowest entry that silences

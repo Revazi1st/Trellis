@@ -251,8 +251,9 @@ jobs:
           RUN_ASPIRE_E2E: "1"
         run: dotnet test ./tests/*.ApiTests -c Release --no-build -- --filter-trait Category=AspireE2E --ignore-exit-code 8
 
-      # The generated project's browser tests, as its own ci.yml's ui-tests job runs them: install the
-      # browser, the first-run pictures in a run of their own, then every browser test. Each run starts
+      # The generated project's browser tests, as its own ci.yml's ui-tests job runs them, in four steps:
+      # install the browser, the first-run pictures in a run of their own, the account flows in a run of
+      # their own, then every browser test. Each run starts
       # the generated AppHost itself (AppHostFixture) on a database of its own, so they come after the
       # E2E for the reason the E2E comes after the suites. KEEP IN SYNC with the ui-tests job of ci.yml
       # and with scripts/test-template.sh.
@@ -270,6 +271,16 @@ jobs:
           UI_TESTS_SCREENSHOTS: ${{ runner.temp }}/generated-ui/screenshots
           UI_TESTS_LOGS: ${{ runner.temp }}/generated-ui/applogs/first-run
         run: dotnet test ./tests/*.UiTests -c Release --no-build --filter-class '*FirstRunPicturesTests'
+
+      - name: Account flows (generated)
+        if: ${{ matrix.browser }}
+        working-directory: ../generated
+        env:
+          RUN_UI_TESTS: "1"
+          UI_TESTS_ACCOUNT_RUN: "1"
+          UI_TESTS_SCREENSHOTS: ${{ runner.temp }}/generated-ui/screenshots
+          UI_TESTS_LOGS: ${{ runner.temp }}/generated-ui/applogs/account-flows
+        run: dotnet test ./tests/*.UiTests -c Release --no-build --filter-class '*AccountFlowTests'
 
       - name: Browser tests (generated)
         if: ${{ matrix.browser }}

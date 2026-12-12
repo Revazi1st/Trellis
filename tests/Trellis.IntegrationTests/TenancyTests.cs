@@ -426,8 +426,8 @@ public sealed class TenancyTests(DatabaseFixture database) : IAsyncLifetime
         (await identity.RegisterAsync("first@test.dev", Password, ct)).ShouldBeSuccess();
         (await identity.RegisterAsync("second@test.dev", Password, ct)).ShouldBeSuccess();
 
-        AuthenticatedUser first = (await identity.ValidateCredentialsAsync("first@test.dev", Password, ct)).ShouldBeSuccess().User;
-        AuthenticatedUser second = (await identity.ValidateCredentialsAsync("second@test.dev", Password, ct)).ShouldBeSuccess().User;
+        AuthenticatedUser first = (await identity.ValidateCredentialsAsync("first@test.dev", Password, null, ct)).ShouldBeSuccess().User;
+        AuthenticatedUser second = (await identity.ValidateCredentialsAsync("second@test.dev", Password, null, ct)).ShouldBeSuccess().User;
 
         first.TenantId.ShouldNotBeNullOrWhiteSpace();
         first.TenantId.Length.ShouldBeLessThanOrEqualTo(64);

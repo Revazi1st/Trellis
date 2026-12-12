@@ -18,8 +18,11 @@ internal sealed class GetStepUpStatusQueryHandler(
     TimeProvider timeProvider,
     AuthTokenOptions options) : IQueryHandler<GetStepUpStatusQuery, StepUpStatusResult>
 {
-    /// <summary>The ways to step up while no account can have a second factor: the password again.</summary>
+    /// <summary>The way to step up on an account without a second factor: the password again.</summary>
     private static readonly IReadOnlyList<string> PasswordOnly = ["password"];
+
+    /// <summary>The way to step up on an account with an authenticator: the password and a code (or a recovery code).</summary>
+    private static readonly IReadOnlyList<string> PasswordAndCode = ["totp"];
 
     public async Task<Result<StepUpStatusResult>> Handle(GetStepUpStatusQuery query, CancellationToken cancellationToken)
     {
@@ -32,8 +35,9 @@ internal sealed class GetStepUpStatusQueryHandler(
         StepUpStatus status = StepUpPolicy.Evaluate(
             session, account, timeProvider.GetUtcNow(), TimeSpan.FromMinutes(options.StepUpMinutes));
 
+        IReadOnlyList<string> factors = account.HasSecondFactor ? PasswordAndCode : PasswordOnly;
         return status.Current
-            ? new StepUpStatusResult(status, options.StepUpMinutes * 60, PasswordOnly)
+            ? new StepUpStatusResult(status, options.StepUpMinutes * 60, factors)
             : Result.Failure<StepUpStatusResult>(AuthErrors.InvalidCredentials);
     }
 }

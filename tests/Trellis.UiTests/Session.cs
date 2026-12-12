@@ -13,6 +13,9 @@ namespace Trellis.UiTests;
 /// ten when every sign-in falls in one minute (LoginFlowTests 6, the design proof 2, PasswordChangeFlowTests
 /// 2, its registration counted: the API limits registration and sign-in together). A new test that needs a
 /// session shares a context with one that has it, or runs in a step of its own, as FirstRunPicturesTests does.
+/// AccountFlowTests runs in a step of its own and counts in its own application: its registration and sign-ins
+/// (1 + 2 + 2 + 1, an account with a second factor spending two) are 7 of the ten; its confirm, password change,
+/// re-authentication and new recovery codes are 4 of the ten allowed under the user's own key.
 /// </summary>
 internal static class Session
 {

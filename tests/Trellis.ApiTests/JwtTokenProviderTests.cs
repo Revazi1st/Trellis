@@ -20,7 +20,7 @@ namespace Trellis.ApiTests;
 public sealed class JwtTokenProviderTests
 {
     private static readonly AuthenticatedUser User = new(
-        Guid.CreateVersion7(), "provider@inprocess.test", ["invoices:read"]
+        Guid.CreateVersion7(), "provider@inprocess.test", ["invoices:read"], SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
         , "tenant-a"
 #endif
@@ -39,7 +39,7 @@ public sealed class JwtTokenProviderTests
         var signedIn = new DateTimeOffset(2026, 7, 20, 11, 42, 7, TimeSpan.Zero);
 
         using JsonDocument byPassword = Payload(provider.CreateAccessToken(
-            User, new SessionOrigin(7, signedIn, AuthenticationMethods.Password)));
+            User, new SessionOrigin(7, signedIn, AuthenticationMethods.Password), false));
         JsonElement amr = byPassword.RootElement.GetProperty(AuthClaims.AuthenticationMethods);
         amr.ValueKind.ShouldBe(JsonValueKind.Array);
         amr.EnumerateArray().Select(static name => name.GetString()).ShouldBe(["pwd"]);
@@ -51,7 +51,7 @@ public sealed class JwtTokenProviderTests
         epoch.GetInt32().ShouldBe(7);
 
         using JsonDocument byTwoFactors = Payload(provider.CreateAccessToken(
-            User, new SessionOrigin(0, null, AuthenticationMethods.Password | AuthenticationMethods.OneTimePassword | AuthenticationMethods.MultipleFactors)));
+            User, new SessionOrigin(0, null, AuthenticationMethods.Password | AuthenticationMethods.OneTimePassword | AuthenticationMethods.MultipleFactors), false));
         byTwoFactors.RootElement.GetProperty(AuthClaims.AuthenticationMethods).EnumerateArray().Select(static name => name.GetString())
             .ShouldBe(["pwd", "otp", "mfa"]);
         byTwoFactors.RootElement.TryGetProperty(AuthClaims.AuthenticationTime, out _).ShouldBeFalse("a chain whose instant is not known says none");

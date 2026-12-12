@@ -19,7 +19,9 @@ namespace Trellis.ApiTests.Ui;
 /// password fields each inside its label, a hidden user name for a password manager, one submit button; a
 /// signed-out visitor sent to sign-in with the page to return to; the sentence its own return address asks
 /// for, shown once and only to a signed-in user; one change at a time, its new pair handed to the session
-/// host; and, when the answer to a change was lost, the sentence that the password may have changed.
+/// host; when the answer to a change was lost, the sentence that the password may have changed; and the form inside
+/// the step-up gate, whose status call is the only request the page makes before a change, and whose prompt comes
+/// back when a change is refused for an old sign-in.
 /// Rendered by the framework's static <c>HtmlRenderer</c> over the real <c>AddSharedUi</c> graph and a scripted
 /// API, a submit sent as <c>EditForm</c> sends a valid one (<see cref="RecordingComponentActivator"/>). No
 /// password reaches an assertion's message.
@@ -28,6 +30,7 @@ public sealed partial class ChangePasswordPageTests
 {
     private const string Address = "account/password";
     private const string ChangePasswordPath = "/api/v1/auth/change-password";
+    private const string StepUpPath = "/api/v1/auth/step-up";
 
     private const string MayHaveChanged = "Your password may have been changed. If the current one no longer works, sign in with the new one.";
 
@@ -36,6 +39,9 @@ public sealed partial class ChangePasswordPageTests
     // A canned problem body, named for the answer: a name that reads as a password makes a code scanner take it for one.
     private const string RefusedAsIncorrect =
         """{"type":"urn:problem-type:Auth.CurrentPasswordIncorrect","title":"Validation failed","status":400,"detail":"The current password is incorrect.","code":"Auth.CurrentPasswordIncorrect","errors":[{"field":"currentPassword","code":"Auth.CurrentPasswordIncorrect","description":"The current password is incorrect."}]}""";
+
+    private const string StepUpRefusal =
+        """{"type":"urn:problem-type:Auth.StepUpRequired","title":"Unauthorized","status":401,"detail":"Confirm that it is you: sign in again to continue.","code":"Auth.StepUpRequired"}""";
 
     private const string NotChanged =
         """{"type":"urn:problem-type:Auth.PasswordChangeFailed","title":"Server failure","status":500,"detail":"The password could not be changed. Try again later.","code":"Auth.PasswordChangeFailed"}""";
@@ -47,6 +53,7 @@ public sealed partial class ChangePasswordPageTests
     {
         await using PageHost host = await PageHost.OpenAsync(Address);
 
+        AnswerTheGate(host);
         string html = await host.RenderAsync<ChangePassword>();
 
         Heading().Matches(html).Select(static match => match.Groups["text"].Value).ShouldBe(["Change password"], "the page has one h1");
@@ -71,7 +78,7 @@ public sealed partial class ChangePasswordPageTests
         HasFlag(userName, "readonly").ShouldBeTrue("the user-name input is read-only");
         Button().Matches(html).Select(static match => (AttributeOf(match.Value, "type"), match.Groups["text"].Value.Trim()))
             .ShouldBe([("submit", "Change password")], "one button, the form's submit");
-        host.Api.Requests.ShouldBeEmpty("opening the page asks the API nothing");
+        host.Api.Requests.Select(static request => request.Path).ShouldBe([StepUpPath], "opening the page asks the API only whether the sign-in is recent enough");
     }
 
     [Fact]
@@ -79,6 +86,7 @@ public sealed partial class ChangePasswordPageTests
     {
         await using PageHost host = await PageHost.OpenAsync(Address, signedIn: false);
 
+        AnswerTheGate(host);
         _ = await host.RenderAsync<ChangePassword>(); // the markup is not this fact's subject
 
         host.Navigation.Navigations.ShouldBe(["login?returnUrl=account%2Fpassword"], "a protected page sends a signed-out visitor to sign-in, once");
@@ -97,6 +105,7 @@ public sealed partial class ChangePasswordPageTests
             address, signedIn: signedIn, configureServices: services => services.AddSingleton<IComponentActivator>(components));
         INotificationService notifier = host.Services.GetRequiredService<INotificationService>();
 
+        AnswerTheGate(host);
         _ = await host.RenderAsync<ChangePassword>(); // the markup is not this fact's subject
 
         // After a hand-over the document has just loaded: the layout's live region must be in the page before the
@@ -138,6 +147,7 @@ public sealed partial class ChangePasswordPageTests
             await hold.WaitAsync(cancellationToken);
             return Responses.Json(new TokenResponse(access, "refresh-2", 900));
         };
+        AnswerTheGate(host);
         _ = await host.RenderAsync<ChangePassword>(); // the markup is not this fact's subject
         EditForm form = components.Created.OfType<EditForm>().ShouldHaveSingleItem("the page has one form");
 
@@ -168,6 +178,7 @@ public sealed partial class ChangePasswordPageTests
             "a 500" => static (_, _) => Task.FromResult(Responses.Problem(HttpStatusCode.InternalServerError, NotChanged)),
             _ => static (_, _) => Task.FromResult(Responses.Problem(HttpStatusCode.BadRequest, RefusedAsIncorrect)),
         };
+        AnswerTheGate(host);
         _ = await host.RenderAsync<ChangePassword>(); // the markup before the submit is not this fact's subject
         EditForm form = components.Created.OfType<EditForm>().ShouldHaveSingleItem("the page has one form");
 
@@ -207,6 +218,7 @@ public sealed partial class ChangePasswordPageTests
         INotificationService notifier = host.Services.GetRequiredService<INotificationService>();
         string access = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
         host.Api.Respond = (_, _) => Task.FromResult(Responses.Json(new TokenResponse(access, "refresh-2", 900)));
+        AnswerTheGate(host);
         _ = await host.RenderAsync<ChangePassword>(); // the markup before the submit is not this fact's subject
         await AfterRenderAsync(host, components);
         notifier.Current.ShouldBeNull("nothing is said before a change");
@@ -254,6 +266,7 @@ public sealed partial class ChangePasswordPageTests
         });
         string access = TestJwt.ExpiringAt(host.Clock.GetUtcNow().AddMinutes(15));
         host.Api.Respond = (_, _) => Task.FromResult(Responses.Json(new TokenResponse(access, "refresh-2", 900)));
+        AnswerTheGate(host);
         _ = await host.RenderAsync<ChangePassword>(); // the markup before the submit is not this fact's subject
         EditForm form = components.Created.OfType<EditForm>().ShouldHaveSingleItem("the page has one form");
         ChangePasswordForm typed = form.Model.ShouldBeOfType<ChangePasswordForm>();
@@ -276,6 +289,44 @@ public sealed partial class ChangePasswordPageTests
         await AfterRenderAsync(host, components);
         host.Services.GetRequiredService<INotificationService>().Current.ShouldBeNull($"{failure}: no success is announced for a hand-over that failed");
         sessionHost.Ended.ShouldBe(0, $"{failure}: the page ends no session; the old one normally dies at its next refresh");
+    }
+
+    /// <summary>
+    /// The sign-in grew old between the gate's check and the press: the API refuses the change with
+    /// <c>Auth.StepUpRequired</c>, and the page brings the gate's prompt back in place of the form, with no alert of
+    /// its own and the button free for when the form returns.
+    /// </summary>
+    [Fact]
+    public async Task A_change_refused_for_an_old_sign_in_brings_the_prompt_back()
+    {
+        var components = new RecordingComponentActivator();
+        await using PageHost host = await PageHost.OpenAsync(
+            Address, configureServices: services => services.AddSingleton<IComponentActivator>(components));
+        host.Api.Respond = static (_, _) => Task.FromResult(Responses.Problem(HttpStatusCode.Unauthorized, StepUpRefusal));
+        AnswerTheGate(host);
+        _ = await host.RenderAsync<ChangePassword>(); // the form before the submit is not this fact's subject
+        EditForm form = components.Created.OfType<EditForm>().ShouldHaveSingleItem("the page has one form");
+
+        await host.InvokeAsync(() => form.OnValidSubmit.InvokeAsync());
+
+        string html = await host.CurrentHtmlAsync();
+        host.Api.CountTo(ChangePasswordPath).ShouldBe(1);
+        WebUtility.HtmlDecode(html).ShouldContain("Confirm it's you", Case.Sensitive, "the gate's prompt is back");
+        LabelledInput().Matches(html).Select(static match => AttributeOf(match.Groups["input"].Value, "autocomplete"))
+            .ShouldBe(["current-password"], "the prompt asks for the password alone, and the change's three fields are gone");
+        host.Navigation.Navigations.ShouldBeEmpty("the page stays where it is");
+    }
+
+    /// <summary>
+    /// The gate around the form asks the step-up status first: every fact answers it with a recent sign-in, password
+    /// only, and leaves every other request to the answer the fact set before.
+    /// </summary>
+    private static void AnswerTheGate(PageHost host)
+    {
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> rest = host.Api.Respond;
+        host.Api.Respond = (request, cancellationToken) => string.Equals(request.RequestUri!.AbsolutePath, StepUpPath, StringComparison.Ordinal)
+            ? Task.FromResult(Responses.Json(new StepUpStatusResponse(true, true, 600, ["password"])))
+            : rest(request, cancellationToken);
     }
 
     /// <summary>
