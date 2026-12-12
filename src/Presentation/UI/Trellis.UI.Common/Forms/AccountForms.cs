@@ -86,3 +86,32 @@ public sealed class StepUpForm : IValidatableObject
             : new ReauthenticateRequest(Password, TwoFactorCode: TwoFactorCode);
     }
 }
+
+/// <summary>
+/// "Turn on" (<c>POST /auth/two-factor/confirm</c>): a code of the pending key and the account's password, which a
+/// request that gives the account a factor carries in its own body.
+/// </summary>
+public sealed class TwoFactorCodeForm
+{
+    [Required(ErrorMessage = "Enter the code from your authenticator app.")]
+    [Display(Name = "Code from the app")]
+    public string Code { get; set; } = string.Empty;
+
+    [Required]
+    [MaxLength(128)]
+    [Display(Name = "Password")]
+    public string Password { get; set; } = string.Empty;
+
+    public ConfirmTwoFactorRequest ToRequest() => new(Code, Password);
+}
+
+/// <summary>"New recovery codes" (<c>POST /auth/two-factor/recovery-codes</c>): the account's password.</summary>
+public sealed class NewRecoveryCodesForm
+{
+    [Required]
+    [MaxLength(128)]
+    [Display(Name = "Password")]
+    public string Password { get; set; } = string.Empty;
+
+    public RegenerateRecoveryCodesRequest ToRequest() => new(Password);
+}

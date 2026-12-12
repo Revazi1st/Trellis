@@ -302,6 +302,29 @@ arrow precedes its text and it underlines on hover.
 <h1>New invoice</h1>
 ```
 
+### Secret
+
+`.secret` holds a value the user copies once, such as the key an authenticator app takes: monospace on
+`--surface-2`, wrapping anywhere, selected whole by one click. The page writes the key in groups of four
+and gives it as a link beside it as well.
+
+```html
+<p class="secret">ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567</p>
+<a href="otpauth://totp/...">Open in an authenticator app</a>
+```
+
+### Code list
+
+`.code-list` is an ordered list of monospace codes, such as recovery codes: two columns, one below the
+breakpoint, a code never wrapping.
+
+```html
+<ol class="code-list">
+  <li><code>XXXXX-XXXXX-XXXXX-XXXXX-XXXXX</code></li>
+  <li><code>YYYYY-YYYYY-YYYYY-YYYYY-YYYYY</code></li>
+</ol>
+```
+
 ### Filter row
 
 `.filters` is a `role="group"` labelled by its `.filters-label` (an uppercase label in `--muted`); each

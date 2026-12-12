@@ -1,0 +1,86 @@
+@page "/account"
+@inherits ProtectedPage
+@inject IAccountApiClient AccountApi
+@inject ISessionHost Session
+
+<PageTitle>Account — Trellis</PageTitle>
+
+<h1>Account</h1>
+
+@if (_status is { } status)
+{
+    <dl class="summary">
+        <dt>Password</dt>
+        <dd><NavLink href="account/password">Change password</NavLink></dd>
+        <dt>Two-factor authentication</dt>
+        <dd>@(status.Enabled ? "On" : "Off") · <NavLink href="account/two-factor">Manage</NavLink></dd>
+        @if (status.Enabled)
+        {
+            <dt>Recovery codes left</dt>
+            <dd>@status.RecoveryCodesLeft</dd>
+        }
+    </dl>
+}
+else if (_loadError is not null)
+{
+    <p class="error" role="alert">@_loadError</p>
+}
+else
+{
+    <p class="hint" role="status">Loading…</p>
+}
+
+<section aria-labelledby="sessions-heading">
+    <h2 id="sessions-heading">Sessions</h2>
+    <StepUpGate @ref="_gate" Requirement="StepUpNeed.RecentSignIn" ReturnUrl="account">
+        <p class="hint">Signs you out in every browser and device, this one included.</p>
+        @if (_revokeError is not null)
+        {
+            <p class="error" role="alert">@_revokeError</p>
+        }
+        <button class="danger" disabled="@_busy" @onclick="SignOutEverywhereAsync">@(_busy ? "Signing out…" : "Sign out everywhere")</button>
+    </StepUpGate>
+</section>
+
+@code {
+    private TwoFactorStatusResponse? _status;
+    private StepUpGate? _gate;
+    private string? _loadError;
+    private string? _revokeError;
+    private bool _busy;
+
+    protected override async Task OnAuthorizedAsync()
+    {
+        ApiResult<TwoFactorStatusResponse> result = await AccountApi.GetTwoFactorAsync();
+        _status = result.Value;
+        _loadError = result.IsSuccess ? null : result.Error;
+    }
+
+    private async Task SignOutEverywhereAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _revokeError = null;
+
+        ApiResult<bool> result = await AccountApi.RevokeSessionsAsync();
+        if (result.IsSuccess)
+        {
+            // Every session of the account has ended at the API, this one's included: end it here too.
+            await Session.EndSessionAsync();
+            return;
+        }
+
+        _busy = false;
+        if (string.Equals(result.Problem?.Code, "Auth.StepUpRequired", StringComparison.Ordinal))
+        {
+            _gate?.Require();
+            return;
+        }
+
+        _revokeError = result.Error;
+    }
+}

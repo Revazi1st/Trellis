@@ -177,6 +177,24 @@ public sealed class StepUpGateTests
         gate.Sessions.Started.ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// The page around the gate sends a signed-out visitor to sign-in; the gate asks nothing meanwhile. Asked, the API
+    /// would answer 401 and the gate would end a session that is not there, racing the page's own redirect.
+    /// </summary>
+    [Fact]
+    public async Task A_signed_out_visitor_asks_the_API_nothing_and_ends_no_session()
+    {
+        await using Gate gate = await Gate.OpenAsync(
+            StepUpNeed.RecentSignIn, status: null, respondToStatus: static () => Responses.Problem(HttpStatusCode.Unauthorized, Unauthenticated), signedIn: false);
+
+        RenderedElement[] shown = await gate.Page.ElementsAsync(descend: true);
+
+        gate.Host.Api.Requests.ShouldBeEmpty("no one is signed in: there is no session to ask about");
+        HasTheForm(shown).ShouldBeFalse("a signed-out visitor sees no form");
+        HasThePrompt(shown).ShouldBeFalse("and no prompt");
+        gate.Sessions.Ended.ShouldBe(0, "the page's redirect to sign-in is the only navigation");
+    }
+
     private static bool HasTheForm(IEnumerable<RenderedElement> shown) => shown.Any(static e => e.Name == "p" && e["class"] == "probe");
 
     private static bool HasThePrompt(IEnumerable<RenderedElement> shown) => shown.Any(static e => e.Name == "input" && e["type"] == "password");
@@ -214,10 +232,14 @@ public sealed class StepUpGateTests
         };
 
         public static async Task<Gate> OpenAsync(
-            StepUpNeed requirement, StepUpStatusResponse? status, Hold? holdReauthentication = null, Func<HttpResponseMessage>? respondToStatus = null)
+            StepUpNeed requirement,
+            StepUpStatusResponse? status,
+            Hold? holdReauthentication = null,
+            Func<HttpResponseMessage>? respondToStatus = null,
+            bool signedIn = true)
         {
             var components = new RecordingComponentActivator();
-            PageHost host = await PageHost.OpenAsync(ReturnAddress, configureServices: services =>
+            PageHost host = await PageHost.OpenAsync(ReturnAddress, signedIn: signedIn, configureServices: services =>
             {
                 services.AddSingleton<IComponentActivator>(components);
                 services.AddScoped<ISessionHost, RecordingSessionHost>();

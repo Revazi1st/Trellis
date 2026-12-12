@@ -1,9 +1,11 @@
 @* A form that needs a recent sign-in asks for it before it is shown (spec-3 D32). The gate asks the API what the
    session satisfies; satisfied, it renders its content; otherwise a prompt whose pair starts a new session at
-   ReturnUrl, never one replaced in place. It injects the account client and the session host and nothing else of
-   the session; what is typed stays in its private fields (UiConventionTests). *@
+   ReturnUrl, never one replaced in place. It injects the account client, the session host and the auth state (to ask
+   nothing for a signed-out visitor, whom the page sends to sign-in) and nothing else of the session; what is typed
+   stays in its private fields (UiConventionTests). *@
 @inject IAccountApiClient AccountApi
 @inject ISessionHost Session
+@inject AuthenticationStateProvider AuthState
 
 @switch (_state)
 {
@@ -116,7 +118,19 @@
         StateHasChanged();
     }
 
-    protected override Task OnInitializedAsync() => CheckAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        // The page around the gate sends a signed-out visitor to sign-in. Asked, the API would answer 401, and the
+        // gate would end a session that is not there while the page redirects.
+        AuthenticationState state = await AuthState.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated != true)
+        {
+            _state = GateState.Ended;
+            return;
+        }
+
+        await CheckAsync();
+    }
 
     private async Task CheckAsync()
     {
