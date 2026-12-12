@@ -17,9 +17,10 @@ namespace Trellis.Persistence.Identity;
 /// verifies a password, and only then look at the request's state and proof. Every change runs in the execution
 /// strategy and one transaction whose first statement saves the account row through <c>UserManager</c> on the entity
 /// the password was verified against, so an account changed since (a password change, an operator's reset) rolls the
-/// block back as <see cref="UnitOfWorkErrors.ConcurrencyConflict"/>. A retried attempt reloads and compares the row's
-/// stamp with the one kept, unless it is the retry of this call's own commit (the marker), whose change stands: it
-/// does the writes again, never the checks.
+/// block back as <see cref="UnitOfWorkErrors.ConcurrencyConflict"/>. A retried attempt reloads the row and decides by
+/// its stamp: the one kept (nothing stood, a first attempt again), or one this call's own save wrote (the marker: its
+/// commit stood and nothing was saved over it), whose change stands and whose writes it does again, never the checks.
+/// Any other stamp is a change made in between, and a conflict.
 /// </summary>
 internal sealed partial class IdentityService
 {
@@ -120,13 +121,13 @@ internal sealed partial class IdentityService
         ApplicationUser verified, string verifiedStamp, StoredAuthenticator pending, long step, Attempt attempt,
         CancellationToken cancellationToken)
     {
-        Result<ApplicationUser> current = await AccountForAttemptAsync(verified, verifiedStamp, attempt);
+        Result<AttemptAccount> current = await AccountForAttemptAsync(verified, verifiedStamp, attempt);
         if (current.IsFailure)
         {
             return Result.Failure<TwoFactorEnrolment>(current.Error);
         }
 
-        ApplicationUser user = current.Value;
+        (ApplicationUser user, bool ownCommitStood) = current.Value;
         await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
         // The account row first (S2, S3): saved under the stamp the password check left.
@@ -138,7 +139,7 @@ internal sealed partial class IdentityService
 
         // A retry of this call's own commit finds the key confirmed with the envelope it read: the change stands and
         // is not checked again. Otherwise the confirming statement, keyed on that envelope.
-        bool confirmed = attempt.AfterOwnCommit && await ConfirmedWithAsync(pending, cancellationToken)
+        bool confirmed = ownCommitStood && await ConfirmedWithAsync(pending, cancellationToken)
             || await secondFactor.Verifier.ConfirmAsync(pending, step, cancellationToken);
         if (!confirmed)
         {
@@ -151,7 +152,7 @@ internal sealed partial class IdentityService
         // The first set's text went with a lost answer, so a retry replaces them again.
         IReadOnlyList<string> codes = await secondFactor.RecoveryCodes.ReplaceAsync(user.Id, cancellationToken);
         SessionCutOff cutOff = await refreshTokens.RevokeAllInTransactionAsync(user.Id, cancellationToken);
-        attempt.Commit.Reached = true;
+        attempt.Commit.Reach(user.ConcurrencyStamp!);
         await transaction.CommitAsync(cancellationToken);
 
         SecurityEventLog.TwoFactorEnabled(logger, user.Id);
@@ -194,13 +195,13 @@ internal sealed partial class IdentityService
     private async Task<Result<IReadOnlyList<string>>> RegenerateOnceAsync(
         ApplicationUser verified, string verifiedStamp, Attempt attempt, CancellationToken cancellationToken)
     {
-        Result<ApplicationUser> current = await AccountForAttemptAsync(verified, verifiedStamp, attempt);
+        Result<AttemptAccount> current = await AccountForAttemptAsync(verified, verifiedStamp, attempt);
         if (current.IsFailure)
         {
             return Result.Failure<IReadOnlyList<string>>(current.Error);
         }
 
-        ApplicationUser user = current.Value;
+        ApplicationUser user = current.Value.User;
         await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
         // The account row first (S2): a new set of codes writes it too, so it stands on the row the password was
@@ -217,7 +218,7 @@ internal sealed partial class IdentityService
         }
 
         IReadOnlyList<string> codes = await secondFactor.RecoveryCodes.ReplaceAsync(user.Id, cancellationToken);
-        attempt.Commit.Reached = true;
+        attempt.Commit.Reach(user.ConcurrencyStamp!);
         await transaction.CommitAsync(cancellationToken);
 
         SecurityEventLog.RecoveryCodesRegenerated(logger, user.Id);
@@ -245,13 +246,13 @@ internal sealed partial class IdentityService
 
     private async Task<Result> DisableOnceAsync(ApplicationUser loaded, string loadedStamp, Attempt attempt, CancellationToken cancellationToken)
     {
-        Result<ApplicationUser> current = await AccountForAttemptAsync(loaded, loadedStamp, attempt);
+        Result<AttemptAccount> current = await AccountForAttemptAsync(loaded, loadedStamp, attempt);
         if (current.IsFailure)
         {
-            return current;
+            return Result.Failure(current.Error);
         }
 
-        ApplicationUser user = current.Value;
+        ApplicationUser user = current.Value.User;
         await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
         // The account row first (S3), then the factor's rows; a retry of this call's own commit finds nothing left to
@@ -265,7 +266,7 @@ internal sealed partial class IdentityService
         await context.Set<TotpAuthenticator>().Where(a => a.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await secondFactor.RecoveryCodes.DeleteAllAsync(user.Id, cancellationToken);
         SessionCutOff cutOff = await refreshTokens.RevokeAllInTransactionAsync(user.Id, cancellationToken);
-        attempt.Commit.Reached = true;
+        attempt.Commit.Reach(user.ConcurrencyStamp!);
         await transaction.CommitAsync(cancellationToken);
 
         SecurityEventLog.TwoFactorDisabled(logger, user.Id);
@@ -300,24 +301,32 @@ internal sealed partial class IdentityService
 
     /// <summary>
     /// The account row an attempt writes: on the first attempt the entity the check verified; on a retry the row
-    /// reloaded, which must still carry the stamp the check left, unless this call's own commit changed it.
+    /// reloaded, decided by evidence, as <see cref="ChangePasswordOnceAsync"/> decides: the stamp the check left means
+    /// nothing stood (a first attempt again), a stamp this call's own save wrote means its commit stood and nothing was
+    /// saved over it. Any other stamp, a password change or an operator's reset in between, is a conflict, whether or
+    /// not an earlier attempt reached its commit.
     /// </summary>
-    private async Task<Result<ApplicationUser>> AccountForAttemptAsync(ApplicationUser verified, string verifiedStamp, Attempt attempt)
+    private async Task<Result<AttemptAccount>> AccountForAttemptAsync(ApplicationUser verified, string verifiedStamp, Attempt attempt)
     {
         if (!attempt.Retried)
         {
-            return verified;
+            return new AttemptAccount(verified, OwnCommitStood: false);
         }
 
         ApplicationUser? reloaded = await userManager.FindByIdAsync(verified.Id.ToString());
         if (reloaded is null)
         {
-            return Result.Failure<ApplicationUser>(UnitOfWorkErrors.ConcurrencyConflict);
+            return Result.Failure<AttemptAccount>(UnitOfWorkErrors.ConcurrencyConflict);
         }
 
-        return attempt.AfterOwnCommit || string.Equals(reloaded.ConcurrencyStamp, verifiedStamp, StringComparison.Ordinal)
-            ? reloaded
-            : Result.Failure<ApplicationUser>(UnitOfWorkErrors.ConcurrencyConflict);
+        if (string.Equals(reloaded.ConcurrencyStamp, verifiedStamp, StringComparison.Ordinal))
+        {
+            return new AttemptAccount(reloaded, OwnCommitStood: false);
+        }
+
+        return attempt.Commit.Wrote(reloaded.ConcurrencyStamp)
+            ? new AttemptAccount(reloaded, OwnCommitStood: true)
+            : Result.Failure<AttemptAccount>(UnitOfWorkErrors.ConcurrencyConflict);
     }
 
     /// <summary>
@@ -375,9 +384,8 @@ internal sealed partial class IdentityService
     }
 
     /// <summary>One attempt of a change: whether the strategy retried it, and the marker its attempts share.</summary>
-    private sealed record Attempt(bool Retried, CommitMarker Commit)
-    {
-        /// <summary>A retry after an attempt reached its commit: that commit may have stood with its answer lost.</summary>
-        public bool AfterOwnCommit => Retried && Commit.Reached;
-    }
+    private sealed record Attempt(bool Retried, CommitMarker Commit);
+
+    /// <summary>The account row an attempt writes, and whether it is this call's own earlier commit, standing.</summary>
+    private sealed record AttemptAccount(ApplicationUser User, bool OwnCommitStood);
 }

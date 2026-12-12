@@ -41,6 +41,7 @@ public sealed partial class TwoFactorTests(DatabaseFixture database) : Integrati
     private readonly HeldReads _held = new();
     private readonly HeldTransactionStart _heldTransaction = new();
     private readonly LostCommitAcknowledgement _lostAcknowledgement = new();
+    private readonly CommitThatDoesNotStand _commitDoesNotStand = new();
     private readonly EventLog _events = new();
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -48,7 +49,7 @@ public sealed partial class TwoFactorTests(DatabaseFixture database) : Integrati
     protected override void ConfigureServices(IServiceCollection services)
     {
         services.AddSecondFactor(SecondFactorConfiguration(FirstKey, OlderKey));
-        services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_held, _heldTransaction, _lostAcknowledgement));
+        services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(_held, _heldTransaction, _lostAcknowledgement, _commitDoesNotStand));
         services.AddSingleton<ILogger<IdentityService>>(_events);
         services.AddSingleton<ILogger<RefreshTokenStore>>(_events);
     }

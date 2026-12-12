@@ -606,11 +606,25 @@ internal sealed partial class IdentityService(
     }
 
     /// <summary>
-    /// Set by an attempt of one password change on the line before its commit, and read by the attempts the
-    /// execution strategy retries after it: only a retry after a commit was begun can be that commit's own change.
+    /// Set by an attempt of one change on the line before its commit, and read by the attempts the execution strategy
+    /// retries after it: only a retry after a commit was begun can be that commit's own change. Reaching a commit
+    /// proves nothing stood, so a factor change also keeps the account stamp each such attempt's save wrote: a reloaded
+    /// row carrying one of them is this call's own commit, standing, with nothing saved over it since.
     /// </summary>
     private sealed class CommitMarker
     {
+        private readonly HashSet<string> _accountStamps = new(StringComparer.Ordinal);
+
         public bool Reached { get; set; }
+
+        /// <summary>The commit is reached by a block whose save of the account row wrote <paramref name="accountStamp"/>.</summary>
+        public void Reach(string accountStamp)
+        {
+            _accountStamps.Add(accountStamp);
+            Reached = true;
+        }
+
+        /// <summary>Whether a commit this call reached would have left the account row with this stamp.</summary>
+        public bool Wrote(string? accountStamp) => accountStamp is not null && _accountStamps.Contains(accountStamp);
     }
 }
