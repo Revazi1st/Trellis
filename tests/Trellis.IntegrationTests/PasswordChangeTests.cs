@@ -13,6 +13,7 @@ using Trellis.Application.Authorization;
 using Trellis.Application.Features.Auth;
 using Trellis.Persistence;
 using Trellis.Persistence.Identity;
+using Trellis.Persistence.Identity.SecondFactor;
 using Trellis.SharedKernel.Domain;
 using Trellis.SharedKernel.Results;
 using Xunit;
@@ -172,6 +173,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
                 services.GetRequiredService<UserManager<ApplicationUser>>(),
                 services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
                 new RevokingThenFailingStore(services.GetRequiredService<IRefreshTokenStore>()),
+                services.GetRequiredService<SecondFactorCollaborators>(),
                 NullLogger<IdentityService>.Instance);
 
             await Should.ThrowAsync<InvalidOperationException>(() => identityService.ChangePasswordAsync(userId, Password, NewPassword, Ct));
@@ -203,6 +205,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
                 services.GetRequiredService<UserManager<ApplicationUser>>(),
                 services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
                 new RevokingThenFailingStore(services.GetRequiredService<IRefreshTokenStore>()),
+                services.GetRequiredService<SecondFactorCollaborators>(),
                 _events);
 
             await Should.ThrowAsync<InvalidOperationException>(() => identityService.ChangePasswordAsync(userId, Password, NewPassword, Ct));
@@ -259,6 +262,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
                 StaleAccountUserManager.From(services, CreateScope),
                 services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
                 services.GetRequiredService<IRefreshTokenStore>(),
+                services.GetRequiredService<SecondFactorCollaborators>(),
                 NullLogger<IdentityService>.Instance);
 
             changed = await identityService.ChangePasswordAsync(userId, Password, NewPassword, Ct);
@@ -432,7 +436,7 @@ public sealed class PasswordChangeTests(DatabaseFixture database) : IntegrationT
     private async Task<Result<VerifiedUser>> SignInAsync(string email, string password)
     {
         using IServiceScope scope = CreateScope();
-        return await scope.ServiceProvider.GetRequiredService<IIdentityService>().ValidateCredentialsAsync(email, password, Ct);
+        return await scope.ServiceProvider.GetRequiredService<IIdentityService>().ValidateCredentialsAsync(email, password, null, Ct);
     }
 
     /// <summary>A token stored and committed, as a sign-in's unit of work leaves it: at the account's epoch as read now.</summary>

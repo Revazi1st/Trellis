@@ -72,6 +72,7 @@ public static class DependencyInjection
         services.AddScoped<SecondFactorProtector>();
         services.AddScoped<TotpVerifier>();
         services.AddScoped<RecoveryCodeStore>();
+        services.AddScoped<SecondFactorCollaborators>();
         services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
         services.AddScoped<IIdempotencyStore, IdempotencyStore>();
         services.AddScoped<IOutboxOperations, OutboxOperations>();

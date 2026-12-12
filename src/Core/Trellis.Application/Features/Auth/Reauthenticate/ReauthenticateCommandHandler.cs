@@ -25,9 +25,16 @@ internal sealed class ReauthenticateCommandHandler(
             return Result.Failure<AuthTokens>(AuthErrors.InvalidCredentials);
         }
 
-        // The handler knows which member it passed, so it is the one that names the field.
-        Result<VerifiedUser> verified = (await identityService.ReauthenticateAsync(userId, command.Password, cancellationToken))
-            .AtField(nameof(command.Password), AuthErrors.CurrentPasswordIncorrect);
+        // The handler knows which member it passed, so it is the one that names the field. Behind a valid bearer a
+        // refusal names its field (a 400), never a 401 that tells a client to refresh and resend: the port's anonymous
+        // second-factor codes become their signed-in twins, at the member that was sent (twoFactorCode when none was).
+        var proof = SecondFactorProof.From(command.TwoFactorCode, command.RecoveryCode);
+        string secondFactorMember = proof?.RecoveryCode is not null ? nameof(command.RecoveryCode) : nameof(command.TwoFactorCode);
+        Result<VerifiedUser> verified = (await identityService.ReauthenticateAsync(userId, command.Password, proof, cancellationToken))
+            .MapOnFailure(SignedInTwin)
+            .AtField(nameof(command.Password), AuthErrors.CurrentPasswordIncorrect)
+            .AtField(nameof(command.TwoFactorCode), AuthErrors.TwoFactorCodeRequired)
+            .AtField(secondFactorMember, AuthErrors.TwoFactorCodeIncorrect);
 
         if (verified.IsFailure)
         {
@@ -38,5 +45,16 @@ internal sealed class ReauthenticateCommandHandler(
         var origin = new SessionOrigin(verified.Value.SessionEpoch, timeProvider.GetUtcNow(), verified.Value.Methods);
         return await TokenIssuer.IssueAsync(
             verified.Value.User, origin, tokenProvider, refreshTokenStore, timeProvider, options, cancellationToken);
+    }
+
+    /// <summary>The 400 behind a valid bearer for each of the port's anonymous second-factor refusals.</summary>
+    private static Error SignedInTwin(Error error)
+    {
+        if (ReferenceEquals(error, AuthErrors.SecondFactorRequired))
+        {
+            return AuthErrors.TwoFactorCodeRequired;
+        }
+
+        return ReferenceEquals(error, AuthErrors.SecondFactorIncorrect) ? AuthErrors.TwoFactorCodeIncorrect : error;
     }
 }

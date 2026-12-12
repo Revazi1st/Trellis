@@ -8,6 +8,7 @@ using Trellis.Application.Abstractions;
 using Trellis.Application.Authorization;
 using Trellis.Persistence;
 using Trellis.Persistence.Identity;
+using Trellis.Persistence.Identity.SecondFactor;
 using Trellis.SharedKernel.Results;
 using Xunit;
 
@@ -52,6 +53,7 @@ public sealed class RegistrationAtomicityTests(DatabaseFixture database) : Integ
                 RoleRejectingUserManager.From(services),
                 services.GetRequiredService<RoleManager<IdentityRole<Guid>>>(),
                 services.GetRequiredService<IRefreshTokenStore>(),
+                services.GetRequiredService<SecondFactorCollaborators>(),
                 NullLogger<IdentityService>.Instance);
 
             registered = await identityService.RegisterAsync(email, Password, TestContext.Current.CancellationToken);

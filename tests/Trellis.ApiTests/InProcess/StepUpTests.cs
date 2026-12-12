@@ -189,23 +189,25 @@ public sealed class StepUpTests(AuthFlowTests.Factory factory) : IClassFixture<A
     }
 
     /// <summary>
-    /// An account with a second factor asks for it: a fresh sign-in by password alone is refused at a sign-out
+    /// An account with a second factor asks for it: a fresh session signed in by password alone is refused at a sign-out
     /// everywhere and at a password change, with the challenge that names the second factor. The refusal comes before
-    /// the handler: the wrong current password sent with the change is never checked, so nothing is counted.
+    /// the handler: the wrong current password sent with the change is never checked, so nothing is counted. Since the
+    /// authenticator, such an account's sign-in asks for the code, so the session is minted at the account's epoch: the
+    /// one a password change answers, or one from before the factor.
     /// </summary>
     [Fact]
     public async Task An_account_with_a_second_factor_is_asked_for_it()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         HttpClient client = factory.CreateClient();
-        string email = await RegisterAsync(client, ct);
+        (string email, Guid userId) = await RegisterWithIdAsync(client, ct);
         await TurnOnTheSecondFactorAsync(email);
-        TokenResponse session = await LoginAsync(client, email, ct);
+        string session = await MintAsync(userId, AuthenticationMethods.Password);
         int verifications = factory.Hasher.Verifications;
 
-        await ShouldBeStepUpRequiredAsync(await RevokeAllAsync(client, session.AccessToken, ct), SecondFactorChallenge, ct);
+        await ShouldBeStepUpRequiredAsync(await RevokeAllAsync(client, session, ct), SecondFactorChallenge, ct);
         await ShouldBeStepUpRequiredAsync(
-            await ChangePasswordAsync(client, session.AccessToken, WrongGuess, NewPassword, ct), SecondFactorChallenge, ct);
+            await ChangePasswordAsync(client, session, WrongGuess, NewPassword, ct), SecondFactorChallenge, ct);
 
         factory.Hasher.Verifications.ShouldBe(verifications, "no password was checked");
         (await AccessFailedCountAsync(email)).ShouldBe(0, "a refused step-up costs no lockout strike");
@@ -317,7 +319,8 @@ public sealed class StepUpTests(AuthFlowTests.Factory factory) : IClassFixture<A
     /// The status answers what the filter would decide, row by row, with the JSON names a client reads: a fresh sign-in
     /// satisfies both; an old one satisfies only the second factor's requirement where there is none (so the password
     /// change, which carries the password, is not asked); a password sign-in on an account with a second factor
-    /// satisfies neither. The window is the option's, in seconds; the factor is the password.
+    /// satisfies neither. The window is the option's, in seconds; the factor is the password, or the password and a code
+    /// (<c>totp</c>) on an account with an authenticator.
     /// </summary>
     [Fact]
     public async Task The_status_says_what_the_filter_would()
@@ -343,19 +346,22 @@ public sealed class StepUpTests(AuthFlowTests.Factory factory) : IClassFixture<A
         (agedStatus.RecentSignIn, agedStatus.SecondFactorIfEnrolled, agedStatus.MaxAgeSeconds).ShouldBe((false, true, 600));
         agedStatus.Factors.ShouldBe(["password"]);
 
+        // A session signed in by password alone on an account with a second factor (minted: since the authenticator, the
+        // account's own sign-in asks for the code). The way to step up there is the password and a code.
         HttpClient factorClient = factory.CreateClient();
-        string factorEmail = await RegisterAsync(factorClient, ct);
+        (string factorEmail, Guid factorUserId) = await RegisterWithIdAsync(factorClient, ct);
         await TurnOnTheSecondFactorAsync(factorEmail);
-        TokenResponse byPassword = await LoginAsync(factorClient, factorEmail, ct);
-        StepUpStatusResponse factorStatus = await StepUpStatusAsync(factorClient, byPassword.AccessToken, ct);
+        string byPassword = await MintAsync(factorUserId, AuthenticationMethods.Password);
+        StepUpStatusResponse factorStatus = await StepUpStatusAsync(factorClient, byPassword, ct);
         (factorStatus.RecentSignIn, factorStatus.SecondFactorIfEnrolled).ShouldBe((false, false));
+        factorStatus.Factors.ShouldBe(["totp"]);
 
         // What the filter does with each: the password change (with a wrong current password: a 400 means the filter let
         // it through to the handler), then the sign-out everywhere, last, since it ends the session it passes.
         (await ChangePasswordAsync(agedClient, aged.AccessToken, WrongGuess, NewPassword, ct)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        await ShouldBeStepUpRequiredAsync(await ChangePasswordAsync(factorClient, byPassword.AccessToken, WrongGuess, NewPassword, ct), SecondFactorChallenge, ct);
+        await ShouldBeStepUpRequiredAsync(await ChangePasswordAsync(factorClient, byPassword, WrongGuess, NewPassword, ct), SecondFactorChallenge, ct);
         await ShouldBeStepUpRequiredAsync(await RevokeAllAsync(agedClient, aged.AccessToken, ct), RecentChallenge, ct);
-        await ShouldBeStepUpRequiredAsync(await RevokeAllAsync(factorClient, byPassword.AccessToken, ct), SecondFactorChallenge, ct);
+        await ShouldBeStepUpRequiredAsync(await RevokeAllAsync(factorClient, byPassword, ct), SecondFactorChallenge, ct);
         (await RevokeAllAsync(freshClient, fresh.AccessToken, ct)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
     }
 
@@ -399,13 +405,13 @@ public sealed class StepUpTests(AuthFlowTests.Factory factory) : IClassFixture<A
         var user = new AuthenticatedUser(
             userId,
             account.Email!,
-            []
+            [], SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
             , account.TenantId
 #endif
             );
         return scope.ServiceProvider.GetRequiredService<ITokenProvider>()
-            .CreateAccessToken(user, new SessionOrigin(account.SessionEpoch, factory.Clock.GetUtcNow(), methods));
+            .CreateAccessToken(user, new SessionOrigin(account.SessionEpoch, factory.Clock.GetUtcNow(), methods), false);
     }
 
     /// <summary>

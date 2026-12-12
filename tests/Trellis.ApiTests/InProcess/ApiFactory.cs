@@ -177,7 +177,7 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
         var user = new AuthenticatedUser(
             userId,
             $"scoped-{userId:N}@inprocess.test",
-            permissions
+            permissions, SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
             , TenantA
 #endif
@@ -188,7 +188,7 @@ public class ApiFactory : WebApplicationFactory<apihost::Program>, IAsyncLifetim
         {
             // A chain signed in by password now, at epoch 0: what a fresh sign-in of a new account carries.
             token = scope.ServiceProvider.GetRequiredService<ITokenProvider>()
-                .CreateAccessToken(user, new SessionOrigin(0, Time.GetUtcNow(), AuthenticationMethods.Password));
+                .CreateAccessToken(user, new SessionOrigin(0, Time.GetUtcNow(), AuthenticationMethods.Password), false);
         }
 
         HttpClient client = CreateClient();

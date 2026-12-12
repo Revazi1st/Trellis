@@ -5,16 +5,26 @@ using Microsoft.Extensions.Logging;
 using Trellis.Application.Abstractions;
 using Trellis.Application.Authorization;
 using Trellis.Application.Features.Auth;
+using Trellis.Persistence.Identity.SecondFactor;
 using Trellis.SharedKernel.Results;
 
 namespace Trellis.Persistence.Identity;
 
-/// <summary>ASP.NET Core Identity-backed implementation of the application's identity port.</summary>
-internal sealed class IdentityService(
+/// <summary>
+/// ASP.NET Core Identity-backed implementation of the application's identity port. The second factor (ADR-0034's
+/// amendment on the authenticator) is this repository's own code: <see cref="TotpVerifier"/> and
+/// <see cref="RecoveryCodeStore"/>; Identity keeps the flag (<c>TwoFactorEnabled</c>) and the lockout.
+/// <para>
+/// The options are read when a member needs them, never here: a host that binds no <c>Authentication:SecondFactor</c>
+/// section (the migration job) still constructs this service (spec 9.6.4).
+/// </para>
+/// </summary>
+internal sealed partial class IdentityService(
     AppDbContext context,
     UserManager<ApplicationUser> userManager,
     RoleManager<IdentityRole<Guid>> roleManager,
     IRefreshTokenStore refreshTokens,
+    SecondFactorCollaborators secondFactor,
     ILogger<IdentityService> logger) : IIdentityService
 {
     /// <summary>The account was created but could not be given its role; both were rolled back. A fault on our side: 500.</summary>
@@ -130,7 +140,8 @@ internal sealed class IdentityService(
     /// answers is the one of the row that held the password hash, read in the same lookup: a sign-in that verified the
     /// password just before a cut-off committed begins its chain at the epoch the cut-off ended.
     /// </summary>
-    public async Task<Result<VerifiedUser>> ValidateCredentialsAsync(string email, string password, CancellationToken cancellationToken)
+    public async Task<Result<VerifiedUser>> ValidateCredentialsAsync(
+        string email, string password, SecondFactorProof? proof, CancellationToken cancellationToken)
     {
         ApplicationUser? user = CanBeLookedUp(email) ? await userManager.FindByEmailAsync(email) : null;
 
@@ -141,7 +152,7 @@ internal sealed class IdentityService(
             return Result.Failure<VerifiedUser>(AuthErrors.InvalidCredentials);
         }
 
-        return await VerifyPasswordAsync(user, password, AuthErrors.InvalidCredentials);
+        return await VerifySignInAsync(user, password, proof, AuthErrors.InvalidCredentials, cancellationToken);
     }
 
     /// <summary>
@@ -151,26 +162,29 @@ internal sealed class IdentityService(
     /// password change answers one (<see cref="AuthErrors.CurrentPasswordIncorrect"/>): the caller's token was good, so
     /// the answer must not tell a client to refresh and resend.
     /// </summary>
-    public async Task<Result<VerifiedUser>> ReauthenticateAsync(Guid userId, string password, CancellationToken cancellationToken)
+    public async Task<Result<VerifiedUser>> ReauthenticateAsync(
+        Guid userId, string password, SecondFactorProof? proof, CancellationToken cancellationToken)
     {
         ApplicationUser? user = await userManager.FindByIdAsync(userId.ToString());
 
         return user is null
             ? Result.Failure<VerifiedUser>(AuthErrors.InvalidCredentials)
-            : await VerifyPasswordAsync(user, password, AuthErrors.CurrentPasswordIncorrect);
+            : await VerifySignInAsync(user, password, proof, AuthErrors.CurrentPasswordIncorrect, cancellationToken);
     }
 
     /// <summary>
-    /// What a sign-in verifies once the account is found: the lockout first, then the password (a wrong one counted,
-    /// and answered <paramref name="wrongPassword"/> unless it locked the account), then the count reset. Answers the user
-    /// at the epoch of <paramref name="user"/>, the row the password hash was read from.
+    /// The password, as every request that carries one verifies it (spec 9.10, S1): the lockout first, then the password
+    /// (a wrong one counted, and answered <paramref name="wrongPassword"/> unless it locked the account), then the count
+    /// reset, only when the account has no second factor: on one that has, the second factor gives the count back,
+    /// never the password alone (9.6.3). It asks for no proof in any account state and answers no user: a sign-in goes
+    /// on through <see cref="VerifySignInAsync"/>, a request that creates a factor builds its user after its commit.
     /// </summary>
-    private async Task<Result<VerifiedUser>> VerifyPasswordAsync(ApplicationUser user, string password, Error wrongPassword)
+    private async Task<Result> VerifyPasswordAsync(ApplicationUser user, string password, Error wrongPassword)
     {
         if (await userManager.IsLockedOutAsync(user))
         {
             SecurityEventLog.LoginRejectedLockedOut(logger, user.Id);
-            return Result.Failure<VerifiedUser>(AuthErrors.AccountLockedOut);
+            return Result.Failure(AuthErrors.AccountLockedOut);
         }
 
         if (!await userManager.CheckPasswordAsync(user, password))
@@ -187,26 +201,164 @@ internal sealed class IdentityService(
             if (await userManager.IsLockedOutAsync(user))
             {
                 SecurityEventLog.AccountLockedOut(logger, user.Id);
-                return Result.Failure<VerifiedUser>(AuthErrors.AccountLockedOut);
+                return Result.Failure(AuthErrors.AccountLockedOut);
             }
 
             SecurityEventLog.LoginFailed(logger, user.Id);
-            return Result.Failure<VerifiedUser>(wrongPassword);
+            return Result.Failure(wrongPassword);
         }
 
-        // The sign-in stands either way; a count left in place only brings a later lockout closer. Identity leaves the row
-        // whose save it refused (a concurrent update of the account came first) tracked as modified, which the request's
-        // unit of work would save again and fail on, so it is taken out of the tracker, not read again, and the sign-in
-        // commits only its token.
-        IdentityResult reset = await userManager.ResetAccessFailedCountAsync(user);
-        if (!reset.Succeeded)
+        if (!user.TwoFactorEnabled)
         {
-            SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(reset));
+            await ResetFailedCountAsync(user);
+        }
+
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// A sign-in once the account is found: <see cref="VerifyPasswordAsync"/>, then, on an account with a second
+    /// factor, the proof in 9.6.3's order: none is <see cref="AuthErrors.SecondFactorRequired"/> (nothing counted,
+    /// nothing reset, no event); a code's seed is opened first (<see cref="AuthErrors.SecondFactorUnreadable"/>, not
+    /// counted); the attempt is counted, and checked only if the count was saved; a right one gives the count back (and
+    /// lifts a lock its own count set). Answers the user at the epoch of <paramref name="user"/>, the row the password
+    /// hash was read from.
+    /// </summary>
+    private async Task<Result<VerifiedUser>> VerifySignInAsync(
+        ApplicationUser user, string password, SecondFactorProof? proof, Error wrongPassword, CancellationToken cancellationToken)
+    {
+        Result passwordChecked = await VerifyPasswordAsync(user, password, wrongPassword);
+        if (passwordChecked.IsFailure)
+        {
+            return Result.Failure<VerifiedUser>(passwordChecked.Error);
+        }
+
+        if (!user.TwoFactorEnabled)
+        {
+            // The entity the lookup returned: the epoch read with the hash, never read again.
+            return new VerifiedUser(await BuildAuthenticatedUserAsync(user), user.SessionEpoch, AuthenticationMethods.Password);
+        }
+
+        if (proof is null)
+        {
+            return Result.Failure<VerifiedUser>(AuthErrors.SecondFactorRequired);
+        }
+
+        Result<bool> checkedProof = await CountThenCheckAsync(user, proof, cancellationToken);
+        if (checkedProof.IsFailure)
+        {
+            return Result.Failure<VerifiedUser>(checkedProof.Error);
+        }
+
+        return new VerifiedUser(
+            await BuildAuthenticatedUserAsync(user),
+            user.SessionEpoch,
+            AuthenticationMethods.Password | AuthenticationMethods.OneTimePassword | AuthenticationMethods.MultipleFactors);
+    }
+
+    /// <summary>
+    /// Steps 4 to 6 of 9.6.3 for an account with a confirmed authenticator and a right password. An attempt is counted
+    /// before it is checked, and checked only if Identity saved the count: of attempts that read the same version of
+    /// the account at once, one is checked, so a burst buys one check for one strike.
+    /// </summary>
+    private async Task<Result<bool>> CountThenCheckAsync(ApplicationUser user, SecondFactorProof proof, CancellationToken cancellationToken)
+    {
+        StoredAuthenticator? authenticator = null;
+        if (proof.Code is not null)
+        {
+            authenticator = await secondFactor.Verifier.OpenAsync(user.Id, pending: false, cancellationToken);
+            if (authenticator is not { Readable: true })
+            {
+                // No configured key opens the seed (or the row went with an operator's reset under this request): a
+                // fault of ours, not a guess, so nothing is counted. A recovery code still signs in.
+                return Result.Failure<bool>(AuthErrors.SecondFactorUnreadable);
+            }
+        }
+
+        IdentityResult counted = await userManager.AccessFailedAsync(user);
+        if (!counted.Succeeded)
+        {
+            // Another attempt on the account moved the row first: this one is not checked, and is answered as a wrong
+            // code is. The tracked row Identity refused to save goes, so nothing later saves it again.
+            context.Entry(user).State = EntityState.Detached;
+            SecurityEventLog.SecondFactorFailed(logger, user.Id, @checked: false);
+            return Result.Failure<bool>(AuthErrors.SecondFactorIncorrect);
+        }
+
+        bool lockedByThisAttempt = await userManager.IsLockedOutAsync(user);
+        TotpOutcome outcome = authenticator is not null
+            ? await secondFactor.Verifier.CheckAsync(authenticator, proof.Code!, cancellationToken)
+            : await RedeemAsync(user.Id, proof.RecoveryCode!, cancellationToken);
+
+        if (outcome == TotpOutcome.Accepted)
+        {
+            await GiveTheStrikeBackAsync(user, lockedByThisAttempt);
+            if (authenticator is null)
+            {
+                int left = await secondFactor.RecoveryCodes.CountAsync(user.Id, cancellationToken);
+                SecurityEventLog.RecoveryCodeRedeemed(logger, user.Id, left);
+            }
+
+            return true;
+        }
+
+        if (lockedByThisAttempt)
+        {
+            SecurityEventLog.AccountLockedOut(logger, user.Id);
+            return Result.Failure<bool>(AuthErrors.AccountLockedOut);
+        }
+
+        if (outcome == TotpOutcome.Replayed)
+        {
+            SecurityEventLog.TwoFactorCodeReplayed(logger, user.Id);
+        }
+        else
+        {
+            SecurityEventLog.SecondFactorFailed(logger, user.Id, @checked: true);
+        }
+
+        return Result.Failure<bool>(AuthErrors.SecondFactorIncorrect);
+    }
+
+    private async Task<TotpOutcome> RedeemAsync(Guid userId, string recoveryCode, CancellationToken cancellationToken)
+        => await secondFactor.RecoveryCodes.RedeemAsync(userId, recoveryCode, cancellationToken) ? TotpOutcome.Accepted : TotpOutcome.Incorrect;
+
+    /// <summary>
+    /// After a right second factor: the count back to zero, and the lock lifted when this request's own count set it.
+    /// The sign-in stands either way; a failed save is event 1106, and the row Identity refused to save leaves the
+    /// tracker (nothing later in the request saves it again, or reads it).
+    /// </summary>
+    private async Task GiveTheStrikeBackAsync(ApplicationUser user, bool lockedByThisAttempt)
+    {
+        if (!await ResetFailedCountAsync(user) || !lockedByThisAttempt)
+        {
+            return;
+        }
+
+        IdentityResult lifted = await userManager.SetLockoutEndDateAsync(user, null);
+        if (!lifted.Succeeded)
+        {
+            SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(lifted));
             context.Entry(user).State = EntityState.Detached;
         }
+    }
 
-        // The entity the lookup returned: the epoch read with the hash, never read again.
-        return new VerifiedUser(await BuildAuthenticatedUserAsync(user), user.SessionEpoch, AuthenticationMethods.Password);
+    /// <summary>
+    /// The count reset after a correct sign-in. Identity leaves the row whose save it refused (a concurrent update of the
+    /// account came first) tracked as modified, which the request's unit of work would save again and fail on, so it is
+    /// taken out of the tracker, not read again, and the sign-in commits only its token. False when it was refused.
+    /// </summary>
+    private async Task<bool> ResetFailedCountAsync(ApplicationUser user)
+    {
+        IdentityResult reset = await userManager.ResetAccessFailedCountAsync(user);
+        if (reset.Succeeded)
+        {
+            return true;
+        }
+
+        SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(reset));
+        context.Entry(user).State = EntityState.Detached;
+        return false;
     }
 
     public async Task<Result<AuthenticatedUser>> GetUserAsync(Guid userId, CancellationToken cancellationToken)
@@ -304,11 +456,15 @@ internal sealed class IdentityService(
             return Result.Failure<VerifiedUser>(await RefuseChangeAsync(user, changed));
         }
 
-        // The change stands either way; a count left in place only brings a later lockout closer.
-        IdentityResult reset = await userManager.ResetAccessFailedCountAsync(user);
-        if (!reset.Succeeded)
+        // The change stands either way; a count left in place only brings a later lockout closer. On an account with a
+        // second factor the password alone gives nothing back, a changed one included: the factor does (9.6.3, S1).
+        if (!user.TwoFactorEnabled)
         {
-            SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(reset));
+            IdentityResult reset = await userManager.ResetAccessFailedCountAsync(user);
+            if (!reset.Succeeded)
+            {
+                SecurityEventLog.FailedSignInCountNotReset(logger, user.Id, CodesOf(reset));
+            }
         }
 
         return await RevokeAndCommitAsync(user, transaction, commit, cancellationToken);
@@ -406,12 +562,16 @@ internal sealed class IdentityService(
     /// <summary>Identity's error codes only: its descriptions can repeat what the user typed.</summary>
     private static string CodesOf(IdentityResult result) => string.Join(", ", result.Errors.Select(static error => error.Code));
 
-    /// <summary>Effective permissions = the union of the "permission" claims across all the user's roles.</summary>
+    /// <summary>
+    /// Effective permissions = the union of the "permission" claims across all the user's roles; and the two facts the one
+    /// mint decides <c>RequiredForRoles</c> with, read when the request arrives (the setting is read here, not at boot).
+    /// </summary>
     private async Task<AuthenticatedUser> BuildAuthenticatedUserAsync(ApplicationUser user)
     {
         var permissions = new HashSet<string>(StringComparer.Ordinal);
+        IList<string> roles = await userManager.GetRolesAsync(user);
 
-        foreach (string roleName in await userManager.GetRolesAsync(user))
+        foreach (string roleName in roles)
         {
             if (await roleManager.FindByNameAsync(roleName) is { } role)
             {
@@ -429,11 +589,20 @@ internal sealed class IdentityService(
         return new AuthenticatedUser(
             user.Id,
             user.Email!,
-            [.. permissions]
+            [.. permissions],
+            SecondFactorRequired: RequiresSecondFactor(roles),
+            HasSecondFactor: user.TwoFactorEnabled
 #if (UseMultitenancy)
             , user.TenantId
 #endif
             );
+    }
+
+    /// <summary>Whether a role of the user is listed in <c>Authentication:SecondFactor:RequiredForRoles</c>, compared ordinally.</summary>
+    private bool RequiresSecondFactor(IEnumerable<string> roles)
+    {
+        IReadOnlyList<string> required = secondFactor.Options.Value.RequiredForRoles;
+        return required.Count > 0 && roles.Any(role => required.Contains(role, StringComparer.Ordinal));
     }
 
     /// <summary>

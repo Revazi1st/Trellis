@@ -19,7 +19,7 @@ public sealed class ReauthenticateCommandHandlerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 7, 20, 12, 0, 0, TimeSpan.Zero);
     private static readonly AuthenticatedUser User = new(
-        Guid.CreateVersion7(), "member@acme.com", ["invoices:read"]
+        Guid.CreateVersion7(), "member@acme.com", ["invoices:read"], SecondFactorRequired: false, HasSecondFactor: false
 #if (UseMultitenancy)
         , "tenant-a"
 #endif
@@ -44,9 +44,9 @@ public sealed class ReauthenticateCommandHandlerTests
     public async Task A_reauthentication_begins_a_chain_with_what_the_port_verified_at_the_handlers_clock()
     {
         _currentUser.Session.Returns(new CurrentSession(9, Now.AddHours(-3), AuthenticationMethods.Password));
-        _identity.ReauthenticateAsync(User.Id, "pw", Arg.Any<CancellationToken>())
+        _identity.ReauthenticateAsync(User.Id, "pw", null, Arg.Any<CancellationToken>())
             .Returns(Result.Success(new VerifiedUser(User, 4, AuthenticationMethods.Password)));
-        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>()).Returns("access-token");
+        _tokens.CreateAccessToken(User, Arg.Any<SessionOrigin>(), false).Returns("access-token");
         _tokens.CreateRefreshToken().Returns("refresh-token");
         _tokens.HashRefreshToken("refresh-token").Returns("hashed");
         _time.Advance(TimeSpan.FromMinutes(3));
@@ -58,14 +58,14 @@ public sealed class ReauthenticateCommandHandlerTests
         tokens.RefreshToken.ShouldBe("refresh-token");
         tokens.ExpiresInSeconds.ShouldBe(15 * 60);
         var expected = new SessionOrigin(4, Now.AddMinutes(3), AuthenticationMethods.Password);
-        _tokens.Received(1).CreateAccessToken(User, expected);
+        _tokens.Received(1).CreateAccessToken(User, expected, false);
         await _refreshStore.Received(1).StoreAsync(User.Id, "hashed", Now.AddMinutes(3).AddDays(7), expected, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task A_wrong_password_is_attributed_to_its_field()
     {
-        _identity.ReauthenticateAsync(User.Id, "wrong-pw", Arg.Any<CancellationToken>())
+        _identity.ReauthenticateAsync(User.Id, "wrong-pw", null, Arg.Any<CancellationToken>())
             .Returns(Result.Failure<VerifiedUser>(AuthErrors.CurrentPasswordIncorrect));
 
         Result<AuthTokens> result = await CreateHandler().Handle(new ReauthenticateCommand("wrong-pw"), TestContext.Current.CancellationToken);
@@ -78,7 +78,7 @@ public sealed class ReauthenticateCommandHandlerTests
     [Fact]
     public async Task A_locked_account_is_answered_as_the_port_answers_it()
     {
-        _identity.ReauthenticateAsync(User.Id, "pw", Arg.Any<CancellationToken>())
+        _identity.ReauthenticateAsync(User.Id, "pw", null, Arg.Any<CancellationToken>())
             .Returns(Result.Failure<VerifiedUser>(AuthErrors.AccountLockedOut));
 
         Result<AuthTokens> result = await CreateHandler().Handle(new ReauthenticateCommand("pw"), TestContext.Current.CancellationToken);
@@ -95,13 +95,13 @@ public sealed class ReauthenticateCommandHandlerTests
         Result<AuthTokens> result = await CreateHandler().Handle(new ReauthenticateCommand("pw"), TestContext.Current.CancellationToken);
 
         result.Error.ShouldBe(AuthErrors.InvalidCredentials);
-        await _identity.DidNotReceiveWithAnyArgs().ReauthenticateAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _identity.DidNotReceiveWithAnyArgs().ReauthenticateAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<SecondFactorProof?>(), Arg.Any<CancellationToken>());
         await NothingWasStoredAsync();
     }
 
     private async Task NothingWasStoredAsync()
     {
-        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!, default!);
+        _tokens.DidNotReceiveWithAnyArgs().CreateAccessToken(default!, default!, default);
         await _refreshStore.DidNotReceiveWithAnyArgs().StoreAsync(
             Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<SessionOrigin>(), Arg.Any<CancellationToken>());
     }
