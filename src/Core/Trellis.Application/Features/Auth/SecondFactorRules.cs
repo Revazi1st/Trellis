@@ -5,7 +5,7 @@ namespace Trellis.Application.Features.Auth;
 
 /// <summary>
 /// The rules a request's two optional second-factor members share (sign-in and re-authentication): each bounded, and
-/// not both at once, each refusal naming the other member.
+/// not both at once, each refusal at a member that was sent, naming the other one.
 /// </summary>
 internal static class SecondFactorRules
 {
@@ -21,12 +21,12 @@ internal static class SecondFactorRules
 
         validator.RuleFor(twoFactorCode)
             .MaximumLength(AuthInputLimits.TwoFactorCodeMaxLength)
-            .Must((request, _) => string.IsNullOrEmpty(recovery(request)))
+            .Must((request, value) => string.IsNullOrEmpty(value) || string.IsNullOrEmpty(recovery(request)))
             .WithErrorCode(OneSecondFactorCode)
             .WithMessage("Send a code from the authenticator app or a recovery code, not both: recoveryCode is set too.");
         validator.RuleFor(recoveryCode)
             .MaximumLength(AuthInputLimits.RecoveryCodeMaxLength)
-            .Must((request, _) => string.IsNullOrEmpty(code(request)))
+            .Must((request, value) => string.IsNullOrEmpty(value) || string.IsNullOrEmpty(code(request)))
             .WithErrorCode(OneSecondFactorCode)
             .WithMessage("Send a code from the authenticator app or a recovery code, not both: twoFactorCode is set too.");
     }
