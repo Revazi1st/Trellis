@@ -256,7 +256,10 @@ An account without an authenticator ignores both members.
   other session ends and the answer carries a new pair with the ten codes. `two-factor/disable` answers 204
   and ends every session, the caller's included; the user signs in again with the password alone. The
   key is stored encrypted under `Authentication:SecondFactor:ProtectionKeys` (AES-256-GCM, bound to its
-  user; `docs/deployment.md`) and is never answered again once confirmed.
+  user; `docs/deployment.md`) and is never answered again once confirmed. A confirmation, a new set of codes or a switch-off
+  whose account changed after its password was checked (a password change, an operator's reset) answers 409
+  `Concurrency.Conflict`, also when the server retries it after a fault at its commit; if an earlier commit
+  of that request had already stood, the factor stays on, and a new set of codes needs the new password.
 - **Requiring a second factor for a role** (`Authentication:SecondFactor:RequiredForRoles`, empty by
   default). For a user of a listed role, a session that did not sign in with a second factor is minted
   with no permission and the claim `second_factor_required`, at sign-in and at every refresh. Such a user
