@@ -137,6 +137,24 @@ public sealed class StepUpGateTests
         HasThePrompt(shown).ShouldBeTrue("the prompt asks for the password");
     }
 
+    /// <summary>
+    /// A gate that opened satisfied still knows the account's factors: when the window runs out, an account with an
+    /// authenticator is asked for its code as well, or the API's <c>Auth.TwoFactorCodeRequired</c> has no field to land on.
+    /// </summary>
+    [Fact]
+    public async Task Require_asks_an_account_with_an_authenticator_for_a_code()
+    {
+        await using Gate gate = await Gate.OpenAsync(StepUpNeed.SecondFactorIfEnrolled, new StepUpStatusResponse(true, true, 600, ["password", "totp"]));
+        HasTheForm(await gate.Page.ElementsAsync(descend: true)).ShouldBeTrue("satisfied when it opened");
+
+        await gate.Page.Dispatcher.InvokeAsync(() => gate.Page.Root.ShouldBeOfType<StepUpGate>().Require());
+
+        RenderedElement[] shown = await gate.Page.ElementsAsync(descend: true);
+        HasThePrompt(shown).ShouldBeTrue("the prompt asks for the password");
+        shown.Where(static e => e.Name == "input" && e["autocomplete"] == "one-time-code").ShouldHaveSingleItem("and the authenticator's code");
+        Buttons(shown).ShouldBe(["Use a recovery code instead", "Continue"]);
+    }
+
     [Fact]
     public async Task While_it_asks_the_API_it_shows_neither_the_form_nor_the_prompt()
     {

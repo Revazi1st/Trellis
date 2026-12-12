@@ -83,6 +83,10 @@
 
     private StepUpForm _model = new();
     private ServerValidation? _server;
+
+    // The account's factors as the last status named them: a gate that opened satisfied still asks an account with an
+    // authenticator for its code when a page calls Require().
+    private bool _hasAuthenticator;
     private GateState _state = GateState.Checking;
     private string? _error;
     private bool _busy;
@@ -114,7 +118,7 @@
     /// </summary>
     public void Require()
     {
-        ShowPrompt(_model.AskForSecondFactor);
+        ShowPrompt(_hasAuthenticator);
         StateHasChanged();
     }
 
@@ -139,6 +143,7 @@
 
         if (status is { IsSuccess: true, Value: { } answer })
         {
+            _hasAuthenticator = answer.Factors.Contains(Totp, StringComparer.Ordinal);
             bool satisfied = Requirement == StepUpNeed.RecentSignIn ? answer.RecentSignIn : answer.SecondFactorIfEnrolled;
             if (satisfied)
             {
@@ -146,7 +151,7 @@
             }
             else
             {
-                ShowPrompt(answer.Factors.Contains(Totp, StringComparer.Ordinal));
+                ShowPrompt(_hasAuthenticator);
             }
 
             return;
