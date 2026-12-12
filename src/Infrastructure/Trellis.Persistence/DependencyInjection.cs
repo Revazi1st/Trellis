@@ -7,6 +7,7 @@ using Trellis.Application.Authorization;
 using Trellis.Domain.Invoices;
 using Trellis.Persistence.Idempotency;
 using Trellis.Persistence.Identity;
+using Trellis.Persistence.Identity.SecondFactor;
 using Trellis.Persistence.Interceptors;
 using Trellis.Persistence.Outbox;
 using Trellis.Persistence.Repositories;
@@ -65,6 +66,12 @@ public static class DependencyInjection
             .AddEntityFrameworkStores<AppDbContext>();
 
         services.AddScoped<IIdentityService, IdentityService>();
+        // What IdentityService takes for the second factor is registered here, beside it, never by AddSecondFactor:
+        // every host that constructs IdentityService (the migration job included, which binds no authentication
+        // setting) can construct these (spec 9.6.4; OptionsConventionTests' migration-job fact).
+        services.AddScoped<SecondFactorProtector>();
+        services.AddScoped<TotpVerifier>();
+        services.AddScoped<RecoveryCodeStore>();
         services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
         services.AddScoped<IIdempotencyStore, IdempotencyStore>();
         services.AddScoped<IOutboxOperations, OutboxOperations>();
