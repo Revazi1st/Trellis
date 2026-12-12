@@ -122,7 +122,10 @@ public sealed class AccountFlowTests(AppHostFixture app)
         await page.WaitForURLAsync("**/account", new() { Timeout = 15_000 });
         await page.ClickAsync("main dl.summary a:has-text('Manage')");
         await page.WaitForURLAsync("**/account/two-factor", new() { Timeout = 15_000 });
-        ILocator prompt = page.Locator("main section").Filter(new() { Has = page.GetByRole(AriaRole.Heading, new() { Name = "Confirm it's you" }) });
+        // The gate's own region, named by its heading: "main section" filtered by that heading also takes any section
+        // around a gate, as the account page's Sessions section is.
+        await Assertions.Expect(page.Locator("main h1"), "the two-factor page has rendered").ToHaveTextAsync("Two-factor authentication", new() { Timeout = 15_000 });
+        ILocator prompt = page.Locator("main").GetByRole(AriaRole.Region, new() { Name = "Confirm it's you", Exact = true });
         await prompt.WaitForAsync(new() { Timeout = 15_000 });
         await KeepAsync(page, "step-up-prompt");
         await prompt.Locator("input[type='password']").FillAsync(SecondPassword);
