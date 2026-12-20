@@ -83,7 +83,7 @@
     <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />
     <!-- The SMTP adapter's client (Email/SmtpEmailSender.cs), MIT, with MimeKit.Core (MIT) for the message;
          since 5.0 neither brings MimeKit's cryptography (MimeKit.Cryptography) nor BouncyCastle. -->
-    <PackageVersion Include="MailKit" Version="5.0.0" />
+    <PackageVersion Include="MailKit" Version="5.1.0" />
   </ItemGroup>
 
   <ItemGroup Label="API">
