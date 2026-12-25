@@ -16,7 +16,9 @@ That a page has its render test, and the selectors of a browser test, are `ui-re
 
 **Overlap:** zero duplicate feedback. Something another reviewer owns gets one line naming that reviewer and the `file:line`, never a finding of your own.
 
-Read first: `.claude/rules/tests.md`, then `docs/development.md` (*Tests*, *Running part of the suite*, *Which helper for which goal*). Then the change: `git diff` (`git diff origin/main...HEAD` for a branch, `git status` for new files) under `tests/`, and the production files those tests exercise.
+Read first: `.claude/rules/tests.md`, then `docs/development.md` (*Tests*, *Running part of the suite*, *Which helper for which goal*). Then the change: `git diff` (`git diff origin/main...HEAD` for a branch, `git status --short -uall` for new files) under `tests/`, and the production files those tests exercise.
+
+Run those git commands as they are written, from the repository root, and open files with Read: `git -C`, a `cd` in front or a shell loop is outside the project's allow list, and a run nobody watches refuses it.
 
 Check, each item against the rule it comes from:
 

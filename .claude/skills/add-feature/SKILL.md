@@ -146,7 +146,7 @@ after each layer.
       `invoices.md`'s do. Caching that GET in `HybridCache` stays a choice the doc records.
 - [ ] Multi-tenancy: the tenant comes from the signed `tenant` claim only (ADR-0022). Never put a
       tenant on a contract, a route, a query string or a header.
-- [ ] **Regenerate the OpenAPI document**: `UPDATE_OPENAPI_SNAPSHOT=1 dotnet test tests/Trellis.ApiTests`
+- [ ] **Regenerate the OpenAPI document**: `UPDATE_OPENAPI_SNAPSHOT=1 ./scripts/dotnet.sh test tests/Trellis.ApiTests`
       (`./scripts/dotnet.sh` forwards the variable) and commit `docs/api/openapi.v1.json`
       [`OpenApiSnapshotTests` fails until you do].
 

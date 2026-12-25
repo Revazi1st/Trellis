@@ -4,9 +4,11 @@
 # uncommitted changes of the checkout Claude works in (the input's cwd, a worktree included, when it
 # holds the script; the project folder otherwise); CI runs the same script over the whole branch,
 # which is the hard guarantee.
-# A session hears a given report once: the hook keeps the session id and a checksum of the last report
-# it sent in the git folder (git rev-parse --git-path claude-hooks/docs-drift.last) and stays silent
-# while both are unchanged; a clean run deletes the record, and without git it reminds every time.
+# A session hears once that the same docs are owed: the hook keeps the session id and a checksum of the
+# last report's findings, without the files and headings indented under them, in the git folder (git
+# rev-parse --git-path claude-hooks/docs-drift.last) and stays silent while both are unchanged, so one
+# more changed file of a feature already named is no news; a clean run deletes the record, and without
+# git it reminds every time.
 # scripts/check-hooks.sh has a case for each.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || exit 0
@@ -35,7 +37,7 @@ case "$output" in
 esac
 
 if [ -n "$marker" ]; then
-  key="$session $(printf '%s' "$output" | cksum)"
+  key="$session $(printf '%s\n' "$output" | grep -v '^  ' | cksum)"
   if [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$key" ]; then
     exit 0
   fi
