@@ -361,6 +361,10 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   regenerated for the new `ProductVersion` (no model change). **In a generated project**, raise the same versions in
   `Directory.Packages.props` and `.config/dotnet-tools.json`; an existing database needs no migration.
 
+- **YamlDotNet is pinned to 18.1.2.** Aspire.Hosting 13.6.5 and its KubernetesClient bring 18.1.0, which carries
+  GHSA-r5w3-c3gf-w53h (high: a self-aliasing mapping key exhausts the stack); only the AppHost and the test projects
+  have it in their graph. **In a generated project**, add the same `PackageVersion` to `Directory.Packages.props`.
+
 - **An e-mail holding U+FFFE is an unknown account at sign-in and a refused one at registration, not a
   500.** Identity looks an account up by the e-mail's normalised form, and .NET's Unicode normalisation
   throws for U+FFFE, which the JSON reader and both auth validators let through: since 0.1.0 (the same two

@@ -118,6 +118,10 @@
          (nested arrays past the buffer limit, patched in 2.5.303); NuGetAudit fails every build until Aspire
          moves. Stays in the 2.5 line StreamJsonRpc 2.25 requires; Dependabot moves it with the Aspire group. -->
     <PackageVersion Include="MessagePack" Version="2.5.307" />
+    <!-- Transitive pin (via Aspire.Hosting and KubernetesClient): YamlDotNet 18.1.0 carries GHSA-r5w3-c3gf-w53h
+         (a self-aliasing mapping key exhausts the stack, patched in 18.1.2); NuGetAudit fails every build until
+         Aspire moves. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Aspire.Hosting.AppHost is implicit via the Aspire.AppHost.Sdk (version pinned inline in the AppHost csproj);
          a PackageVersion entry for it here triggers NU1009. -->
     <PackageVersion Include="Aspire.Hosting.Docker" Version="13.6.5" />
