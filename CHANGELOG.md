@@ -352,6 +352,19 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Security
 
+- **The Microsoft 10.0 packages move from 10.0.15 to 10.0.16, and Microsoft.Bcl.Cryptography is pinned to
+  10.0.16.** Advisories published after 10.0.15 (GHSA-fq9x-gv3c-8fxr and GHSA-rqwp-67g9-2w53, high;
+  GHSA-47j5-f64q-w7xc, moderate) name `Microsoft.Extensions.Identity.Core`, `Microsoft.AspNetCore.Identity.EntityFrameworkCore`
+  and `Microsoft.Extensions.Validation` 10.0.15, and GHSA-jhxf-6qff-p2jg (high) names `Microsoft.Bcl.Cryptography`
+  10.0.2, which every `Microsoft.IdentityModel.Tokens` 8.x still asks for. `NuGetAudit` failed every build, the
+  nightly run on `main` first (10 December). `dotnet-ef` moves with EF Core, and both initial migrations are
+  regenerated for the new `ProductVersion` (no model change). **In a generated project**, raise the same versions in
+  `Directory.Packages.props` and `.config/dotnet-tools.json`; an existing database needs no migration.
+
+- **YamlDotNet is pinned to 18.1.2.** Aspire.Hosting 13.6.5 and its KubernetesClient bring 18.1.0, which carries
+  GHSA-r5w3-c3gf-w53h (high: a self-aliasing mapping key exhausts the stack); only the AppHost and the test projects
+  have it in their graph. **In a generated project**, add the same `PackageVersion` to `Directory.Packages.props`.
+
 - **An e-mail holding U+FFFE is an unknown account at sign-in and a refused one at registration, not a
   500.** Identity looks an account up by the e-mail's normalised form, and .NET's Unicode normalisation
   throws for U+FFFE, which the JSON reader and both auth validators let through: since 0.1.0 (the same two
