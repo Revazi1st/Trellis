@@ -3,13 +3,15 @@
   "permissions": {
     "allow": [
       "Bash(./scripts/dotnet.sh:*)",
+      "Bash(UPDATE_OPENAPI_SNAPSHOT=1 ./scripts/dotnet.sh test tests/Trellis.ApiTests:*)",
+      "Bash(docker build -t trellis-sdk:10.0 scripts/sdk-image)",
       "Bash(./scripts/ef.sh:*)",
       "Bash(./scripts/check-docs-drift.sh:*)",
       "Bash(./scripts/check-adr-history.sh:*)",
       "Bash(./scripts/check-adr-links.sh:*)",
       "Bash(./scripts/check-hooks.sh:*)",
       "Bash(./scripts/export-design-tokens.sh:*)",
-      "Bash(git status)",
+      "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)"
     ]

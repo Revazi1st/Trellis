@@ -614,7 +614,7 @@ check, which is the only guarantee.
 | `guard-edits.sh` | `PreToolUse`, `Edit` and `Write` | **asks** before an edit under `src/Infrastructure/*.Persistence/Migrations/` or of `docs/api/openapi.v1.json` (the reason names the command that regenerates it), a new `.csproj`, an edit that adds a package to `Directory.Packages.props` or a `.csproj`, and an edit that adds a `<Project>` to the `.slnx`; a version bump, a moved project and every other file pass without a prompt |
 | `guard-commit.sh` | `PreToolUse`, `Bash` | for a `git commit`: **denies** it when gitleaks is installed and finds a secret in the staged changes of the checkout the commit happens in; **asks** when the `-m` subject is not `type(scope): subject` (`AGENTS.md`, *Commits*); when gitleaks fails without a finding, the commit goes on and a message tells you the changes were not scanned |
 | `stop-tests.sh` | `Stop` | **blocks** the agent's stop once when the session changed a `.cs` or `.razor` file under `src/` or `tools/` and ran no `dotnet test`, asking for the run or a line saying why none is needed |
-| `docs-drift.sh` | `PostToolUse`, `Edit` and `Write` | **reminds** (context for the agent, never a block) when code changed without the doc that describes it, once per session for a given report |
+| `docs-drift.sh` | `PostToolUse`, `Edit` and `Write` | **reminds** (context for the agent, never a block) when code changed without the doc that describes it, once per session for the same docs (one more changed file is no news) |
 
 An *ask* puts the reason in front of you, and you allow or refuse the call. The hooks follow Claude
 into a worktree: the edit and commit hooks and the docs-drift reminder work in the git checkout that

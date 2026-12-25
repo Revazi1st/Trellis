@@ -349,6 +349,18 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   `UI.Common` project, after the `:focus-visible` rule, and take the changed sentences of
   `.claude/agents/ui-reviewer.md` (item 3) and `docs/design-system.md` (*Scales and rules*, *Focus*), so
   that your UI reviewer does not flag the rule.
+- **An agent working unattended in a generated project is no longer refused the commands the project
+  gives it.** `.claude/settings.json` now allows regenerating the OpenAPI document
+  (`UPDATE_OPENAPI_SNAPSHOT=1 ./scripts/dotnet.sh test tests/<name>.ApiTests`), building the SDK image
+  once (`docker build -t <name>-sdk:10.0 scripts/sdk-image`, which runs the project's own Dockerfile)
+  and `git status` with options. The reviewers in `.claude/agents/` say how to run the git commands
+  they need, and `AGENTS.md`, the rules and the skills give the containerised form of the
+  regeneration. `scripts/check-hooks.sh` fails when one of these commands leaves the allow list.
+- **The docs-drift reminder no longer returns for every new file.** It speaks again in a session only
+  when another doc is owed; before, each file added to a feature without a doc brought the whole
+  report back. CI's check is unchanged.
+- **`.claude/rules/ui.md` names the pattern of the typed clients**, `I<Feature>ApiClient`, instead of a
+  list a new feature made out of date.
 
 ### Security
 

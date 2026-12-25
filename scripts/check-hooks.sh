@@ -450,7 +450,7 @@ expect "a transcript that does not exist" stop-tests.sh silent
 payload < /dev/null
 expect "empty stdin" stop-tests.sh silent
 
-# --- docs-drift.sh: one reminder per session for a given report ---
+# --- docs-drift.sh: one reminder per session for the same docs ---
 if command -v git >/dev/null 2>&1; then
   repo="$work/drift"
   mkdir -p "$repo/scripts" "$repo/src/Core/Acme.Application/Features/Widgets" "$repo/docs/features"
@@ -466,6 +466,12 @@ JSON
   posted session-1
   expect "a drift report, first time in a session" docs-drift.sh remind "docs/features/widgets.md"
   expect "the same report again in that session" docs-drift.sh silent
+  printf 'namespace Acme;\n' > "$repo/src/Core/Acme.Application/Features/Widgets/WidgetId.cs"
+  expect "one more file of the feature already named" docs-drift.sh silent
+  mkdir -p "$repo/src/Core/Acme.Application/Features/Gadgets"
+  printf 'namespace Acme;\n' > "$repo/src/Core/Acme.Application/Features/Gadgets/Gadget.cs"
+  expect "another feature's doc owed too" docs-drift.sh remind "docs/features/gadgets.md"
+  rm -r "$repo/src/Core/Acme.Application/Features/Gadgets"
   posted session-2
   expect "the same report in another session" docs-drift.sh remind
   printf '# Widgets\n' > "$repo/docs/features/widgets.md"
@@ -702,6 +708,18 @@ while IFS= read -r command; do
     fail ".claude/settings.json: '$command' does not start when the project path has a space (quote the placeholder: \"\\\"\${CLAUDE_PROJECT_DIR}\\\"/.claude/hooks/…\")" "$out"
   fi
 done <<< "$commands"
+
+# --- .claude/settings.json: the commands the guidance gives an agent are on the allow list ---
+# A run nobody watches (claude -p) refuses what the list lacks. The SDK image's name is the one
+# scripts/dotnet.sh names.
+image_build="$(grep -oE 'docker build -t [^ ]+ scripts/sdk-image' scripts/dotnet.sh | head -n 1)" || image_build=""
+api_tests="$(find tests -maxdepth 1 -name '*.ApiTests' | head -n 1)"
+[ -n "$image_build" ] || fail "scripts/dotnet.sh no longer names the docker build of its image"
+for allowed in "$image_build" "UPDATE_OPENAPI_SNAPSHOT=1 ./scripts/dotnet.sh test $api_tests:*" "git status:*" "git diff:*"; do
+  cases=$((cases + 1))
+  grep -qF "\"Bash($allowed)\"" .claude/settings.json \
+    || fail ".claude/settings.json: the allow list lacks Bash($allowed)"
+done
 
 if [ "$failed" -ne 0 ]; then
   echo "hook self-test failed: $failed of $cases cases."

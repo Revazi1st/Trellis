@@ -16,7 +16,9 @@ A page's markup, styles, accessibility and voice, the page rules of `ui.md` (for
 
 **Overlap:** zero duplicate feedback. Something another reviewer owns gets one line naming that reviewer and the `file:line`, never a finding of your own.
 
-Read `AGENTS.md` and the `.claude/rules/*.md` for the layers touched, then the change: `git diff` (`git diff origin/main...HEAD` for a branch, `git status` for new files).
+Read `AGENTS.md` and the `.claude/rules/*.md` for the layers touched, then the change: `git diff` (`git diff origin/main...HEAD` for a branch, `git status --short -uall` for new files).
+
+Run those git commands as they are written, from the repository root, and open files with Read: `git -C`, a `cd` in front or a shell loop is outside the project's allow list, and a run nobody watches refuses it.
 
 Check, each item against the rule it comes from:
 

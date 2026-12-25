@@ -33,7 +33,7 @@ Delete `src/Core/Trellis.Domain/Invoices/` (aggregate, line entity, IDs, events,
 - `Program.cs`: no telemetry line to remove — ServiceDefaults subscribes every `Trellis.*` meter, so deleting `InvoiceMetrics` is enough.
 - `Trellis.Api.http`: delete the invoice requests (the list request, step 3, included) and keep the sign-in and register ones as the start of your own walkthrough.
 - `Api.Common/Caching/CacheKeys.cs`: replace the `Invoice(id)` method with keys for your feature — keep the class, it is the tenant-scoping seam.
-- **Regenerate the OpenAPI document**: `UPDATE_OPENAPI_SNAPSHOT=1 dotnet test tests/Trellis.ApiTests` (`./scripts/dotnet.sh` forwards the variable) and commit `docs/api/openapi.v1.json`. `OpenApiSnapshotTests` fails until the committed document drops the invoice operations and schemas.
+- **Regenerate the OpenAPI document**: `UPDATE_OPENAPI_SNAPSHOT=1 ./scripts/dotnet.sh test tests/Trellis.ApiTests` and commit `docs/api/openapi.v1.json`. `OpenApiSnapshotTests` fails until the committed document drops the invoice operations and schemas.
 
 ## 5. UI (if included)
 - Delete `Pages/Invoices.razor`, `Pages/InvoiceDetail.razor`, `Pages/CreateInvoice.razor`, `Services/IInvoiceApiClient.cs`, `Services/InvoiceApiClient.cs`. The filter row (`.filters`, `.filters-label`, `.filter`), the back link (`.back`), the table, the status pill (`.pill`), the summary list and the actions row in `wwwroot/app.css` are the design system's components, not the invoice pages' (`docs/design-system.md`): keep them for your own list and detail pages, or delete each rule together with its subsection under *Components*, because `DesignSystemTests` fails on a rule without its subsection and on a subsection without its rule.
