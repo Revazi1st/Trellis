@@ -44,6 +44,8 @@ updates:
           - "Npgsql.*"
           - "dotnet-ef"
           - "MessagePack"   # transitive pin below Aspire.Hosting; must move with it
+          - "YamlDotNet"    # the same
+          - "Microsoft.Bcl.Cryptography"   # transitive pin below IdentityModel, on the runtime's patch line
       opentelemetry:
         patterns: ["OpenTelemetry.*"]
       # Roslyn, for the in-repository analyzer (tools/Trellis.Analyzers, ADR-0030): Microsoft.CodeAnalysis.Common
@@ -100,13 +102,15 @@ updates:
       # image: a migration made by hand (docs/development.md, "Bumping the SDK"), not a bump. Proposed
       # anyway, one such major would turn the microsoft group's weekly pull request into a major that
       # waits for a person, holding back the patches that otherwise merge on their own. Patch and minor
-      # updates still arrive. Aspire, IdentityModel, Microsoft.OpenApi and MessagePack number their
+      # updates still arrive. Aspire, IdentityModel, Microsoft.OpenApi, MessagePack and YamlDotNet number their
       # own majors, so they are not listed.
       - dependency-name: "Microsoft.AspNetCore.*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.EntityFrameworkCore*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Bcl.Cryptography"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Npgsql.*"
         update-types: ["version-update:semver-major"]
