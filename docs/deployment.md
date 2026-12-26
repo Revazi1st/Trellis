@@ -227,7 +227,7 @@ fails the rollout, not the first request.
 |---|---|---|
 | `ConnectionStrings__trellis-db` | yes (API + migration job) | PostgreSQL connection string. The name contains a dash — settable in compose/k8s env maps, but not via POSIX `export`; use a `.env` file or manifest. |
 | `Authentication__SigningKey` | yes | JWT HMAC-SHA256 key, **≥ 32 characters or the API refuses to boot**. Store in a secret store; rotate by redeploying (outstanding access tokens die within `AccessTokenMinutes`). The published compose file reads it from `SIGNING_KEY` in `.env`. |
-| `Authentication__StepUpMinutes` | no | How recent a sign-in must be for a change to the account (sign-out everywhere, the password change on an account with a second factor): 10 minutes; 1 to 1440. A value out of range stops the API at boot, naming the key. |
+| `Authentication__StepUpMinutes` | no | How recent a sign-in must be for a change to the account (sign-out everywhere; a password change asks for none while the template sets up no second factor): 10 minutes; 1 to 1440. A value out of range stops the API at boot, naming the key. |
 | `Seed__AdminPassword` | yes (migration job, fresh DB) | Bootstrap admin credential; seeding refuses the default outside Development. The published compose file reads it from `SEED_ADMIN_PASSWORD` in `.env`. |
 | `Seed__TenantId` | no (multi-tenancy only) | Tenant of the bootstrap admin and the Development demo data; default `default`. |
 | `Registration__Mode` | no | `Closed` (default): `POST /auth/register` answers 403 and accounts come from an administrator or the seeder. `Open`: anyone can create a Member account, which can read business data — set it only when that is intended. Any other value stops the API at boot. |

@@ -25,22 +25,38 @@ reference ⇒ `--use-redis true`, a Serilog one ⇒ `--use-serilog true`.
 The template's `CHANGELOG.md` and release notes live in the repository `template.repository` names
 (a generated project's own `CHANGELOG.md` starts empty and is yours). Read every section after
 `template.version` up to the target: behaviour changes and security fixes are called out there, and
-some entries carry upgrade notes of their own (drain the outbox first, regenerate a migration).
+some entries carry upgrade notes of their own (the value to give a new option, drain the outbox first,
+regenerate a migration).
 
 ## 3. Regenerate into a scratch directory and diff
 
-Install the target version of `template.package`, then generate with the marker's short name, the
-**same** name and **every** option from the marker, one `--<key> <value>` per entry:
+Install the target version of `template.package` into a private hive, which leaves the templates you
+have installed as they are, and list the options it takes:
 
 ```bash
-dotnet new install <template.package>@<new-version>
-dotnet new <template.shortName> -n <name> -o /tmp/next --include-ui true --use-redis false …
+dotnet new install <template.package>@<new-version> --debug:custom-hive /tmp/next-hive
+dotnet new <template.shortName> --help --debug:custom-hive /tmp/next-hive
+```
+
+A template option the target lists and the marker does not name would take the target's default
+without a word. Never let it: give it the value the changelog's upgrade note (step 2) names, and
+when no note names one, stop and ask. (`--skip-restore` only skips the NuGet restore and is not
+recorded in the marker: it is not such an option.) Without a marker, the options you read from the
+tree (step 1) stand in for it.
+
+Then generate with the marker's short name, the **same** name, **every** option from the marker that
+the target still lists, one `--<key> <value>` per entry, and the value of each option the marker lacks.
+`dotnet new` refuses an option the target no longer has: leave it out here, and read in the changelog
+what replaced it:
+
+```bash
+dotnet new <template.shortName> -n <name> -o /tmp/next --include-ui true --use-redis false … --debug:custom-hive /tmp/next-hive
 git diff --no-index . /tmp/next
 ```
 
 Same name, same options: otherwise the diff drowns in renames and conditional-content noise.
 `jq -r '.options | to_entries | map("--\(.key) \(.value)") | join(" ")'` over the marker prints the
-option flags.
+marker's flags.
 
 ## 4. Apply: take, merge, keep
 
@@ -55,8 +71,8 @@ option flags.
 Which files you never touched is a question for the version you generated from, not the target:
 a diff between your tree and `/tmp/next` cannot tell your edit from the template's, or a file you
 added from one the template deleted. Generate the marker's own version the same way, with its
-options as recorded, into a second directory (a private hive keeps the target installed), and diff
-it against your tree:
+options as recorded and none of the new ones, into a second directory and from a second hive (two
+versions of one package cannot share one), and diff it against your tree:
 
 ```bash
 dotnet new install <template.package>@<template.version> --debug:custom-hive /tmp/prev-hive

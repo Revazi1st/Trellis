@@ -3,10 +3,10 @@
   <PropertyGroup>
     <PackageType>Template</PackageType>
     <PackageId>Trellis.Templates</PackageId>
-    <Title>Trellis Clean Architecture Solution Template</Title>
+    <Title>Trellis Clean Architecture template</Title>
     <Authors>Trellis contributors</Authors>
     <Description>Trellis is a dotnet new template for .NET 10 that generates a rich-DDD solution with Clean Architecture the tests enforce.</Description>
-    <PackageTags>dotnet-new;templates;clean-architecture;ddd;cqrs;vertical-slice;aspire;blazor;postgresql</PackageTags>
+    <PackageTags>dotnet-new;templates;template;clean-architecture;ddd;cqrs;vertical-slice;aspire;blazor;postgresql;aspnetcore;webapi;minimal-api;efcore;multitenancy;outbox;ai-agents;claude-code</PackageTags>
     <Version>0.1.0</Version>
     <!-- nuget.org's "Release Notes": the GitHub release of this version, whose notes are its CHANGELOG
          section. release.yml packs with -p:Version from the v* tag it publishes the release under, so

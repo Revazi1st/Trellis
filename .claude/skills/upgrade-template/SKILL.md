@@ -22,38 +22,48 @@ until the upgrade is merged. It needs the `dotnet` CLI on the host or in the dev
       A version of `0.0.0-source` was generated from a source checkout: diff against the template
       commit you used, not a package. No marker (a project older than 0.1.0): the tree tells the options
       (`docs/upgrading.md`, step 1). Stop when `$ARGUMENTS` is not newer than the marker's version.
-- [ ] **Build the flags** from `options`, every one, defaults included: a missing option takes the new
-      version's default, and the diff fills with another option's files.
-      ```bash
-      jq -r '.options | to_entries | map("--\(.key) \(.value)") | join(" ")' .*-template.json
-      sed -n '/"options"/,/}/s/^[[:space:]]*"\([^"]*\)":[[:space:]]*"\{0,1\}\([^",{}][^",{}]*\)"\{0,1\},\{0,1\}[[:space:]]*$/--\1 \2/p' .*-template.json | paste -sd' ' -   # without jq
-      ```
-      An option you turn on while upgrading (`--use-multitenancy true`) changes its flag here, and the
-      schema box below then applies.
 - [ ] **Read the changelog** between the versions: every section after the marker's version up to
       `$ARGUMENTS`, from the marker's repository (its release notes carry the same sections).
       ```bash
       curl -fsSL <repository>/raw/v$ARGUMENTS/CHANGELOG.md | sed -n '/^## \[$ARGUMENTS\]/,/^## \[<version>\]/p'
       ```
-      Write down every upgrade note (drain the outbox first, regenerate a migration, a renamed token):
-      the schema and deploy boxes act on them.
-- [ ] **Generate the target and the baseline into a scratch directory** outside the repository, with
-      the marker's short name, the same name and every flag. The baseline is the marker's own version,
-      generated again: what differs between it and your tree is what you changed. Each goes into a
-      private hive, which leaves the templates you have installed as they are (two versions of one
-      package cannot share a hive); drop `--debug:custom-hive` from the target's lines to install it
-      for good.
+      Write down every upgrade note (the value to give a new option, drain the outbox first, regenerate a
+      migration, a renamed token): the options, schema and deploy boxes act on them.
+- [ ] **Install the target and list its options**, in a scratch directory outside the repository and a
+      private hive, which leaves the templates you have installed as they are.
       ```bash
       mktemp -d   # prints the scratch directory, <scratch> below
       dotnet new install <package>@$ARGUMENTS --debug:custom-hive <scratch>/hive
-      dotnet new <shortName> -n <name> -o <scratch>/<name> <flags> --skip-restore true --debug:custom-hive <scratch>/hive
+      dotnet new <shortName> --help --debug:custom-hive <scratch>/hive
+      ```
+      Compare the template's options there with the marker's `options` (`--skip-restore` only skips the
+      NuGet restore and is not recorded). An option the target has and the marker does not name never
+      takes the target's default silently: give it the value the changelog's upgrade note names, and
+      when none does, stop and ask. Without a marker, the options the tree told you stand in for it.
+- [ ] **Build the flags** from `options`, every one, defaults included: these are the marker's flags.
+      An option left out of the command takes that version's default, and the diff fills with another
+      option's files.
+      ```bash
+      jq -r '.options | to_entries | map("--\(.key) \(.value)") | join(" ")' .*-template.json
+      sed -n '/"options"/,/}/s/^[[:space:]]*"\([^"]*\)":[[:space:]]*"\{0,1\}\([^",{}][^",{}]*\)"\{0,1\},\{0,1\}[[:space:]]*$/--\1 \2/p' .*-template.json | paste -sd' ' -   # without jq
+      ```
+      The target's flags are the marker's, plus the value of each option the marker lacks, minus an
+      option the target no longer lists (`dotnet new` refuses it: read in the changelog what replaced
+      it, and ask when it does not say). An option you turn on while upgrading
+      (`--use-multitenancy true`) changes its target flag here, and the schema box below then applies.
+- [ ] **Generate the target and the baseline into the scratch directory**, with the marker's short name
+      and the same name. The baseline is the marker's own version, generated again: what differs between
+      it and your tree is what you changed. It goes into a second private hive (two versions of one
+      package cannot share one).
+      ```bash
+      dotnet new <shortName> -n <name> -o <scratch>/<name> <target flags> --skip-restore true --debug:custom-hive <scratch>/hive
       dotnet new install <package>@<version> --debug:custom-hive <scratch>/hive-old
-      dotnet new <shortName> -n <name> -o <scratch>/old/<name> <flags> --skip-restore true --debug:custom-hive <scratch>/hive-old
+      dotnet new <shortName> -n <name> -o <scratch>/old/<name> <marker flags> --skip-restore true --debug:custom-hive <scratch>/hive-old
       ```
       Same name and same options, or the diff drowns in renames and conditional content; the baseline
-      takes the marker's flags as recorded, without an option you turn on while upgrading. A marker of
-      `0.0.0-source`: install the baseline from a checkout of the template commit you generated from,
-      `dotnet new install <checkout> --debug:custom-hive <scratch>/hive-old`.
+      takes the marker's flags as recorded, without a new option or one you turn on while upgrading. A
+      marker of `0.0.0-source`: install the baseline from a checkout of the template commit you
+      generated from, `dotnet new install <checkout> --debug:custom-hive <scratch>/hive-old`.
 - [ ] **Diff twice** from the repository root: the baseline against your tree lists what you changed,
       your tree against the target what the upgrade changes.
       ```bash

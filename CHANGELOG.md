@@ -10,6 +10,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Added
 
+- **A new project's README says to put the solution under Git before the first change**, on `main`, with
+  the generated solution as its first commit. `dotnet new` creates no repository, and the docs-drift check,
+  the ADR history check and Claude Code's commit hook work through Git.
 - **An operations API and page for the outbox.** `GET /api/v1/outbox` (how many events wait, when the
   oldest was raised, how many were dead-lettered), `GET /api/v1/outbox/dead-letters` (each with its
   last error, cut at 2,000 characters, never its payload) and
@@ -147,6 +150,13 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Changed
 
+- **Upgrading never takes a new option's default silently.** `docs/upgrading.md` (step 3) and the
+  `upgrade-template` skill now list the target version's options before generating, and give each one your
+  marker does not name the value the changelog's upgrade note names, asking when none does. The guide also
+  installs the target into a private hive, as the skill already did. A project you already generated runs
+  the skill it was generated with: before an upgrade that goes past this version, take `docs/upgrading.md`
+  and `.claude/skills/upgrade-template/SKILL.md` from a project generated with this version or a later one,
+  under your project's name and options.
 - **The shipped `InitialCreate` is regenerated on EF Core 10.0.15**, with the packages' move to the
   .NET 10.0.15 servicing release, so your first `migrations add` shows your model change and not a
   version line. Upgrading a project whose database already applied an earlier one, keep yours
@@ -294,6 +304,9 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Fixed
 
+- **The threat model no longer says that `/health` reveals dependency names.** `/health` and `/alive` answer
+  with the overall status only (`docs/threat-model.md`, *Known gaps*); keep both off the public ingress all
+  the same.
 - **The same notification shown again is announced again** (with the UI). A second identical sentence
   within the time the first stays up changed nothing in the layout's live region, so a screen reader
   said nothing: "Invoice paid." twice, or a dead letter re-driven row after row. Each notification now

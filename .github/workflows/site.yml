@@ -62,8 +62,8 @@ jobs:
 
       # What the build reads, the one list of it (docs/releasing.md and site/README.md point here):
       # docs/ and site/; the template's configuration in .template.config/ (the Options page, the
-      # logo); eng/readme/ (the pitch, the README pictures and the screenshots); global.json (the SDK
-      # pin); the project files under src/ and tests/ (the facts strip counts them);
+      # logo); eng/readme/ (the pitch, the README pictures, the social picture and the screenshots);
+      # global.json (the SDK pin); the project files under src/ and tests/ (the facts strip counts them);
       # tools/Trellis.MigrationService/SeedOptions.cs (the seeded login); .claude/rules, skills, agents
       # and hooks and .mcp.json (the landing page's agent block); this workflow; and every file an
       # <Excerpt> on a site page quotes (its lines are found by content, so a change there can break
