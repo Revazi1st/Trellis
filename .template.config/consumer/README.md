@@ -59,6 +59,17 @@ dotnet build Trellis.slnx -c Release
 dotnet test Trellis.slnx                     # integration and API tests start PostgreSQL in Docker
 ```
 
+Before your first change, put the solution under Git, if this folder is not in a repository yet.
+`dotnet new` creates none, and the docs-drift check and the ADR history check compare your work with
+what is committed, on a branch named `main` (the name CI looks for too), while Claude Code's commit
+hook scans the staged changes for secrets when gitleaks is installed:
+
+```bash
+git init -b main
+git add -A
+git commit -m "chore: add the generated solution"
+```
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs the secret scan, the format check, the Release build, every test with
