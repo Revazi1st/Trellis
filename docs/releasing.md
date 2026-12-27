@@ -90,6 +90,13 @@ published release, so it never documents a version nuget.org does not have.
    Then require the `Build and validate` job of `site.yml` on `main`'s ruleset beside the CI jobs: it
    runs on every pull request and builds the site only when the pull request touches what the site
    renders, passing (as skipped) otherwise.
+9. **Release immutability** — in the repository's *Settings*, section *Releases*, tick *Enable release
+   immutability*. It covers the releases published after it is on: a published release's tag and
+   package are locked.
+10. **A tag ruleset** — *Settings → Rules → Rulesets → New ruleset → New tag ruleset*, with
+    target `v*`, enforcement *Active*, nothing on the bypass list, and the rules *Restrict deletions*,
+    *Restrict updates* and *Block force pushes*. Creating a tag stays allowed, so leave *Restrict
+    creations* off.
 
 ## Before a minor release: an agent dry run
 
@@ -184,10 +191,10 @@ holds one copy of it, and three things replace that copy:
   from the tag and `site/` from `main`, so the release's documentation stays the release's. A fix to
   `docs/` is documentation of the next version and ships with it. `site_ref` works only for a tag that
   holds every file the `site/` of `site_ref` reads. The `site/` on `main` reads `docs/overview.md`,
-  `docs/faq.md`, `eng/readme/pitch.md`, `eng/readme/shots/` and the `Minimum` column of the
-  prerequisites table in `docs/development.md` (the build throws without it), and the first tag that
-  holds them is the first release after v0.2.0; a site fix for v0.2.0 or an older tag is built from a
-  branch cut from `main` before those files arrived.
+  `docs/faq.md`, `eng/readme/pitch.md`, `eng/readme/shots/`, `eng/readme/social.png` and the `Minimum`
+  column of the prerequisites table in `docs/development.md` (the build throws without it), and the
+  first tag that holds them is the first release after v0.2.0; a site fix for v0.2.0 or an older tag
+  is built from a branch cut from `main` before those files arrived.
 
 A pull request that touches what the site build reads runs the same build without deploying it: a
 link or an `#anchor` that points nowhere fails it. The list of what the build reads has one home, the
@@ -196,8 +203,12 @@ comment above the *Compare with the base branch* step in `.github/workflows/site
 ## When something fails
 
 - **Before `publish`**: nothing is public. Fix the cause on `main`; if the fix changes the tagged
-  commit, delete the tag (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`) and tag the new
-  commit. Re-running replaces a leftover draft for the tag; a published release is never touched.
+  commit, switch the tag ruleset (one-time setup, step 10) off for this one deletion, delete the tag
+  (`git push --delete origin vX.Y.Z`, `git tag -d vX.Y.Z`), switch the ruleset on again and tag the
+  new commit. Re-running replaces a leftover draft for the tag; a published release is never touched.
+- **After the release is published**: with release immutability on (one-time setup, step 9) its tag and
+  package are locked, and even if the release is deleted its tag name cannot be used again. Fix the
+  problem in the next patch version.
 - **CHANGELOG gate**: the tag points at a commit without the `## [X.Y.Z]` section — merge the
   notes, then re-tag as above.
 - **NuGet login**: `NUGET_USER` is unset or not the policy owner's profile name, or the policy's

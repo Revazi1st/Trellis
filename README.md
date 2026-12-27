@@ -328,7 +328,7 @@ filter per state, an invoice's own page adds lines, issues, pays or voids it, an
 | **RevokeSessions**: sign out everywhere, a refresh in flight included | `POST /api/v1/auth/revoke-all` | a signed-in user with a recent sign-in |
 | **ChangePassword**: a new password for the signed-in user, who gets a new token pair while every live refresh token of the account is revoked | `POST /api/v1/auth/change-password` | a signed-in user |
 | **Reauthenticate**: the password again, for a fresh token pair whose sign-in is recent, which is what step-up asks for | `POST /api/v1/auth/reauthenticate` | a signed-in user |
-| **GetStepUpStatus**: what the caller's session satisfies (a recent sign-in, the second factor), the window and the ways to step up | `GET /api/v1/auth/step-up` | a signed-in user |
+| **GetStepUpStatus**: what the caller's session satisfies (a recent sign-in, and the second-factor requirement, which it always meets while the template sets up no second factor), the window and the ways to step up | `GET /api/v1/auth/step-up` | a signed-in user |
 
 Repeated wrong passwords lock an account, and the `auth` rate limit caps attempts from one source, or
 from one user for a request that carries a valid access token (a password change and a
@@ -478,8 +478,8 @@ public static RouteHandlerBuilder Map(IEndpointRouteBuilder app) => app
 The other shapes follow the same how-to
 ([docs/features/auth.md](docs/features/auth.md#protecting-an-endpoint)): an action on the caller's own
 account needs a signed-in caller, and a recent sign-in when it changes credentials or sessions
-(`revoke-all`; `change-password`, whose request carries the password, asks for one only on an account
-that has a second factor, and then with that factor); an anonymous endpoint calls `.AllowAnonymous()`
+(`revoke-all`; `change-password` asks for none, because its request carries the current password and
+the template sets up no second factor yet); an anonymous endpoint calls `.AllowAnonymous()`
 and joins the allowlist, with the `auth` rate limit when it takes a guessable credential; a permission
 plus a further condition stacks a named policy beside it; and a rule about *which* record (its owner,
 a team) belongs to the feature and answers 404, as for a record that does not exist. A new permission

@@ -10,6 +10,11 @@ you and the maintainers until a fix ships.
 We aim to acknowledge reports within a few business days and to ship a fix or
 mitigation promptly, crediting reporters who wish to be named.
 
+## Supported versions
+
+Only the latest version gets fixes: the template is released from one branch, `main`, so a fix
+arrives in the next version and no older version is patched.
+
 ## Scope & hardening notes
 
 Trellis ships auth and infrastructure defaults intended as a **starting point**;

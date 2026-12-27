@@ -62,9 +62,14 @@ export function title(text) {
 export function description(text, max = 160) {
   const para = [];
   let seenTitle = false;
+  // A list item runs on over its continuation lines, which carry no marker of their own.
+  let inList = false;
+  let afterBlank = false;
   for (const { line, inFence } of scan(text)) {
     if (inFence) {
       if (para.length) break;
+      // A fence at the margin ends the list; an indented one is still the item's.
+      if (/^\S/.test(line)) inList = false;
       continue;
     }
     if (!seenTitle) {
@@ -75,8 +80,20 @@ export function description(text, max = 160) {
     const isBlock = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|<!--|<\/?[a-z]|```|~~~)/i.test(t);
     if (!t || isBlock) {
       if (para.length) break;
+      if (!t) afterBlank = true;
+      else {
+        // An indented block under an item (a table, a quote, a comment) is still the item's.
+        inList = /^([-*+]|\d+[.)])\s/.test(t) || (inList && /^\s/.test(line));
+        afterBlank = false;
+      }
       continue;
     }
+    // In a list, a line right under the item, or one indented after a blank line, is still the item's.
+    if (inList && (!afterBlank || /^\s/.test(line))) {
+      afterBlank = false;
+      continue;
+    }
+    inList = false;
     para.push(t);
   }
   const s = plain(para.join(' '));

@@ -13,6 +13,7 @@ change the code or the script, then render again.
 | `architecture` | a bento of ring cards, every project a card holding its real folders and files, the references between them pointing inward, the ring legend below | `src/`, `tools/`, `.template.config/template.json`, each `.csproj`, [AGENTS.md](../../AGENTS.md)'s dependency flow |
 | `testing` | each test suite as a card as wide as the layers it runs through, under a rail of the layers; its needs as a pill, opt-in suites dashed, ArchitectureTests as a bracket over the rail | `tests/`, with labels condensed from the Tests table in [docs/development.md](../../docs/development.md#tests) |
 | `pipeline` | one request, paying an invoice, as a rail of numbered steps from the HTTP call to the receipt e-mail, each step's real type name under it, the outbox boundary dashed | the endpoint, the `TryDecorate` calls, the domain event, the outbox, the event handlers, the e-mail port |
+| `social` | a PNG, 1280 × 640, of the banner on a taller stage: the site's `og:image` and the repository's social preview on GitHub. Not drawn by the script: see [*The social picture*](#the-social-picture) | `title-light.svg` |
 
 ## Render them again
 
@@ -33,7 +34,30 @@ in [`pitch.md`](pitch.md). The output is deterministic, so a render that changes
 `--check` exits **0** when every SVG matches a fresh render, **1** when one is missing, differs (it prints
 the first lines of the difference) or is a left-over `-light.svg`/`-dark.svg` the script no longer draws,
 and **2** when it cannot render at all. The "README pictures are current" step in `.github/workflows/ci.yml`
-runs it on every pull request (template source only), so a picture can no longer drift from the code.
+runs it on every pull request (template source only), so a picture the script draws can no longer drift
+from the code.
+
+## The social picture
+
+[`social.png`](social.png) is what a shared link shows: the site names it as every page's `og:image`
+(`site/src/route-data.mjs`), and the repository's owner uploads it under *Settings → General → Social
+preview* on GitHub. It is `title-light.svg`, the variant with no rim, with the stage's ground
+extended to 2 : 1 and its corners squared, screenshot with headless Edge. `render-diagrams.py` neither
+draws nor checks it, so render it again, from the repository root, whenever the title picture changes, and
+upload it again:
+
+```bash
+dir=$(mktemp -d)
+sed -e 's|width="1200" height="320" viewBox="0 0 1200 320"|width="1280" height="640" viewBox="0 -140 1200 600"|' \
+    -e 's|<rect x="0" y="0" width="1200" height="320" rx="16"|<rect x="0" y="-140" width="1200" height="600"|' \
+    eng/readme/title-light.svg > "$dir/social.svg"
+"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" --headless=new \
+  --user-data-dir="$dir/profile" --no-first-run --no-default-browser-check --force-device-scale-factor=1 \
+  --screenshot="$PWD/eng/readme/social.png" --window-size=1280,640 "file://$dir/social.svg"
+```
+
+Look at the PNG before you commit it: the `sed` patterns name the banner's size, and a banner of another
+size passes through them unchanged.
 
 ## Why exit 2: what the script refuses to draw
 
@@ -226,12 +250,15 @@ Every other place that states the pitch copies it from here:
 | `<Description>` in `eng/Trellis.TemplatePack/Trellis.TemplatePack.csproj` | the pitch without the asterisks | `scripts/check-readme-sync.sh` |
 | `description` in `.template.config/template.json`, which `dotnet new trellis --help` prints | the pitch without the asterisks | `scripts/check-readme-sync.sh` |
 | the site's description, `description: pitch,` in `site/astro.config.mjs`, read from this file by `site/trellis.config.mjs` | the pitch, derived | `scripts/check-readme-sync.sh` |
+| the `og:image:alt` of every page, in `site/src/route-data.mjs` | the short form, derived | read from this file through `site/trellis.config.mjs` |
+| [`social.png`](social.png) | the short form, as the tagline | nothing: render it again by hand ([*The social picture*](#the-social-picture)) |
 | the hero title and the head title in the frontmatter of `site/src/content/docs/index.mdx` | each ends with the short form | `scripts/check-readme-sync.sh` |
 
-`.template.config/consumer/README.md`, `AGENTS.md` and `docs/architecture.md` open with a description
-of the generated solution, not of the template, and do not copy the pitch. To change the sentence,
-edit `pitch.md`, render the pictures again, then run `./scripts/check-readme-sync.sh`: it names each
-copy that no longer agrees and says which side to change.
+`.template.config/consumer/README.md`, `AGENTS.md` and `docs/architecture.md` open with a description of
+the generated solution, not of the template, and do not copy the pitch. To change the sentence, edit
+`pitch.md`, render the pictures again, `social.png` by its own recipe included, then run
+`./scripts/check-readme-sync.sh`: it names each copy it checks that no longer agrees and says which side
+to change.
 
 ## Screenshots
 
