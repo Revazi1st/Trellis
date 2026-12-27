@@ -8,6 +8,20 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+A minor release, and a repair: a project generated from 0.2.0 does not build in Release. Advisories
+published after 0.2.0 name packages it brings in, and `NuGetAudit` reports them as NU1902 and NU1903,
+which are errors in Release. A project generated from this version builds; the first two entries under
+*Security* say which versions to raise in a project you already have. What is new: a signed-in user can
+change their password, `POST /auth/revoke-all` asks for a recent sign-in, an operator can read the
+outbox's dead letters and re-drive them, and with the UI a sign-in survives a reload.
+
+Installing this version changes no project you generated earlier: `docs/upgrading.md` in your project
+says how to take what you want from it. No option is added, renamed or removed. Read *Security* first:
+beside the package versions, two entries add columns and need a migration in a project with a deployed
+database, the one on revoked refresh tokens and the one on signing out everywhere.
+
 ### Added
 
 - **A new project's README says to put the solution under Git before the first change**, on `main`, with
@@ -157,12 +171,12 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   the skill it was generated with: before an upgrade that goes past this version, take `docs/upgrading.md`
   and `.claude/skills/upgrade-template/SKILL.md` from a project generated with this version or a later one,
   under your project's name and options.
-- **The shipped `InitialCreate` is regenerated on EF Core 10.0.15**, with the packages' move to the
-  .NET 10.0.15 servicing release, so your first `migrations add` shows your model change and not a
-  version line. Upgrading a project whose database already applied an earlier one, keep yours
-  (`docs/upgrading.md`, step 5).
-  The `Microsoft.OpenApi` pin moves to 2.13.1, the floor `Microsoft.AspNetCore.OpenApi` 10.0.15 asks
-  for.
+- **The shipped `InitialCreate` is regenerated on EF Core 10.0.16**, with the packages' move to the
+  .NET 10.0.16 servicing release (*Security*), so your first `migrations add` shows your model
+  change and not a version line. Upgrading a project whose database already applied an earlier one, keep
+  yours (`docs/upgrading.md`, step 5).
+  The `Microsoft.OpenApi` pin moves from 2.12.2 to 2.13.1: `Microsoft.AspNetCore.OpenApi` 10.0.16 asks
+  for 2.13.0 or later.
 - **Everything in Persistence that only PostgreSQL understands is in `PostgresDialect.cs`.** The
   provider and its retrying strategy, the design-time provider, the `xmin` concurrency token, the outbox
   payload's `jsonb`, the outbox index's filter, the `FOR UPDATE SKIP LOCKED` claim and the reading of a
@@ -246,9 +260,10 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   the reminder, and the option's description lost its last sentence. **Upgrading**: a solution created
   with the option from 0.2.0 or earlier regenerated its own initial migration; keep it. The template's
   has another id and describes the same tables, so by itself it applies nothing to your database
-  (`docs/upgrading.md`, step 5); the one column this version adds is in the *Security* entry on revoked
-  refresh tokens. Turning the option on in an existing solution is unchanged: it is a
-  schema change of yours (the same step). ADR-0019, ADR-0022 and ADR-0033 carry dated amendments.
+  (`docs/upgrading.md`, step 5); the columns this version adds are in the *Security* entries on revoked
+  refresh tokens and on signing out everywhere. Turning the option on in an existing solution is
+  unchanged: it is a schema change of yours (the same step). ADR-0019, ADR-0022 and ADR-0033 carry dated
+  amendments.
 - **A lost connection shows the application's own dialog** (with the UI). When a page's connection to
   the server drops, the web host now shows a dialog of the design system instead of Blazor's built-in
   overlay: "Reconnecting…", "Seconds to the next attempt: N." between attempts, and after the last
@@ -301,6 +316,11 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   also be the server's own retry: an honest refresh whose consume stood but whose acknowledgement was
   lost is sent again, finds its token consumed and is taken for a replay, which signs the user out
   everywhere.
+- **The pinned versions moved** with the dependency updates merged since 0.2.0: the .NET SDK is
+  10.0.405 (`global.json` and the SDK image), OpenTelemetry 1.22.0, Scalar 2.21.0, xunit.v3 4.0.4,
+  `Microsoft.Testing.Extensions.TrxReport` 2.5.3, Testcontainers 4.17.0, Playwright 1.66.1,
+  SonarAnalyzer.CSharp 10.37.0.15768 and Meziantou.Analyzer 3.0.359; the CodeQL action in `codeql.yml` is 4.39.7.
+  MailKit's move is above; those of the Microsoft 10.0 packages and of YamlDotNet are under *Security*.
 
 ### Fixed
 
@@ -377,19 +397,22 @@ changelog; its `.trellis-template.json` records which version of this one it cam
 
 ### Security
 
-- **The Microsoft 10.0 packages move from 10.0.15 to 10.0.16, and Microsoft.Bcl.Cryptography is pinned to
-  10.0.16.** Advisories published after 10.0.15 (GHSA-fq9x-gv3c-8fxr and GHSA-rqwp-67g9-2w53, high;
+- **The Microsoft 10.0 packages move from 10.0.13 and 10.0.14 to 10.0.16, and Microsoft.Bcl.Cryptography is pinned to
+  10.0.16.** Advisories published on 10 December (GHSA-fq9x-gv3c-8fxr and GHSA-rqwp-67g9-2w53, high;
   GHSA-47j5-f64q-w7xc, moderate) name `Microsoft.Extensions.Identity.Core`, `Microsoft.AspNetCore.Identity.EntityFrameworkCore`
-  and `Microsoft.Extensions.Validation` 10.0.15, and GHSA-jhxf-6qff-p2jg (high) names `Microsoft.Bcl.Cryptography`
-  10.0.2, which every `Microsoft.IdentityModel.Tokens` 8.x still asks for. `NuGetAudit` failed every build, the
-  nightly run on `main` first (10 December). `dotnet-ef` moves with EF Core, and both initial migrations are
-  regenerated for the new `ProductVersion` (no model change). **In a generated project**, raise the same versions in
-  `Directory.Packages.props` and `.config/dotnet-tools.json`; an existing database needs no migration.
-
-- **YamlDotNet is pinned to 18.1.2.** Aspire.Hosting 13.6.5 and its KubernetesClient bring 18.1.0, which carries
-  GHSA-r5w3-c3gf-w53h (high: a self-aliasing mapping key exhausts the stack); only the AppHost and the test projects
-  have it in their graph. **In a generated project**, add the same `PackageVersion` to `Directory.Packages.props`.
-
+  and `Microsoft.Extensions.Validation` up to 10.0.15, and GHSA-jhxf-6qff-p2jg (high) names `Microsoft.Bcl.Cryptography`
+  10.0.2, which `Microsoft.IdentityModel.Tokens` 8.23.0 still asks for. `NuGetAudit` turns them into NU1902
+  and NU1903, errors in every Release build, that of a project generated from 0.2.0 included. `dotnet-ef` moves
+  with EF Core, and both initial migrations are regenerated for the new `ProductVersion` (no model change).
+  **In a generated project**, raise every package that is at 10.0.13, 10.0.14 or 10.0.15 in `Directory.Packages.props` to
+  10.0.16, add the `Microsoft.Bcl.Cryptography` pin, raise `Microsoft.OpenApi` to 2.13.1 (below 2.13.0 the restore
+  fails with NU1109) and raise `dotnet-ef` in `.config/dotnet-tools.json` to 10.0.16; an existing database needs no migration
+  for it. The advisories cover the .NET and ASP.NET Core runtimes below 10.0.16 too: rebuild and redeploy an image
+  that carries one.
+- **YamlDotNet is pinned to 18.1.2.** Aspire.Hosting 13.6.5 brings 18.1.0, which carries
+  GHSA-r5w3-c3gf-w53h (high: a self-aliasing mapping key exhausts the stack), an error in every Release build too;
+  only the AppHost and the test projects have it in their graph. **In a generated project**, add the same
+  `PackageVersion` to `Directory.Packages.props`.
 - **An e-mail holding U+FFFE is an unknown account at sign-in and a refused one at registration, not a
   500.** Identity looks an account up by the e-mail's normalised form, and .NET's Unicode normalisation
   throws for U+FFFE, which the JSON reader and both auth validators let through: since 0.1.0 (the same two
@@ -504,7 +527,7 @@ changelog; its `.trellis-template.json` records which version of this one it cam
   (ADR-0034; ADR-0007 amended).
   **Model change**: `AspNetUsers.SessionEpoch` and three columns on `RefreshTokens` (`SessionEpoch`,
   `AuthenticatedAtUtc`, `AuthMethods`). **The shipped `InitialCreate` is regenerated**, in both sets: its
-  id is now `20261205215652_InitialCreate`, and with `--use-multitenancy` `20261205215701_InitialCreate`.
+  id is now `20261212112933_InitialCreate`, and with `--use-multitenancy` `20261212112955_InitialCreate`.
   **Upgrading** a project generated earlier: a project with no deployed database regenerates its initial
   migration (`docs/upgrading.md`, step 5). A project with a deployed database keeps its migrations and
   merges the model, the store, the identity service, the token issuer and the step-up filter with their
